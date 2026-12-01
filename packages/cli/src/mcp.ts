@@ -255,6 +255,7 @@ const attrPatch = z
   .record(z.string(), z.union([attrValue, z.null()]))
   .describe('Attributes to change; null removes one. e.g. {"color": "red", "icon": null}');
 const nodeId = z.string().describe('Node id, e.g. "order_db"');
+const diagramName = z.string().describe('Diagram name as list_diagrams shows it, e.g. "aws/serverless-api"');
 const arrowOp = z.enum(ARROWS as [ArrowOp, ...ArrowOp[]]);
 
 export const editOpSchema = z.discriminatedUnion('op', [
@@ -286,7 +287,7 @@ export const editOpSchema = z.discriminatedUnion('op', [
       from: z.string(),
       to: z.string(),
       label: z.string().optional(),
-      arrow: arrowOp.optional().describe('Arrow kind: -> (default), ..> dashed, => thick, <-> both ways, -- no head'),
+      arrow: arrowOp.optional().describe('Arrow kind: -> (default), ..> dashed, => thick; <-> <..> <=> both ways; <- <.. reversed; -- .. == no head (solid, dashed, thick)'),
       attrs: attrs.optional(),
     })
     .describe('Connect two nodes (or groups), e.g. {"op":"add_edge","from":"api","to":"cache","label":"reads","arrow":"..>"}'),
@@ -295,7 +296,7 @@ export const editOpSchema = z.discriminatedUnion('op', [
       op: z.literal('update_edge'),
       id: z.string().describe('Edge id "from->to" ("from->to#2" for the second edge between the same pair)'),
       label: z.string().nullable().optional().describe('New label; null removes it'),
-      arrow: arrowOp.optional(),
+      arrow: arrowOp.optional().describe('New arrow kind, as in add_edge'),
       attrs: attrPatch.optional(),
     })
     .describe('Change an edge, e.g. {"op":"update_edge","id":"api->db","label":"SQL","attrs":{"style":"dashed"}}'),
@@ -570,7 +571,7 @@ Example: {"name": "shop/checkout", "source": "title \\"Checkout\\"\\ndirection r
       description:
         'Replace a diagram\'s whole source. Use only for rewrites; for changes prefer edit_diagram, which keeps the person\'s layout, comments and formatting. baseVersion is required: the version your new source is based on (from read_diagram, create_diagram or edit_diagram). If someone changed the diagram since, nothing is saved and you get the current source to re-apply your change on. Refuses source with errors unless force is true.',
       inputSchema: {
-        name: z.string(),
+        name: diagramName,
         source: z.string().describe('The complete new FlowDraft source'),
         baseVersion: z
           .string()
@@ -619,7 +620,7 @@ Returns what changed (a line diff), diagnostics, the structure summary and the r
 Omit baseVersion to apply to the current version (safe: operations refer to ids); pass it to fail if anything changed since you read it.
 Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cache", "label": "Redis", "attrs": {"shape": "cylinder", "color": "red"}}, {"op": "add_edge", "from": "api", "to": "cache", "label": "reads"}, {"op": "update_node", "id": "api", "label": "Checkout API"}, {"op": "remove_edge", "id": "api->legacy"}]}`,
       inputSchema: {
-        name: z.string(),
+        name: diagramName,
         operations: z.array(editOpSchema).min(1).describe('Edit operations, applied in order'),
         baseVersion: z.string().optional().describe('Only apply if the diagram is still at this version'),
         force: z.boolean().optional().describe('Save even if the edits introduce errors'),
@@ -707,7 +708,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
       title: 'Export a diagram to a file',
       description: `Write a diagram to a file on disk as SVG, PNG, draw.io or Mermaid, e.g. for docs or a README. path is relative to the working directory (${cwd}) or absolute; the format is taken from its extension (.svg .png .drawio .mmd) unless given; a folder path (ending in "/") gets "<name>.<ext>" (SVG unless format is given). Folders are created; an existing file of the same type is replaced. Only .svg, .png, .drawio and .mmd files can be written. Example: {"name": "aws/serverless-api", "path": "docs/diagrams/serverless-api.svg"}`,
       inputSchema: {
-        name: z.string(),
+        name: diagramName,
         path: z.string().describe('Output file, e.g. "docs/architecture.png"'),
         format: z.enum(EXPORT_FORMATS as [ExportFormat, ...ExportFormat[]]).optional(),
         theme: z.enum(THEMES as [string, ...string[]]).optional(),
@@ -764,7 +765,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
     {
       title: 'Delete a diagram',
       description: 'Delete a diagram from the workspace. Only when the user asks. Its history is kept, so restore_version can bring it back.',
-      inputSchema: { name: z.string() },
+      inputSchema: { name: diagramName },
       annotations: { destructiveHint: true, openWorldHint: false },
     },
     safe(async ({ name }) => {
@@ -827,7 +828,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
     {
       title: 'Diagram history',
       description: 'List saved versions of a diagram, newest first, with who made each (user, agent, external) and what changed. Pass an id to restore_version to go back.',
-      inputSchema: { name: z.string(), limit: z.number().int().min(1).max(200).optional().describe('Entries to show (default 20)') },
+      inputSchema: { name: diagramName, limit: z.number().int().min(1).max(200).optional().describe('Entries to show (default 20)') },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     safe(async ({ name, limit }) => {
@@ -845,7 +846,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
     {
       title: 'Restore a version',
       description: 'Bring back an earlier version of a diagram (an id from diagram_history). Saved as a new version, so the current one stays in history. Also recreates a deleted diagram.',
-      inputSchema: { name: z.string(), id: z.string().describe('History entry id, e.g. "20261201T185502123Z-user"') },
+      inputSchema: { name: diagramName, id: z.string().describe('History entry id, e.g. "20261201T185502123Z-user"') },
       annotations: { destructiveHint: false, openWorldHint: false },
     },
     safe(async ({ name, id }) => {

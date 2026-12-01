@@ -126,6 +126,8 @@ export class DiagramStore extends EventEmitter<StoreEvents> {
 
   constructor(dir: string, opts: StoreOptions = {}) {
     super();
+    // Every open editor tab (SSE client) adds a listener per event.
+    this.setMaxListeners(0);
     this.dir = resolve(dir);
     this.historyDir = join(this.dir, '.flowdraft', 'history');
     this.coalesceMs = opts.coalesceMs ?? 30_000;
