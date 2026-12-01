@@ -61,6 +61,7 @@ export function NewDiagramDialog(props: {
   folder?: string;
   renderPreview: (source: string) => Promise<string>;
   onCreate: (name: string, source: string) => Promise<void>;
+  onImport?: () => void;
   onClose: () => void;
 }) {
   const [template, setTemplate] = useState('blank');
@@ -112,6 +113,14 @@ export function NewDiagramDialog(props: {
         <>
           <span className="foot-note">
             Saved as <code>{finalName}.fd</code>
+            {props.onImport && (
+              <>
+                {' · '}
+                <button type="button" className="link-btn inline" onClick={props.onImport}>
+                  Import Mermaid, draw.io, Terraform…
+                </button>
+              </>
+            )}
           </span>
           <Button variant="ghost" onClick={props.onClose}>
             Cancel

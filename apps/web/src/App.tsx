@@ -1,11 +1,12 @@
-import { THEME_DEFS, parse, renderSvg, type EditOp, type Layout, type Point, type Shape } from '@flowdraft/core';
-import { MousePointerClick } from 'lucide-react';
+import { THEME_DEFS, parse, renderSvg, type EditOp, type Layout, type Point, type Shape, type SourceFile } from '@flowdraft/core';
+import { Import, MousePointerClick } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, type CanvasHandle } from './components/Canvas';
 import { CodePane, type CodePaneHandle } from './components/CodePane';
 import { ConfirmDialog, ConnectDialog, DiffDialog, NewDiagramDialog, ShortcutsDialog } from './components/dialogs';
 import { iconMarkup } from './components/glyphs';
 import { HistoryPanel, type HistoryPreview } from './components/HistoryPanel';
+import { ImportDialog } from './components/ImportDialog';
 import { Inspector } from './components/Inspector';
 import { Banners, PreviewBanner, ProblemsStrip } from './components/Banners';
 import { Sidebar } from './components/Sidebar';
@@ -18,6 +19,7 @@ import { diffLines, merge3 } from './lib/diff';
 import { IconCache, LayoutEngine, parseCached, svgFor, viewDiagnostics, type View } from './lib/engine';
 import { download, exportFileName, hasDrawio, hasMermaid, runInterop, svgToPng } from './lib/exporters';
 import { changedElements, elementsAtPos, lineOf, parseRefKey, pruneSelection, refKey, sameSelection, type Selection } from './lib/model';
+import { dragHasFiles, filesFromDrop } from './lib/importers';
 import { DiagramSession, type SessionSnapshot } from './lib/session';
 import { UndoStack } from './lib/undo';
 import { clamp, kbd, modKey, sleep } from './lib/util';
@@ -28,7 +30,7 @@ const rebaseMerge = (base: string, mine: string, theirs: string) => {
   return m.ok ? m.source : null;
 };
 
-type DialogState = null | { kind: 'new' } | { kind: 'connect' } | { kind: 'delete'; name: string } | { kind: 'diff' } | { kind: 'shortcuts' };
+type DialogState = null | { kind: 'new' } | { kind: 'import'; files?: SourceFile[] } | { kind: 'connect' } | { kind: 'delete'; name: string } | { kind: 'diff' } | { kind: 'shortcuts' };
 type Origin = 'code' | 'canvas' | 'undo' | 'remote' | 'load' | 'restore';
 
 function useLocalState<T>(key: string, initial: T): [T, (v: T | ((p: T) => T)) => void] {
@@ -96,6 +98,7 @@ export function App() {
   const [inspectorHidden, setInspectorHidden] = useState(false);
   const [undoFlags, setUndoFlags] = useState({ canUndo: false, canRedo: false });
   const [booting, setBooting] = useState(true);
+  const [fileDrag, setFileDrag] = useState(false);
   const engine = useMemo(() => new LayoutEngine(), []);
   const icons = useMemo(() => new IconCache((names) => (backendRef.current ? backendRef.current.icons.load(names) : Promise.resolve({}))), []);
   const backendRef = useRef<Backend | null>(null);
@@ -659,6 +662,49 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  // --- Dropping files anywhere opens the import dialog ---------------------------------------
+  const dialogRef = useRef<DialogState>(null);
+  dialogRef.current = dialog;
+  useEffect(() => {
+    let depth = 0;
+    const over = (e: DragEvent) => {
+      if (!dragHasFiles(e.dataTransfer)) return;
+      // Always claim file drags, so a drop never navigates the tab to the file.
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    };
+    const enter = (e: DragEvent) => {
+      if (!dragHasFiles(e.dataTransfer)) return;
+      depth++;
+      if (dialogRef.current?.kind !== 'import') setFileDrag(true);
+    };
+    const leave = (e: DragEvent) => {
+      if (!dragHasFiles(e.dataTransfer)) return;
+      depth = Math.max(0, depth - 1);
+      if (!depth) setFileDrag(false);
+    };
+    const drop = async (e: DragEvent) => {
+      depth = 0;
+      setFileDrag(false);
+      if (!dragHasFiles(e.dataTransfer) || !e.dataTransfer) return;
+      e.preventDefault();
+      // The import dialog handles drops on itself; elsewhere (or with another dialog up) start an import.
+      if (dialogRef.current?.kind === 'import') return;
+      const files = await filesFromDrop(e.dataTransfer);
+      if (files.length) setDialog({ kind: 'import', files });
+    };
+    window.addEventListener('dragover', over);
+    window.addEventListener('dragenter', enter);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('dragenter', enter);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('drop', drop);
+    };
+  }, []);
+
   // --- Splitter -------------------------------------------------------------------------------
   const startSplit = (e: React.PointerEvent) => {
     const main = mainRef.current;
@@ -719,6 +765,7 @@ export function App() {
           setPreview(null);
         }}
         onConnect={() => setDialog({ kind: 'connect' })}
+        onImport={() => setDialog({ kind: 'import' })}
         appearance={appearance}
         onAppearance={setAppearance}
         sidebarOpen={sidebarOpen}
@@ -750,6 +797,7 @@ export function App() {
             connected={connected}
             onOpen={(n) => n !== name && void openDiagram(n)}
             onNew={() => setDialog({ kind: 'new' })}
+            onImport={() => setDialog({ kind: 'import' })}
             onRename={renameDiagram}
             onDelete={(n) => setDialog({ kind: 'delete', name: n })}
           />
@@ -860,8 +908,35 @@ export function App() {
             return svgFor(v, icons, { background: true, padding: 12 });
           }}
           onCreate={createDiagram}
+          onImport={() => setDialog({ kind: 'import' })}
           onClose={() => setDialog(null)}
         />
+      )}
+      {dialog?.kind === 'import' && (
+        <ImportDialog
+          existing={diagrams.map((d) => d.name)}
+          folder={name?.includes('/') ? name.slice(0, name.lastIndexOf('/')) : undefined}
+          initialFiles={dialog.files}
+          renderPreview={async (src) => {
+            const v = await engine.view(src);
+            await Promise.race([icons.ensure(icons.needed(v.diagram)), sleep(1500)]);
+            return svgFor(v, icons, { background: true, padding: 12 });
+          }}
+          onCreate={async (n, src) => {
+            await createDiagram(n, src);
+            toast({ message: `Imported as ${n}`, kind: 'success' });
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {fileDrag && (
+        <div className="drop-overlay" aria-hidden="true">
+          <div>
+            <Import size={26} />
+            Drop to import
+            <span>Mermaid, draw.io, DOT, Kubernetes, Compose, Terraform or .fd</span>
+          </div>
+        </div>
       )}
       {dialog?.kind === 'connect' && <ConnectDialog info={backend?.info ?? null} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'shortcuts' && <ShortcutsDialog mod={modKey} onClose={() => setDialog(null)} />}

@@ -13,6 +13,7 @@ import {
   FileClock,
   FileCode2,
   FileImage,
+  Import,
   Image as ImageIcon,
   Keyboard,
   Loader2,
@@ -144,6 +145,7 @@ export interface TopBarProps {
   historyOpen: boolean;
   onHistory: () => void;
   onConnect: () => void;
+  onImport: () => void;
   appearance: Appearance;
   onAppearance: (a: Appearance) => void;
   sidebarOpen: boolean;
@@ -216,6 +218,10 @@ export function TopBar(p: TopBarProps) {
             </>
           )}
         </Menu>
+        <button type="button" className="btn ghost" onClick={p.onImport} data-tip="Import Mermaid, draw.io, DOT, Kubernetes, Compose or Terraform" data-testid="import-button">
+          <Import size={15} />
+          <span className="hide-sm">Import</span>
+        </button>
         <Menu
           align="right"
           trigger={(open, t) => (
