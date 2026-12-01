@@ -1,0 +1,499 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { parse } from '@flowdraft/core';
+import { watch, type FSWatcher } from 'chokidar';
+import { ConflictError, ExistsError, InvalidNameError, NotFoundError } from './errors.js';
+
+export type Author = 'user' | 'agent' | 'external';
+export const AUTHORS: Author[] = ['user', 'agent', 'external'];
+
+export interface DiagramSummary {
+  name: string;
+  title: string | null;
+  updatedAt: string;
+  nodeCount: number;
+}
+
+export interface DiagramFile {
+  name: string;
+  source: string;
+  version: string;
+  updatedAt: string;
+  /** Who made the latest recorded change, from history (absent when there's no history). */
+  lastAuthor?: Author;
+}
+
+export interface WriteResult {
+  name: string;
+  version: string;
+  updatedAt: string;
+  /** False when the source was identical to what's stored (nothing written). */
+  changed: boolean;
+}
+
+export interface HistoryEntry {
+  id: string;
+  at: string;
+  author: Author;
+  summary: string;
+}
+
+export interface ChangeEvent {
+  name: string;
+  version: string;
+  author: Author;
+}
+
+export interface StoreEvents {
+  change: [ChangeEvent];
+  delete: [{ name: string }];
+  rename: [{ from: string; to: string }];
+}
+
+export interface StoreOptions {
+  /** A non-agent author's saves within this window update one snapshot instead of adding more (default 30 s). */
+  coalesceMs?: number;
+  /** Snapshots kept per diagram (default 200). */
+  historyLimit?: number;
+}
+
+const NAME_RE = /^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*$/i;
+const EXT = '.fd';
+
+/** Short content hash used as the optimistic-concurrency version. */
+export function contentVersion(source: string): string {
+  return createHash('sha256').update(source).digest('hex').slice(0, 12);
+}
+
+/** Normalize and validate a diagram name; accepts a trailing ".fd" and a leading "./". Throws InvalidNameError. */
+export function normalizeName(input: string): string {
+  if (typeof input !== 'string') throw new InvalidNameError(String(input));
+  let name = input.trim().replace(/\\/g, '/');
+  if (name.startsWith('./')) name = name.slice(2);
+  if (name.toLowerCase().endsWith(EXT)) name = name.slice(0, -EXT.length);
+  if (!name) throw new InvalidNameError(input, 'it is empty');
+  if (name.split('/').includes('..')) throw new InvalidNameError(input, '".." is not allowed');
+  if (name.length > 200) throw new InvalidNameError(input, 'it is longer than 200 characters');
+  if (!NAME_RE.test(name)) throw new InvalidNameError(input);
+  return name;
+}
+
+export function isValidName(input: string): boolean {
+  try {
+    normalizeName(input);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const STAMP_RE = /^(\d{8}T\d{9}Z)-(user|agent|external)$/;
+
+function stampOf(ms: number) {
+  return new Date(ms).toISOString().replace(/[-:.]/g, '');
+}
+function parseStamp(stamp: string): number {
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})Z$/.exec(stamp)!;
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6], +m[7]);
+}
+
+interface Snapshot {
+  id: string;
+  ms: number;
+  author: Author;
+  file: string;
+}
+
+/**
+ * A workspace folder of `.fd` files. Writes are serialized within the process and checked against
+ * `baseVersion`; every write records a history snapshot; changes made by other processes are picked
+ * up by a watcher (see `watch()`) and emitted as events with author "external".
+ */
+export class DiagramStore extends EventEmitter<StoreEvents> {
+  readonly dir: string;
+  readonly historyDir: string;
+  private coalesceMs: number;
+  private historyLimit: number;
+  private queue: Promise<unknown> = Promise.resolve();
+  /** Last version we wrote or saw for each diagram, so the watcher can ignore our own writes. */
+  private known = new Map<string, string>();
+  private selfDeleted = new Set<string>();
+  private watcher?: FSWatcher;
+  private summaryCache = new Map<string, { key: string; title: string | null; nodeCount: number }>();
+
+  constructor(dir: string, opts: StoreOptions = {}) {
+    super();
+    this.dir = resolve(dir);
+    this.historyDir = join(this.dir, '.flowdraft', 'history');
+    this.coalesceMs = opts.coalesceMs ?? 30_000;
+    this.historyLimit = opts.historyLimit ?? 200;
+  }
+
+  /** Absolute path of a diagram's file. */
+  pathOf(name: string): string {
+    return join(this.dir, ...normalizeName(name).split('/')) + EXT;
+  }
+
+  private lock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  async list(): Promise<DiagramSummary[]> {
+    const files = await this.walk(this.dir);
+    const out: DiagramSummary[] = [];
+    for (const file of files) {
+      const name = relative(this.dir, file).split(sep).join('/').slice(0, -EXT.length);
+      if (!isValidName(name)) continue;
+      try {
+        const st = await stat(file);
+        const key = `${st.mtimeMs}:${st.size}`;
+        let cached = this.summaryCache.get(name);
+        if (!cached || cached.key !== key) {
+          const { diagram } = parse(await readFile(file, 'utf8'));
+          cached = { key, title: diagram.title ?? null, nodeCount: diagram.nodes.length };
+          this.summaryCache.set(name, cached);
+        }
+        out.push({ name, title: cached.title, updatedAt: st.mtime.toISOString(), nodeCount: cached.nodeCount });
+      } catch {
+        // deleted while listing
+      }
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  private async walk(dir: string): Promise<string[]> {
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    const out: string[] = [];
+    for (const e of entries) {
+      if (e.name.startsWith('.') || e.name === 'node_modules') continue;
+      const p = join(dir, e.name);
+      if (e.isDirectory()) out.push(...(await this.walk(p)));
+      else if (e.isFile() && e.name.endsWith(EXT)) out.push(p);
+    }
+    return out;
+  }
+
+  async exists(name: string): Promise<boolean> {
+    return existsSync(this.pathOf(name));
+  }
+
+  async read(name: string): Promise<DiagramFile> {
+    name = normalizeName(name);
+    const file = this.pathOf(name);
+    let source: string;
+    let mtime: Date;
+    try {
+      [source, mtime] = await Promise.all([readFile(file, 'utf8'), stat(file).then((s) => s.mtime)]);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new NotFoundError(`Diagram "${name}"`);
+      throw e;
+    }
+    const version = contentVersion(source);
+    if (!this.known.has(name)) this.known.set(name, version);
+    const snaps = await this.snapshots(name);
+    const last = snaps[snaps.length - 1];
+    return { name, source, version, updatedAt: mtime.toISOString(), ...(last ? { lastAuthor: last.author } : {}) };
+  }
+
+  private async readOrNull(name: string): Promise<string | null> {
+    try {
+      return await readFile(this.pathOf(name), 'utf8');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw e;
+    }
+  }
+
+  /**
+   * Write a diagram (creating it when missing). With `baseVersion`, throws ConflictError when the
+   * stored source has changed since that version.
+   */
+  async write(name: string, source: string, opts: { baseVersion?: string; author?: Author } = {}): Promise<WriteResult> {
+    name = normalizeName(name);
+    return this.lock(() => this.writeUnlocked(name, source, opts));
+  }
+
+  private async writeUnlocked(name: string, source: string, opts: { baseVersion?: string; author?: Author }): Promise<WriteResult> {
+    const author = opts.author ?? 'user';
+    const file = this.pathOf(name);
+    const current = await this.readOrNull(name);
+    const curVersion = current === null ? null : contentVersion(current);
+    const version = contentVersion(source);
+    if (current === source) {
+      // Identical to what's stored: nothing to do, and no conflict whatever baseVersion says.
+      const st = await stat(file);
+      return { name, version, updatedAt: st.mtime.toISOString(), changed: false };
+    }
+    if (opts.baseVersion && current !== null && opts.baseVersion !== curVersion) {
+      throw new ConflictError(name, opts.baseVersion, { source: current, version: curVersion! });
+    }
+    this.known.set(name, version);
+    this.selfDeleted.delete(name);
+    await mkdir(dirname(file), { recursive: true });
+    const tmp = join(dirname(file), `.${basename(file)}.${randomBytes(4).toString('hex')}.tmp`);
+    await writeFile(tmp, source, 'utf8');
+    await rename(tmp, file);
+    await this.snapshot(name, source, author);
+    const st = await stat(file);
+    this.emit('change', { name, version, author });
+    return { name, version, updatedAt: st.mtime.toISOString(), changed: true };
+  }
+
+  /** Create a new diagram; throws ExistsError when one with this name exists. */
+  async create(name: string, source: string, opts: { author?: Author } = {}): Promise<WriteResult> {
+    name = normalizeName(name);
+    return this.lock(async () => {
+      if (existsSync(this.pathOf(name))) throw new ExistsError(name);
+      return this.writeUnlocked(name, source, { author: opts.author });
+    });
+  }
+
+  /** Delete a diagram. Its history is kept, so restoring a version brings it back. */
+  async delete(name: string): Promise<void> {
+    name = normalizeName(name);
+    return this.lock(async () => {
+      const file = this.pathOf(name);
+      if (!existsSync(file)) throw new NotFoundError(`Diagram "${name}"`);
+      this.selfDeleted.add(name);
+      this.known.delete(name);
+      this.summaryCache.delete(name);
+      await unlink(file);
+      this.emit('delete', { name });
+    });
+  }
+
+  async rename(from: string, to: string): Promise<{ name: string }> {
+    from = normalizeName(from);
+    to = normalizeName(to);
+    return this.lock(async () => {
+      const src = this.pathOf(from);
+      const dst = this.pathOf(to);
+      if (!existsSync(src)) throw new NotFoundError(`Diagram "${from}"`);
+      if (from === to) return { name: to };
+      if (existsSync(dst)) throw new ExistsError(to);
+      const version = contentVersion(await readFile(src, 'utf8'));
+      this.selfDeleted.add(from);
+      this.known.delete(from);
+      this.known.set(to, version);
+      this.summaryCache.delete(from);
+      await mkdir(dirname(dst), { recursive: true });
+      await rename(src, dst);
+      await this.moveHistory(from, to);
+      this.emit('rename', { from, to });
+      return { name: to };
+    });
+  }
+
+  private async moveHistory(from: string, to: string) {
+    const b = this.historyDirOf(to);
+    const snaps = await this.snapshots(from);
+    if (!snaps.length) return;
+    await mkdir(b, { recursive: true });
+    for (const s of snaps) await rename(s.file, join(b, basename(s.file)));
+  }
+
+  // -------------------------------------------------------------------------
+  // History
+  // -------------------------------------------------------------------------
+
+  private historyDirOf(name: string) {
+    return join(this.historyDir, ...normalizeName(name).split('/'));
+  }
+
+  private async snapshots(name: string): Promise<Snapshot[]> {
+    const dir = this.historyDirOf(name);
+    let files: string[];
+    try {
+      files = (await readdir(dir, { withFileTypes: true })).filter((e) => e.isFile() && e.name.endsWith(EXT)).map((e) => e.name);
+    } catch {
+      return [];
+    }
+    const out: Snapshot[] = [];
+    for (const f of files) {
+      const id = f.slice(0, -EXT.length);
+      const m = STAMP_RE.exec(id);
+      if (!m) continue;
+      out.push({ id, ms: parseStamp(m[1]), author: m[2] as Author, file: join(dir, f) });
+    }
+    return out.sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  private async snapshot(name: string, source: string, author: Author) {
+    const dir = this.historyDirOf(name);
+    await mkdir(dir, { recursive: true });
+    const snaps = await this.snapshots(name);
+    const last = snaps[snaps.length - 1];
+    const now = Date.now();
+    if (last) {
+      const lastSource = await readFile(last.file, 'utf8').catch(() => null);
+      if (lastSource === source) return;
+      // Coalesce a person's rapid saves (autosave while typing) into one snapshot per window.
+      if (author !== 'agent' && last.author === author && now - last.ms < this.coalesceMs) {
+        await writeFile(last.file, source, 'utf8');
+        return;
+      }
+    }
+    let ms = Math.max(now, (last?.ms ?? 0) + 1);
+    let id = `${stampOf(ms)}-${author}`;
+    while (existsSync(join(dir, id + EXT))) id = `${stampOf(++ms)}-${author}`;
+    await writeFile(join(dir, id + EXT), source, 'utf8');
+    const excess = snaps.length + 1 - this.historyLimit;
+    for (let i = 0; i < excess; i++) await rm(snaps[i].file, { force: true });
+  }
+
+  /** History entries, newest first, each with a one-line summary of what changed from the one before. */
+  async history(name: string): Promise<HistoryEntry[]> {
+    name = normalizeName(name);
+    const snaps = await this.snapshots(name);
+    if (!snaps.length && !existsSync(this.pathOf(name))) throw new NotFoundError(`Diagram "${name}"`);
+    const out: HistoryEntry[] = [];
+    let prev: string | undefined;
+    for (const s of snaps) {
+      const src = await readFile(s.file, 'utf8').catch(() => '');
+      out.push({ id: s.id, at: new Date(s.ms).toISOString(), author: s.author, summary: summarizeChange(prev, src) });
+      prev = src;
+    }
+    return out.reverse();
+  }
+
+  async historyEntry(name: string, id: string): Promise<string> {
+    name = normalizeName(name);
+    if (!STAMP_RE.test(id)) throw new NotFoundError(`History entry "${id}" of "${name}"`, 'Use an id from diagram_history (GET /api/diagrams/:name/history).');
+    try {
+      return await readFile(join(this.historyDirOf(name), id + EXT), 'utf8');
+    } catch {
+      throw new NotFoundError(`History entry "${id}" of "${name}"`, 'Use an id from diagram_history (GET /api/diagrams/:name/history).');
+    }
+  }
+
+  /** Write an old version back as the current source (recorded as a new snapshot). */
+  async restore(name: string, id: string, opts: { author?: Author } = {}): Promise<WriteResult> {
+    const source = await this.historyEntry(name, id);
+    return this.write(name, source, { author: opts.author });
+  }
+
+  // -------------------------------------------------------------------------
+  // Watching for changes made by other processes
+  // -------------------------------------------------------------------------
+
+  /** Start watching the folder; resolves once the watcher is ready. Safe to call twice. */
+  async watch(): Promise<void> {
+    if (this.watcher) return;
+    await mkdir(this.dir, { recursive: true });
+    for (const file of await this.walk(this.dir)) {
+      const name = relative(this.dir, file).split(sep).join('/').slice(0, -EXT.length);
+      if (!isValidName(name) || this.known.has(name)) continue;
+      try {
+        this.known.set(name, contentVersion(await readFile(file, 'utf8')));
+      } catch {
+        // ignore
+      }
+    }
+    const root = this.dir;
+    this.watcher = watch(root, {
+      ignoreInitial: true,
+      ignored: (p, stats) => {
+        if (p === root) return false;
+        const b = basename(p);
+        if (b.startsWith('.') || b === 'node_modules') return true;
+        return !!stats?.isFile() && !b.endsWith(EXT);
+      },
+      awaitWriteFinish: { stabilityThreshold: 50, pollInterval: 20 },
+    });
+    this.watcher.on('add', (p) => void this.onDiskChange(p));
+    this.watcher.on('change', (p) => void this.onDiskChange(p));
+    this.watcher.on('unlink', (p) => void this.onDiskUnlink(p));
+    this.watcher.on('error', () => {});
+    await new Promise<void>((res) => this.watcher!.once('ready', () => res()));
+  }
+
+  async close(): Promise<void> {
+    await this.watcher?.close();
+    this.watcher = undefined;
+  }
+
+  private nameOfPath(p: string): string | null {
+    if (!p.endsWith(EXT)) return null;
+    const name = relative(this.dir, p).split(sep).join('/').slice(0, -EXT.length);
+    return isValidName(name) ? name : null;
+  }
+
+  private onDiskChange(p: string) {
+    const name = this.nameOfPath(p);
+    if (!name) return;
+    return this.lock(async () => {
+      const source = await this.readOrNull(name);
+      if (source === null) return;
+      const version = contentVersion(source);
+      if (this.known.get(name) === version) return;
+      this.known.set(name, version);
+      this.selfDeleted.delete(name);
+      await this.snapshot(name, source, 'external');
+      this.emit('change', { name, version, author: 'external' });
+    }).catch(() => {});
+  }
+
+  private onDiskUnlink(p: string) {
+    const name = this.nameOfPath(p);
+    if (!name) return;
+    return this.lock(async () => {
+      if (this.selfDeleted.delete(name)) return;
+      if (existsSync(p)) return;
+      this.known.delete(name);
+      this.summaryCache.delete(name);
+      this.emit('delete', { name });
+    }).catch(() => {});
+  }
+}
+
+/** One line saying what changed between two versions of a diagram's source. */
+export function summarizeChange(prev: string | undefined, next: string): string {
+  const b = parse(next).diagram;
+  const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  if (prev === undefined) return `created: ${count(b.nodes.length, 'node')}, ${count(b.edges.length, 'edge')}`;
+  const a = parse(prev).diagram;
+  const parts: string[] = [];
+  const diff = (kind: string, xs: string[], ys: string[]) => {
+    const added = ys.filter((y) => !xs.includes(y));
+    const removed = xs.filter((x) => !ys.includes(x));
+    const list = (l: string[]) => (l.length > 3 ? `${l.slice(0, 3).join(', ')} +${l.length - 3} more` : l.join(', '));
+    if (added.length) parts.push(`added ${kind}${added.length > 1 ? 's' : ''} ${list(added)}`);
+    if (removed.length) parts.push(`removed ${kind}${removed.length > 1 ? 's' : ''} ${list(removed)}`);
+  };
+  diff('node', a.nodes.map((n) => n.id), b.nodes.map((n) => n.id));
+  diff('edge', a.edges.map((e) => e.id), b.edges.map((e) => e.id));
+  diff('group', a.groups.map((g) => g.id), b.groups.map((g) => g.id));
+  const relabeled = b.nodes.filter((n) => {
+    const o = a.nodes.find((x) => x.id === n.id);
+    return o && o.label !== n.label;
+  });
+  if (relabeled.length) parts.push(`relabeled ${relabeled.map((n) => n.id).slice(0, 3).join(', ')}`);
+  const moved = Object.keys(b.positions).filter((id) => {
+    const p = a.positions[id];
+    return !p || p.x !== b.positions[id].x || p.y !== b.positions[id].y;
+  });
+  const unpinned = Object.keys(a.positions).filter((id) => !b.positions[id]);
+  if (moved.length) parts.push(`moved ${moved.slice(0, 3).join(', ')}${moved.length > 3 ? ` +${moved.length - 3} more` : ''}`);
+  if (unpinned.length) parts.push(`unpinned ${unpinned.length > 3 ? count(unpinned.length, 'node') : unpinned.join(', ')}`);
+  if (a.title !== b.title) parts.push(b.title ? `retitled "${b.title}"` : 'removed title');
+  if (a.direction !== b.direction) parts.push(`direction ${b.direction}`);
+  if (a.theme !== b.theme) parts.push(`theme ${b.theme}`);
+  if (!parts.length) {
+    const al = prev.split('\n');
+    const bl = next.split('\n');
+    let changed = Math.abs(al.length - bl.length);
+    for (let i = 0; i < Math.min(al.length, bl.length); i++) if (al[i] !== bl[i]) changed++;
+    parts.push(`edited ${count(Math.max(changed, 1), 'line')}`);
+  }
+  return parts.join('; ');
+}
