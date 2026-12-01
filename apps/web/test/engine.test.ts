@@ -1,6 +1,6 @@
 import { parse } from '@flowdraft/core';
 import { describe, expect, it } from 'vitest';
-import { IconCache, LayoutEngine, dragLayout, layoutSignature, svgFor, viewDiagnostics } from '../src/lib/engine';
+import { IconCache, LayoutEngine, changedIds, dragLayout, layoutSignature, parseCached, svgFor, viewDiagnostics } from '../src/lib/engine';
 
 const src = 'a: A\nb: B [color: red]\na -> b\n';
 
@@ -44,5 +44,22 @@ describe('IconCache', () => {
     expect(viewDiagnostics(d, icons).map((x) => x.message)).toEqual(['Unknown icon "nope:zzz"', 'Unknown icon "bad"']);
     const v = await new LayoutEngine(false).view('x [icon: lucide:db]\n');
     expect(svgFor(v, icons)).toContain('<path/>');
+  });
+});
+
+describe('drag frames', () => {
+  it('changedIds lists only what a drag moves: the node, its edges, its group', async () => {
+    const eng = new LayoutEngine(false);
+    const v = await eng.view('group g "G" {\n  a: A\n  b: B\n}\nc: C\na -> b\nb -> c\nc -> d\n');
+    const frame = dragLayout(v, { a: { x: v.layout.nodes.a.x - 80, y: v.layout.nodes.a.y - 80 } });
+    const ch = changedIds(v.layout, frame);
+    expect([...ch.nodes]).toEqual(['a']);
+    expect([...ch.edges].sort()).toEqual(['a->b']);
+    expect([...ch.groups]).toEqual(['g']);
+    expect(changedIds(v.layout, dragLayout(v, {}))).toEqual({ nodes: new Set(), groups: new Set(), edges: new Set() });
+  });
+  it('parseCached returns the same result for the same source', () => {
+    expect(parseCached(src)).toBe(parseCached(src));
+    expect(parseCached(src + 'c\n')).not.toBe(parseCached(src));
   });
 });

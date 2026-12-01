@@ -15,7 +15,7 @@ import { Button, cx, useCopy, useToast } from './components/ui';
 import { detectBackend, NotFoundError, type Backend, type DiagramMeta } from './lib/backend';
 import { addGroupOps, addNodeOps, commitMove, deleteOps, draggedNodes, duplicateOps, tryApply } from './lib/canvasOps';
 import { diffLines, merge3 } from './lib/diff';
-import { IconCache, LayoutEngine, svgFor, viewDiagnostics, type View } from './lib/engine';
+import { IconCache, LayoutEngine, parseCached, svgFor, viewDiagnostics, type View } from './lib/engine';
 import { download, exportFileName, hasDrawio, hasMermaid, runInterop, svgToPng } from './lib/exporters';
 import { changedElements, elementsAtPos, lineOf, parseRefKey, pruneSelection, refKey, sameSelection, type Selection } from './lib/model';
 import { DiagramSession, type SessionSnapshot } from './lib/session';
@@ -270,7 +270,7 @@ export function App() {
 
   // Code cursor → canvas selection (SyncTeX-style).
   const onCursor = useCallback((line: number, col: number) => {
-    const res = parse(sourceRef.current);
+    const res = parseCached(sourceRef.current);
     const refs = elementsAtPos(res, line, col).map(refKey);
     if (!sameSelection(refs, selRef.current)) {
       setSelection(refs);

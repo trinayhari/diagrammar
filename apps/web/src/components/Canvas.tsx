@@ -1,7 +1,13 @@
 import type { Box, EditOp, Layout, Point } from '@flowdraft/core';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { addNodeOps, connectOps, connectToNewNodeOps, draggedNodes, labelOp, movedPositions } from '../lib/canvasOps';
-import { dragLayout, type View } from '../lib/engine';
+import { changedIds, dragLayout, type LayoutPart, type View } from '../lib/engine';
+
+const KINDS: Array<[LayoutPart, string]> = [
+  ['nodes', 'node'],
+  ['groups', 'group'],
+  ['edges', 'edge'],
+];
 import { parseRefKey, refKey, toggleInSelection, type Selection } from '../lib/model';
 import { clamp } from '../lib/util';
 import { cx } from './ui';
@@ -86,7 +92,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
   const [animate, setAnimate] = useState(false);
   const [gesture, setGesture] = useState<Gesture>(null);
   const gRef = useRef<Gesture>(null);
-  const [drag, setDrag] = useState<{ layout: Layout; svg: string } | null>(null);
+  const [drag, setDrag] = useState<{ layout: Layout } | null>(null);
+  const svgHost = useRef<HTMLDivElement>(null);
+  /** Elements of the rendered SVG replaced in place during a drag (React's innerHTML is restored after). */
+  const patched = useRef<Record<LayoutPart, Set<string>>>({ nodes: new Set(), groups: new Set(), edges: new Set() });
   const [hover, setHover] = useState<string | null>(null);
   const [space, setSpace] = useState(false);
   const [editing, setEditing] = useState<{ key: string; value: string; box: Box } | null>(null);
@@ -99,7 +108,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
   const revealRef = useRef<((key: string) => void) | null>(null);
 
   const layout = drag?.layout ?? view?.layout ?? null;
-  const svg = drag?.svg ?? props.svg;
+  const svg = props.svg;
   const vb = useMemo(() => parseViewBox(svg), [svg]);
 
   const setGestureBoth = (g: Gesture) => {
@@ -357,15 +366,59 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
     [],
   );
 
-  const renderDrag = useCallback((positions: Record<string, Point>) => {
-    cancelAnimationFrame(raf.current);
-    raf.current = requestAnimationFrame(() => {
-      const v = propsRef.current.view;
-      if (!v) return;
-      const l = dragLayout(v, positions);
-      setDrag({ layout: l, svg: propsRef.current.renderLayout(l) });
-    });
+  /**
+   * Show a drag frame by replacing only the elements it moves (the dragged nodes, their edges, the groups
+   * that grow) in the rendered SVG. Re-rendering and re-parsing the whole SVG on every frame took
+   * 50–550 ms per frame on a 150-node diagram.
+   */
+  const patchDrag = useCallback((l: Layout) => {
+    const v = propsRef.current.view;
+    const root = svgHost.current?.querySelector('svg');
+    if (!v || !root) return;
+    const changed = changedIds(v.layout, l);
+    // Elements patched in an earlier frame but back in place now are re-rendered too (to their original look).
+    const ids: Record<LayoutPart, Set<string>> = { nodes: new Set(), groups: new Set(), edges: new Set() };
+    for (const [k] of KINDS) for (const id of [...changed[k], ...patched.current[k]]) ids[k].add(id);
+    if (!ids.nodes.size && !ids.groups.size && !ids.edges.size) return;
+    const pick = <T,>(rec: Record<string, T>, keep: Set<string>) => Object.fromEntries([...keep].filter((id) => rec[id]).map((id) => [id, rec[id]]));
+    const partial: Layout = { ...l, nodes: pick(l.nodes, ids.nodes), groups: pick(l.groups, ids.groups), edges: pick(l.edges, ids.edges) };
+    const tpl = document.createElement('template');
+    tpl.innerHTML = propsRef.current.renderLayout(partial);
+    for (const [k, kind] of KINDS) {
+      for (const el of Array.from(tpl.content.querySelectorAll(`[data-fd-kind="${kind}"][data-fd-id]`))) {
+        const id = el.getAttribute('data-fd-id')!;
+        root.querySelector(`[data-fd-kind="${kind}"][data-fd-id="${CSS.escape(id)}"]`)?.replaceWith(el);
+      }
+      patched.current[k] = changed[k];
+    }
   }, []);
+
+  /** Put back what React rendered (a drag that ended without changing the source). */
+  const restoreSvg = useCallback(() => {
+    const p = patched.current;
+    if (!p.nodes.size && !p.groups.size && !p.edges.size) return;
+    patched.current = { nodes: new Set(), groups: new Set(), edges: new Set() };
+    if (svgHost.current) svgHost.current.innerHTML = propsRef.current.svg;
+  }, []);
+
+  // A new SVG from React replaces the whole content, patched elements included.
+  useLayoutEffect(() => {
+    patched.current = { nodes: new Set(), groups: new Set(), edges: new Set() };
+  }, [props.svg]);
+
+  const renderDrag = useCallback(
+    (positions: Record<string, Point>) => {
+      cancelAnimationFrame(raf.current);
+      raf.current = requestAnimationFrame(() => {
+        const v = propsRef.current.view;
+        if (!v) return;
+        const l = dragLayout(v, positions);
+        patchDrag(l);
+        setDrag({ layout: l });
+      });
+    },
+    [patchDrag],
+  );
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (editing) return;
@@ -468,6 +521,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
         const dx = (e.clientX - g.startClient.x) / vpRef.current.s;
         const dy = (e.clientY - g.startClient.y) / vpRef.current.s;
         props.onMove(movedPositions(g.starts, dx, dy, e.altKey ? 0 : 1));
+        // The move re-renders synchronously; if it changed nothing (dropped where it was), undo the patches.
+        requestAnimationFrame(restoreSvg);
       } else {
         if (!g.additive && propsRef.current.selection.length > 1) props.onSelect([g.key]);
         // A click: once the inspector is up, keep the element out from under it.
@@ -601,15 +656,17 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={() => {
+        cancelAnimationFrame(raf.current);
         setGestureBoth(null);
         setDrag(null);
+        restoreSvg();
       }}
       onPointerLeave={() => !gRef.current && setHover(null)}
       onDoubleClick={onDoubleClick}
       onContextMenu={(e) => e.preventDefault()}
     >
       <div className={cx('world', animate && 'animate')} style={{ transform: `translate(${vp.x}px, ${vp.y}px) scale(${s})` }}>
-        {vb && <div className="diagram-svg" style={{ left: vb.x, top: vb.y, width: vb.w, height: vb.h }} dangerouslySetInnerHTML={{ __html: svg }} />}
+        {vb && <div className="diagram-svg" ref={svgHost} style={{ left: vb.x, top: vb.y, width: vb.w, height: vb.h }} dangerouslySetInnerHTML={{ __html: svg }} />}
         <svg className="overlay" width="1" height="1" style={{ ['--s' as string]: s }}>
           {overlay}
         </svg>

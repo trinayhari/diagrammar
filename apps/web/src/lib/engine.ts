@@ -3,7 +3,26 @@
  * ELK runs without pinned positions and the result is cached by the diagram's layout-relevant structure,
  * so dragging, recoloring and re-pinning never re-run ELK — `applyPinned` re-routes the affected edges.
  */
-import { applyPinned, layoutDiagram, parse, renderSvg, type Diagnostic, type Diagram, type IconData, type Layout, type ParseResult, type Point } from '@flowdraft/core';
+import { applyPinned, layoutDiagram, parse, renderSvg, type Box, type Diagnostic, type Diagram, type IconData, type Layout, type ParseResult, type Point } from '@flowdraft/core';
+
+/**
+ * parse() with a small cache keyed by the source. One keystroke used to parse the same source up to three
+ * times (the synchronous re-layout check, the debounced render, the cursor → selection sync): ~10 ms each
+ * at 150 nodes. parse() is pure and its result is treated as immutable, so sharing it is safe.
+ */
+const parseCache = new Map<string, ParseResult>();
+export function parseCached(source: string): ParseResult {
+  let r = parseCache.get(source);
+  if (r) {
+    parseCache.delete(source);
+    parseCache.set(source, r);
+    return r;
+  }
+  r = parse(source);
+  parseCache.set(source, r);
+  if (parseCache.size > 8) parseCache.delete(parseCache.keys().next().value!);
+  return r;
+}
 
 export interface View {
   source: string;
@@ -110,7 +129,7 @@ export class LayoutEngine {
 
   /** Lay out a source. Cached by structure, so position-only and style-only edits are instant. */
   async view(source: string): Promise<View> {
-    const parsed = parse(source);
+    const parsed = parseCached(source);
     const diagram = parsed.diagram;
     const sig = layoutSignature(diagram);
     let base = this.cache.get(sig);
@@ -125,7 +144,7 @@ export class LayoutEngine {
 
   /** Synchronous re-layout for a source whose structure is cached (or null): used right after canvas edits. */
   viewSync(source: string): View | null {
-    const parsed = parse(source);
+    const parsed = parseCached(source);
     const base = this.cache.get(layoutSignature(parsed.diagram));
     if (!base) return null;
     return { source, parsed, diagram: parsed.diagram, base, layout: applyPinned(parsed.diagram, cloneLayout(base)) };
@@ -135,6 +154,25 @@ export class LayoutEngine {
 /** Layout during a drag: pins plus the in-progress positions, with edges re-routed, no ELK. */
 export function dragLayout(view: View, extra: Record<string, Point>): Layout {
   return applyPinned(view.diagram, cloneLayout(view.base), extra);
+}
+
+export type LayoutPart = 'nodes' | 'groups' | 'edges';
+
+const sameBox = (a: Box | undefined, b: Box | undefined) => !!a && !!b && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+function sameRoute(a: Layout['edges'][string] | undefined, b: Layout['edges'][string] | undefined) {
+  if (!a || !b) return a === b;
+  if (a.points.length !== b.points.length || !!a.label !== !!b.label) return false;
+  if (a.label && b.label && !sameBox(a.label, b.label)) return false;
+  return a.points.every((p, i) => p.x === b.points[i].x && p.y === b.points[i].y);
+}
+
+/** Ids whose geometry differs between two layouts (what a drag frame actually changes). */
+export function changedIds(base: Layout, next: Layout): Record<LayoutPart, Set<string>> {
+  const out: Record<LayoutPart, Set<string>> = { nodes: new Set(), groups: new Set(), edges: new Set() };
+  for (const id in next.nodes) if (!sameBox(next.nodes[id], base.nodes[id])) out.nodes.add(id);
+  for (const id in next.groups) if (!sameBox(next.groups[id], base.groups[id])) out.groups.add(id);
+  for (const id in next.edges) if (!sameRoute(next.edges[id], base.edges[id])) out.edges.add(id);
+  return out;
 }
 
 /** Icon cache shared by the preview and exports; the resolver handed to core is synchronous. */

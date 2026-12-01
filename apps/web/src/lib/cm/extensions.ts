@@ -3,8 +3,9 @@ import { autocompletion, type Completion, type CompletionResult, type Completion
 import { setDiagnostics, type Diagnostic as CMDiagnostic } from '@codemirror/lint';
 import { RangeSetBuilder, StateEffect, StateField, type EditorState, type Text } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import { PALETTE, PALETTE_NAMES, SHAPES, THEMES, cssColor, isColor, parse, type Diagnostic } from '@flowdraft/core';
+import { PALETTE, PALETTE_NAMES, SHAPES, THEMES, cssColor, isColor, type Diagnostic } from '@flowdraft/core';
 import { completionContext } from './context';
+import { parseCached } from '../engine';
 
 const NODE_KEYS: Array<[string, string]> = [
   ['shape', 'rounded, rect, cylinder, person, diamond…'],
@@ -62,7 +63,7 @@ export function flowdraftCompletion(deps: CompletionDeps): CompletionSource {
     if (!c) return null;
     const from = line.from + c.from;
     const ids = () => {
-      const d = parse(ctx.state.doc.toString()).diagram;
+      const d = parseCached(ctx.state.doc.toString()).diagram;
       return [
         ...d.nodes.map((n): Completion => ({ label: n.id, type: 'variable', detail: n.label !== n.id ? n.label : undefined, boost: 1 })),
         ...d.groups.map((g): Completion => ({ label: g.id, type: 'namespace', detail: `group · ${g.label}` })),
