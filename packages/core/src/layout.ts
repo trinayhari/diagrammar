@@ -5,6 +5,9 @@ import { textWidth, wrapText } from './measure.js';
 export const FONT_SIZE = 14;
 export const LINE_HEIGHT = 18;
 export const ICON_SIZE = 48;
+/** Icon drawn beside the label inside a shaped node. */
+export const INLINE_ICON = 20;
+export const INLINE_ICON_GAP = 6;
 const LABEL_MAX = 180;
 const GROUP_PAD = { top: 40, side: 20, bottom: 20 };
 /** Above this many nodes (groups included) or edges, layout trades some polish for speed. */
@@ -18,9 +21,9 @@ export interface NodeGeometry {
 
 /** Size of a node and its wrapped label lines. Shared by layout and renderer. */
 export function nodeGeometry(n: DiagramNode): NodeGeometry {
-  const maxW = n.width ? Math.max(40, n.width - 24) : n.shape === 'icon' || n.shape === 'person' ? 140 : LABEL_MAX;
+  const iconW = n.icon && n.shape !== 'icon' && n.shape !== 'person' ? INLINE_ICON + INLINE_ICON_GAP : 0;
+  const maxW = n.width ? Math.max(40, n.width - 24 - iconW) : n.shape === 'icon' || n.shape === 'person' ? 140 : LABEL_MAX;
   const lines = n.label ? wrapText(n.label, FONT_SIZE, maxW) : [];
-  const iconW = n.icon && n.shape !== 'icon' && n.shape !== 'text' && n.shape !== 'person' ? 26 : 0;
   const tw = Math.max(0, ...lines.map((l) => textWidth(l, FONT_SIZE))) + iconW;
   const th = lines.length * LINE_HEIGHT;
   let w: number;
@@ -208,7 +211,121 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
   // Missing routes (rare) get straight lines.
   for (const e of d.edges) if (!layout.edges[e.id]) layout.edges[e.id] = straightRoute(d, layout, e.id);
   applyPinned(d, layout);
+  for (const e of d.edges) snapToOutline(d, layout, e.id);
   return layout;
+}
+
+/** Is a point (relative to the node's top-left corner) inside what is drawn for the node? */
+function insideNode(n: DiagramNode, w: number, h: number, x: number, y: number, withLabel = true): boolean {
+  const dx = x - w / 2;
+  const dy = y - h / 2;
+  const labelBox = (top: number) => {
+    const lines = nodeGeometry(n).lines;
+    const tw = Math.max(0, ...lines.map((l) => textWidth(l, FONT_SIZE))) + 6;
+    return withLabel && y >= top && y <= h && Math.abs(dx) <= tw / 2;
+  };
+  switch (n.shape) {
+    case 'diamond':
+      return Math.abs(dx) / (w / 2) + Math.abs(dy) / (h / 2) <= 1.001;
+    case 'circle':
+    case 'ellipse':
+      return (dx / (w / 2)) ** 2 + (dy / (h / 2)) ** 2 <= 1.002;
+    case 'cloud':
+      return (dx / (w / 2)) ** 2 + ((dy + h * 0.03) / (h * 0.42)) ** 2 <= 1;
+    case 'hexagon': {
+      const k = Math.min(20, w / 4);
+      return Math.abs(dx) <= w / 2 - k * (Math.abs(dy) / (h / 2)) + 0.5;
+    }
+    case 'icon': {
+      const inIcon = Math.abs(dx) <= ICON_SIZE / 2 && y >= 0 && y <= ICON_SIZE;
+      return inIcon || labelBox(ICON_SIZE + 4);
+    }
+    case 'person': {
+      const head = (x - w / 2) ** 2 + (y - 11) ** 2 <= 100;
+      const body = Math.abs(dx) <= 20 && y >= 22 && y <= 44;
+      return head || body || labelBox(48);
+    }
+    case 'text':
+      return labelBox(0);
+    default:
+      return true;
+  }
+}
+
+/**
+ * ELK attaches edges to bounding boxes. Move each end onto the outline that is actually drawn
+ * (a diamond's edge, an icon, a circle) so arrows touch the shape instead of stopping short of it.
+ */
+function snapToOutline(d: Diagram, layout: Layout, edgeId: string) {
+  const e = d.edges.find((x) => x.id === edgeId);
+  const route = layout.edges[edgeId];
+  if (!e || !route || route.points.length < 2 || e.from === e.to) return;
+  const snap = (nodeId: string, endIdx: number, nextIdx: number) => {
+    const n = d.nodes.find((x) => x.id === nodeId);
+    const box = layout.nodes[nodeId];
+    if (!n || !box || n.shape === 'rect' || n.shape === 'rounded' || n.shape === 'stadium' || n.shape === 'cylinder' || n.shape === 'queue' || n.shape === 'document' || n.shape === 'note' || n.shape === 'parallelogram') return;
+    const march = () => {
+      const p = route.points[endIdx];
+      const q = route.points[nextIdx];
+      const len = Math.hypot(p.x - q.x, p.y - q.y);
+      if (len < 1) return true;
+      const ux = (p.x - q.x) / len;
+      const uy = (p.y - q.y) / len;
+      const max = Math.max(box.w, box.h);
+      for (let t = 0; t <= max; t += 1) {
+        const x = p.x + ux * t;
+        const y = p.y + uy * t;
+        // Lines arriving from the side attach to the icon itself, not to the label under it.
+        if (insideNode(n, box.w, box.h, x - box.x, y - box.y, Math.abs(uy) > 0.5)) {
+          if (t > 0) route.points[endIdx] = { x, y };
+          return true;
+        }
+      }
+      return false;
+    };
+    if (march()) return;
+    // The line passes beside the drawing (e.g. between an icon and its label): slide the last
+    // orthogonal segment onto the icon, keeping the route orthogonal.
+    if (n.shape !== 'icon' && n.shape !== 'person') return;
+    const p = route.points[endIdx];
+    const q = route.points[nextIdx];
+    const horizontal = Math.abs(p.y - q.y) < 0.5;
+    if (!horizontal && Math.abs(p.x - q.x) >= 0.5) return;
+    // Range the shared coordinate may take so the segment hits this icon...
+    let [lo, hi] = horizontal ? [box.y + 6, box.y + (n.shape === 'icon' ? ICON_SIZE : 44) - 6] : [box.x + box.w / 2 - 16, box.x + box.w / 2 + 16];
+    // ...and, for a straight two-point edge, still hits the node at the other end.
+    if (route.points.length === 2) {
+      const otherId = endIdx === 0 ? e.to : e.from;
+      const o = layout.nodes[otherId] ?? layout.groups[otherId];
+      const on = d.nodes.find((x) => x.id === otherId);
+      if (!o) return;
+      const iconish = on && (on.shape === 'icon' || on.shape === 'person');
+      const [olo, ohi] = horizontal
+        ? iconish ? [o.y + 6, o.y + (on!.shape === 'icon' ? ICON_SIZE : 44) - 6] : [o.y + 6, o.y + o.h - 6]
+        : iconish ? [o.x + o.w / 2 - 16, o.x + o.w / 2 + 16] : [o.x + 6, o.x + o.w - 6];
+      lo = Math.max(lo, olo);
+      hi = Math.min(hi, ohi);
+      if (lo > hi) return;
+    }
+    const cur = horizontal ? p.y : p.x;
+    const v = Math.min(hi, Math.max(lo, cur));
+    if (v === cur) return;
+    const delta = v - cur;
+    const set = (pt: Point) => (horizontal ? { ...pt, y: v } : { ...pt, x: v });
+    // Move a label that sits on this segment along with it.
+    const lab = route.label;
+    if (lab) {
+      const c = horizontal ? lab.y + lab.h / 2 : lab.x + lab.w / 2;
+      const [a, b] = horizontal ? [Math.min(p.x, q.x), Math.max(p.x, q.x)] : [Math.min(p.y, q.y), Math.max(p.y, q.y)];
+      const along = horizontal ? lab.x + lab.w / 2 : lab.y + lab.h / 2;
+      if (Math.abs(c - cur) < 1 && along >= a && along <= b) route.label = horizontal ? { ...lab, y: lab.y + delta } : { ...lab, x: lab.x + delta };
+    }
+    route.points[endIdx] = set(p);
+    route.points[nextIdx] = set(q);
+    march();
+  };
+  snap(e.to, route.points.length - 1, route.points.length - 2);
+  snap(e.from, 0, 1);
 }
 
 /**
@@ -340,7 +457,11 @@ export function applyPinned(d: Diagram, layout: Layout, extra: Record<string, Po
     layout.groups[gid] = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
     moved.add(gid);
   }
-  for (const e of d.edges) if (moved.has(e.from) || moved.has(e.to)) layout.edges[e.id] = straightRoute(d, layout, e.id);
+  for (const e of d.edges)
+    if (moved.has(e.from) || moved.has(e.to)) {
+      layout.edges[e.id] = straightRoute(d, layout, e.id);
+      snapToOutline(d, layout, e.id);
+    }
   return layout;
 }
 

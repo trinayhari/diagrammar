@@ -327,3 +327,32 @@ back -> user: sends a confirmation email after a while`;
     expect(Date.now() - t).toBeLessThan(20000);
   }, 60000);
 });
+
+describe('edge endpoints', () => {
+  const icons = () => ({ body: '<rect width="24" height="24"/>', width: 24, height: 24 });
+  it('arrows touch a diamond instead of its bounding box', async () => {
+    const r = await render('direction down\na -> d\nd: Ok? [shape: diamond]', { icons });
+    const pts = r.layout.edges['a->d'].points;
+    const end = pts[pts.length - 1];
+    const b = r.layout.nodes.d;
+    // on the diamond's outline: |dx|/(w/2) + |dy|/(h/2) == 1
+    const k = Math.abs(end.x - (b.x + b.w / 2)) / (b.w / 2) + Math.abs(end.y - (b.y + b.h / 2)) / (b.h / 2);
+    expect(k).toBeGreaterThan(0.95);
+    expect(k).toBeLessThan(1.05);
+  });
+
+  it('side arrows attach to the icon, not the gap beside its label', async () => {
+    const r = await render('a: A [icon: x:y]\nb: Bee with a long label [icon: x:y]\na -> b', { icons });
+    const pts = r.layout.edges['a->b'].points;
+    const end = pts[pts.length - 1];
+    const b = r.layout.nodes.b;
+    expect(end.y).toBeLessThanOrEqual(b.y + 48);
+    expect(end.x).toBeGreaterThan(b.x + b.w / 2 - 26);
+  });
+
+  it('shaped nodes leave room for an inline icon', async () => {
+    const { nodeGeometry, parse: p } = await import('../src/index.js');
+    const [plain, withIcon] = p('a: Pull request opened [shape: stadium]\nb: Pull request opened [shape: stadium, icon: x:y]').diagram.nodes;
+    expect(nodeGeometry(withIcon).w - nodeGeometry(plain).w).toBeGreaterThanOrEqual(26);
+  });
+});
