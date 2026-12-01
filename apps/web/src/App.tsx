@@ -386,8 +386,11 @@ export function App() {
   // Boot: pick the backend, open the diagram in the URL (or the last / most recent / welcome).
   useEffect(() => {
     let unsub = () => {};
+    let cancelled = false;
     void (async () => {
       const b = await detectBackend();
+      // Unmounted meanwhile (StrictMode's double mount, HMR): don't leave an SSE connection behind.
+      if (cancelled) return;
       backendRef.current = b;
       setBackend(b);
       let refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -428,6 +431,7 @@ export function App() {
     };
     window.addEventListener('beforeunload', beforeUnload);
     return () => {
+      cancelled = true;
       unsub();
       window.removeEventListener('popstate', onPop);
       window.removeEventListener('beforeunload', beforeUnload);
