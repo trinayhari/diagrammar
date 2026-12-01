@@ -7,6 +7,12 @@ npx flowdraft init                 # creates ./diagrams/example.fd and prints MC
 npx flowdraft serve --open         # editor + HTTP API on http://127.0.0.1:5178 (MCP at /mcp)
 npx flowdraft render diagrams/example.fd -o example.svg
 npx flowdraft check diagrams       # exit 1 on errors; file:line:col diagnostics
+
+# bring in what exists: terraform, kubernetes (k8s), helm, compose, mermaid, dot, drawio
+npx flowdraft import terraform ./infra -o diagrams/infra.fd
+npx flowdraft import helm ./charts/web -f values-prod.yaml --name k8s/web   # needs helm on PATH
+kubectl get deploy,svc,ing -o yaml | npx flowdraft import k8s - -o diagrams/cluster.fd
+npx flowdraft export diagrams/infra.fd -o infra.excalidraw                   # .svg .png .drawio .mmd .excalidraw
 ```
 
 ## Connect an agent
@@ -19,6 +25,11 @@ claude mcp add flowdraft -- npx -y flowdraft mcp --dir ./diagrams
 results link straight to `http://127.0.0.1:5178/d/<name>`. Pass `--no-editor` to skip it. Any client
 that speaks Streamable HTTP can instead use `http://127.0.0.1:5178/mcp` while `flowdraft serve` runs.
 
+`import_diagram` reads files only inside the folder the server was started in (unless that's `/` or your
+home folder), the workspace, and folders you add with `--allow-read <dir>` (repeatable, or
+`$FLOWDRAFT_ALLOW_READ`), and never hidden files or folders, so a prompt-injected model can't import
+`~/.ssh` or `~/.aws` into a diagram. For other files the agent can pass their text as `source`.
+
 | Tool | What it does |
 |---|---|
 | `diagram_syntax` | The language reference and examples (`example: "aws-serverless"`) |
@@ -28,7 +39,8 @@ that speaks Streamable HTTP can instead use `http://127.0.0.1:5178/mcp` while `f
 | `edit_diagram` | Structured edits that keep a person's layout, comments and formatting (preferred) |
 | `update_diagram` | Replace the whole source; requires `baseVersion`, so a person's concurrent edits are never lost |
 | `render_diagram` | PNG or SVG of a saved diagram or unsaved source |
-| `export_diagram` | Write SVG / PNG / draw.io / Mermaid to a file (only files with those extensions) |
+| `import_diagram` | Turn Terraform, Kubernetes manifests, Helm charts, Docker Compose, Mermaid, DOT or draw.io (text or a file/folder) into a saved, rendered diagram, with notes on what was approximated |
+| `export_diagram` | Write SVG / PNG / draw.io / Mermaid / Excalidraw to a file (only files with those extensions) |
 | `list_diagrams`, `delete_diagram`, `diagram_history`, `restore_version` | Workspace and history |
 
 Resources: `flowdraft://syntax`, `flowdraft://diagrams/{name}`. Prompt: `draw_diagram`.

@@ -2,17 +2,19 @@
 import { spawn } from 'node:child_process';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { EXAMPLES, THEMES, type Diagnostic } from '@flowdraft/core';
+import { EXAMPLES, THEMES, parse, type Diagnostic } from '@flowdraft/core';
 import { FlowdraftError } from './errors.js';
 import { defaultIcons } from './icons.js';
 import { createApp, startServer, type RunningServer } from './http.js';
 import { createMcpServer } from './mcp.js';
 import { packageVersion } from './paths.js';
-import { exportSource, formatFromPath, renderDiagram } from './rendering.js';
-import { DiagramStore } from './store.js';
+import { EXPORT_FORMATS, EXTENSIONS, exportSource, formatFromPath, renderDiagram, type ExportFormat } from './rendering.js';
+import { FORMAT_LABEL, IMPORT_FORMATS, ImportError, convertImport, helmTemplate, isEmptyImport, parseImportFormat, phraseWarning, readImportPath } from './importing.js';
+import { DiagramStore, normalizeName } from './store.js';
 
 const DEFAULT_PORT = 5178;
 const DEFAULT_HOST = '127.0.0.1';
@@ -26,7 +28,10 @@ Usage: flowdraft <command> [options]
 Commands:
   serve            Start the editor and HTTP API (and MCP over HTTP at /mcp)
   mcp              Run the MCP server over stdio (also starts the editor in the same process)
-  render <file>    Render a .fd file to PNG, SVG, draw.io or Mermaid
+  render <file>    Render a .fd file to PNG, SVG, draw.io, Mermaid or Excalidraw
+  export <file>    Same as render: export a .fd file (-o out.svg|png|drawio|mmd|excalidraw)
+  import <from> <path>
+                   Turn Terraform, Kubernetes, Helm, Compose, Mermaid, DOT or draw.io into a .fd file
   check <files>    Check .fd files for errors (exit code 1 if any)
   init             Create a diagrams folder with an example and print MCP config snippets
 
@@ -43,6 +48,8 @@ Options:
       --host <host>   Interface to listen on (default 127.0.0.1; 0.0.0.0 serves your network)
       --open          Open the editor in a browser
       --web <dir>     Serve the editor from this folder instead of the bundled build
+      --allow-read <dir>
+                      Let MCP's import_diagram read this folder too (repeatable; also $FLOWDRAFT_ALLOW_READ)
   -h, --help          Show this help`,
   mcp: `Usage: flowdraft mcp [options]
 
@@ -56,18 +63,56 @@ Options:
   -p, --port <port>   Editor port (default 5178)
       --host <host>   Editor interface (default 127.0.0.1)
       --no-editor     Don't start the editor (tool results then have no editor links)
+      --allow-read <dir>
+                      Let import_diagram read this folder too (repeatable; also $FLOWDRAFT_ALLOW_READ).
+                      By default it reads only the current folder and the workspace, never hidden files.
   -h, --help          Show this help
 
 Example (Claude Code):  claude mcp add flowdraft -- npx -y flowdraft mcp --dir ./diagrams`,
-  render: `Usage: flowdraft render <file.fd> [options]
+  render: `Usage: flowdraft render <file.fd> [options]   (also: flowdraft export)
 
-Render a diagram file. The format follows the output's extension: .png (default), .svg, .drawio, .mmd.
+Render or export a diagram file. The format follows the output's extension: .png (default), .svg,
+.drawio (draw.io / diagrams.net), .mmd (Mermaid), .excalidraw (Excalidraw).
 
 Options:
-  -o, --out <file>    Output file (default: <file>.png next to the input; "-" writes SVG to stdout)
-  -t, --theme <name>  Theme: ${THEMES.join(', ')}
-  -s, --scale <n>     PNG pixel ratio (default 2)
-  -h, --help          Show this help`,
+  -o, --out <file>      Output file (default: <file>.png next to the input; "-" writes to stdout, SVG unless --format)
+  -f, --format <fmt>    ${EXPORT_FORMATS.join(', ')} (default: from the output's extension)
+  -t, --theme <name>    Theme: ${THEMES.join(', ')}
+  -s, --scale <n>       PNG pixel ratio (default 2)
+  -h, --help            Show this help`,
+  import: `Usage: flowdraft import <from> <path|-> [options]
+
+Convert existing infrastructure or diagrams to FlowDraft source. <from> is one of:
+  terraform    a .tf file, or a folder of them (modules included)
+  kubernetes   a manifest (.yaml/.yml/.json), or a folder of them (also: k8s)
+  helm         a chart folder (with Chart.yaml) or .tgz, rendered with "helm template" (needs helm)
+  compose      a compose file, or a folder with compose.yaml / docker-compose.yml
+  mermaid      a Mermaid flowchart (.mmd)
+  dot          a Graphviz file (.dot/.gv)
+  drawio       a draw.io file (.drawio/.xml)
+"-" reads from stdin. Without -o or --name the source is printed to stdout; notes go to stderr.
+
+Options:
+  -o, --out <file.fd>   Write the source to this file
+  -n, --name <name>     Save it as a diagram in the workspace (with history), e.g. "infra/aws"
+  -d, --dir <dir>       Workspace folder for --name (default: $FLOWDRAFT_DIR or ./diagrams)
+      --force           Replace an existing file or diagram
+      --title <text>    Diagram title
+      --direction <d>   right, down, left or up
+  -r, --render <file>   Also render the result (e.g. out.png, out.svg)
+      --rbac            kubernetes/helm: also draw RBAC objects
+      --fold-services   kubernetes/helm: draw a ClusterIP Service as part of the one workload behind it
+      --keep-glue       terraform: keep glue resources (associations, attachments, …)
+Helm:
+  -f, --values <file>   Values file (repeatable)
+      --release <name>  Release name (default: the chart's name)
+      --namespace <ns>  Namespace to template into
+  -h, --help            Show this help
+
+Examples:
+  flowdraft import terraform ./infra -o infra.fd
+  flowdraft import helm ./charts/web -f values-prod.yaml --name k8s/web
+  kubectl get deploy,svc,ing -o yaml | flowdraft import kubernetes - -o cluster.fd`,
   check: `Usage: flowdraft check [files or folders...]
 
 Check .fd files (folders are searched recursively; default: the workspace folder) and print
@@ -147,10 +192,10 @@ function sameDir(a: string, b: string) {
  */
 async function startOrReuse(
   store: DiagramStore,
-  opts: { port: number; host: string; web?: string; urlRef: { url?: string } },
+  opts: { port: number; host: string; web?: string; urlRef: { url?: string }; allowRead?: string[] },
 ): Promise<{ url: string; server?: RunningServer; reused: boolean }> {
   const allowedHosts = opts.host === '0.0.0.0' || opts.host === '::' ? ['*'] : [opts.host];
-  const app = createApp({ store, webDir: opts.web, baseUrl: () => opts.urlRef.url, allowedHosts, cwd: process.cwd() });
+  const app = createApp({ store, webDir: opts.web, baseUrl: () => opts.urlRef.url, allowedHosts, cwd: process.cwd(), allowRead: opts.allowRead });
   for (let port = opts.port, tries = 0; tries < 20; port++, tries++) {
     try {
       const server = await startServer(app, { port, host: opts.host });
@@ -173,6 +218,12 @@ async function startOrReuse(
 // Commands
 // ---------------------------------------------------------------------------
 
+/** --allow-read folders plus $FLOWDRAFT_ALLOW_READ (separated like PATH), absolute. */
+function allowReadOf(flags: string[] = []): string[] {
+  const env = (process.env.FLOWDRAFT_ALLOW_READ ?? '').split(delimiter).filter(Boolean);
+  return [...flags, ...env].map((p) => resolve(p.replace(/^~(?=$|[/\\])/, homedir())));
+}
+
 async function cmdServe(argv: string[]) {
   const { values } = parseArgs({
     args: argv,
@@ -182,6 +233,7 @@ async function cmdServe(argv: string[]) {
       host: { type: 'string' },
       open: { type: 'boolean' },
       web: { type: 'string' },
+      'allow-read': { type: 'string', multiple: true },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -195,6 +247,7 @@ async function cmdServe(argv: string[]) {
     host: values.host ?? DEFAULT_HOST,
     web: values.web ? resolve(values.web) : undefined,
     urlRef,
+    allowRead: allowReadOf(values['allow-read']),
   });
   urlRef.url = url;
   if (reused) {
@@ -225,6 +278,7 @@ async function cmdMcp(argv: string[]) {
       host: { type: 'string' },
       'no-editor': { type: 'boolean' },
       web: { type: 'string' },
+      'allow-read': { type: 'string', multiple: true },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -238,7 +292,8 @@ async function cmdMcp(argv: string[]) {
   let server: RunningServer | undefined;
   const editor = !values['no-editor'];
 
-  const mcp = createMcpServer(store, { editorUrl: () => urlRef.url, cwd: process.cwd() });
+  const allowRead = allowReadOf(values['allow-read']);
+  const mcp = createMcpServer(store, { editorUrl: () => urlRef.url, cwd: process.cwd(), allowRead });
   const transport = new StdioServerTransport();
   let closing = false;
   const shutdown = async () => {
@@ -259,7 +314,7 @@ async function cmdMcp(argv: string[]) {
   // restore_version can bring them back) and are credited to "external" rather than to the agent.
   await store.watch().catch((e) => log(`Could not watch ${store.dir} (${(e as Error).message}); changes made by other programs won't be in history.`));
 
-  const editorOpts = { port: parsePort(values.port), host: values.host ?? DEFAULT_HOST, web: values.web ? resolve(values.web) : undefined, urlRef };
+  const editorOpts = { port: parsePort(values.port), host: values.host ?? DEFAULT_HOST, web: values.web ? resolve(values.web) : undefined, urlRef, allowRead };
   const startEditor = async () => {
     try {
       const res = await startOrReuse(store, editorOpts);
@@ -306,12 +361,13 @@ function formatDiag(file: string, d: Diagnostic) {
   return `${file}:${d.line}:${d.col}: ${d.severity}: ${d.message}${d.hint ? ` (${d.hint})` : ''}`;
 }
 
-async function cmdRender(argv: string[]) {
+async function cmdRender(argv: string[], cmd = 'render') {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
     options: {
       out: { type: 'string', short: 'o' },
+      format: { type: 'string', short: 'f' },
       theme: { type: 'string', short: 't' },
       scale: { type: 'string', short: 's' },
       help: { type: 'boolean', short: 'h' },
@@ -319,12 +375,20 @@ async function cmdRender(argv: string[]) {
   });
   if (values.help) return console.log(HELP.render);
   const input = positionals[0];
-  if (!input) fail('render needs a .fd file. Usage: flowdraft render <file.fd> [-o out.png]');
+  if (!input) fail(`${cmd} needs a .fd file. Usage: flowdraft ${cmd} <file.fd> [-o out.png]`);
   if (values.theme && !THEMES.includes(values.theme)) fail(`unknown theme "${values.theme}"; use one of: ${THEMES.join(', ')}`);
+  let asked: ExportFormat | undefined;
+  if (values.format) {
+    const f = values.format.toLowerCase() === 'mmd' ? 'mermaid' : values.format.toLowerCase();
+    if (!EXPORT_FORMATS.includes(f as ExportFormat)) fail(`unknown format "${values.format}"; use one of: ${EXPORT_FORMATS.join(', ')}`);
+    asked = f as ExportFormat;
+  }
   const source = await readFile(input, 'utf8').catch(() => fail(`can't read ${input}`));
-  const out = values.out ?? input.replace(/\.fd$/i, '') + '.png';
-  const format = out === '-' ? 'svg' : formatFromPath(out);
-  if (!format) fail(`can't tell the format of "${out}"; use .png, .svg, .drawio or .mmd`);
+  const out = values.out ?? input.replace(/\.fd$/i, '') + (asked ? `.${EXTENSIONS[asked]}` : '.png');
+  const fromPath = out === '-' ? undefined : formatFromPath(out);
+  if (asked && fromPath && asked !== fromPath) fail(`"${out}" has a ${fromPath} extension but --format is ${asked}`);
+  const format = asked ?? (out === '-' ? 'svg' : fromPath);
+  if (!format) fail(`can't tell the format of "${out}"; use .png, .svg, .drawio, .mmd or .excalidraw (or pass --format)`);
   const scale = values.scale ? Number(values.scale) : undefined;
   const result = await exportSource(source, format, { theme: values.theme, scale }).catch((e) => {
     if (e instanceof FlowdraftError) fail(`${e.message}. ${e.hint}`);
@@ -338,6 +402,108 @@ async function cmdRender(argv: string[]) {
     log(`Wrote ${out}`);
   }
   if (result.result.diagnostics.some((d) => d.severity === 'error')) process.exitCode = 1;
+}
+
+/** Importer messages speak MCP ("from: \"helm\" and path: \"x\""); say it as a command here. */
+function cliPhrase(s: string): string {
+  return s
+    .replace(/from: "(\w+)" and path: "([^"]+)"/g, '"flowdraft import $1 $2"')
+    .replace(/from: "(\w+)" with this path/g, '"flowdraft import $1 <path>"')
+    .replace(/(as|with) from: "(\w+)"/g, '$1 "flowdraft import $2 -"');
+}
+
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(c as Buffer);
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function cmdImport(argv: string[]) {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      out: { type: 'string', short: 'o' },
+      name: { type: 'string', short: 'n' },
+      dir: { type: 'string', short: 'd' },
+      force: { type: 'boolean' },
+      title: { type: 'string' },
+      direction: { type: 'string' },
+      render: { type: 'string', short: 'r' },
+      rbac: { type: 'boolean' },
+      'fold-services': { type: 'boolean' },
+      'keep-glue': { type: 'boolean' },
+      values: { type: 'string', short: 'f', multiple: true },
+      release: { type: 'string' },
+      namespace: { type: 'string' },
+      help: { type: 'boolean', short: 'h' },
+    },
+  });
+  if (values.help) return console.log(HELP.import);
+  const [fromArg, input] = positionals;
+  if (!fromArg || !input) fail(`import needs a format and a path. Usage: flowdraft import <${IMPORT_FORMATS.join('|')}> <path|-> [-o out.fd]`);
+  const from = parseImportFormat(fromArg);
+  if (!from) fail(`unknown import format "${fromArg}"; use one of: ${IMPORT_FORMATS.join(', ')}`);
+  if (values.out && values.name) fail('pass either -o (a file) or --name (a diagram in the workspace), not both');
+  if (values.direction && !['right', 'down', 'left', 'up'].includes(values.direction)) fail(`invalid direction "${values.direction}"; use right, down, left or up`);
+  if (from !== 'helm' && (values.values || values.release || values.namespace)) fail('--values, --release and --namespace are for "import helm" only');
+  if (values.out && !/\.fd$/i.test(values.out)) fail(`-o writes FlowDraft source; use a .fd file (e.g. ${values.out.replace(/\.[^./\\]*$/, '')}.fd), and --render for an image`);
+  const dir = values.dir ?? defaultDir();
+  const ctx = { cwd: process.cwd(), workspace: dir };
+  let result;
+  let notes: string[] = [];
+  let title = values.title;
+  try {
+    let inputData: { text: string } | { files: { path: string; content: string }[] };
+    if (input === '-') {
+      if (from === 'helm') fail('helm imports a chart folder or .tgz, not stdin. Pipe "helm template" output to "flowdraft import kubernetes -" instead.');
+      inputData = { text: await readStdin() };
+    } else if (from === 'helm') {
+      const res = await helmTemplate(input, ctx, { values: values.values, releaseName: values.release, namespace: values.namespace });
+      inputData = { files: res.files };
+      notes = res.notes;
+      title ??= `${res.chart} (Helm chart)`;
+      log(`helm template rendered ${res.files.length} template${res.files.length === 1 ? '' : 's'} (release "${res.release}")`);
+    } else {
+      const res = await readImportPath(from, input, ctx);
+      inputData = { files: res.files };
+      notes = res.notes;
+      if (res.isDir) log(`Read ${res.files.length} file${res.files.length === 1 ? '' : 's'} from ${res.display}`);
+    }
+    result = await convertImport(from, inputData, { title, direction: values.direction as 'right' | undefined, rbac: values.rbac, foldServices: values['fold-services'], keepGlue: values['keep-glue'] });
+  } catch (e) {
+    if (e instanceof ImportError) fail(`${e.message}\n${cliPhrase(e.hint)}`);
+    throw e;
+  }
+  for (const w of [...notes, ...result.warnings]) log(`note: ${cliPhrase(phraseWarning(w, 'cli'))}`);
+  if (isEmptyImport(result)) fail(`nothing to import: the ${FORMAT_LABEL[from]} input has nothing to draw`);
+  const { diagram } = parse(result.source);
+  const errors = diagram.diagnostics.filter((d) => d.severity === 'error');
+  for (const d of errors) log(formatDiag(values.out ?? values.name ?? '<stdout>', d));
+  const n = (k: number, w: string) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  const stats = ` (${n(diagram.nodes.length, 'node')}, ${n(diagram.edges.length, 'edge')}, ${n(diagram.groups.length, 'group')})`;
+  if (values.name) {
+    const store = new DiagramStore(dir);
+    const name = normalizeName(values.name);
+    if ((await store.exists(name)) && !values.force) fail(`diagram "${name}" already exists in ${store.dir}; pass --force to replace it`);
+    const res = (await store.exists(name)) ? await store.write(name, result.source, { author: 'user' }) : await store.create(name, result.source, { author: 'user' });
+    log(`Saved "${res.name}" in ${store.dir}${stats}. Open it with: flowdraft serve --dir ${dir} → /d/${res.name}`);
+    await store.close();
+  } else if (values.out) {
+    if (existsSync(values.out) && !values.force) fail(`${values.out} exists; pass --force to replace it`);
+    await mkdir(dirname(resolve(values.out)), { recursive: true });
+    await writeFile(values.out, result.source);
+    log(`Wrote ${values.out}${stats}`);
+  } else process.stdout.write(result.source);
+  if (values.render) {
+    const format = formatFromPath(values.render);
+    if (!format) fail(`can't tell the format of "${values.render}"; use .png, .svg, .drawio, .mmd or .excalidraw`);
+    const out = await exportSource(result.source, format);
+    await mkdir(dirname(resolve(values.render)), { recursive: true });
+    await writeFile(values.render, out.data);
+    log(`Wrote ${values.render}`);
+  }
+  if (errors.length) process.exitCode = 1;
 }
 
 async function findFd(path: string): Promise<string[]> {
@@ -441,6 +607,10 @@ export async function main(argv = process.argv.slice(2)) {
         return await cmdMcp(rest);
       case 'render':
         return await cmdRender(rest);
+      case 'export':
+        return await cmdRender(rest, 'export');
+      case 'import':
+        return await cmdImport(rest);
       case 'check':
         return await cmdCheck(rest);
       case 'init':
@@ -453,7 +623,7 @@ export async function main(argv = process.argv.slice(2)) {
       case '-h':
       case '--help':
       case 'help':
-        return console.log(rest[0] && HELP[rest[0]] ? HELP[rest[0]] : HELP.main);
+        return console.log(rest[0] && HELP[rest[0] === 'export' ? 'render' : rest[0]] ? HELP[rest[0] === 'export' ? 'render' : rest[0]] : HELP.main);
       default:
         fail(`unknown command "${cmd}". Run "flowdraft --help".`);
     }
