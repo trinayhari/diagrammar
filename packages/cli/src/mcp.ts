@@ -290,7 +290,7 @@ export const editOpSchema = z.discriminatedUnion('op', [
     .object({
       op: z.literal('add_node'),
       id: nodeId,
-      label: z.string().optional().describe('Display text (defaults to the id)'),
+      label: z.string().optional().describe('Display text (defaults to the id); \\n breaks the line'),
       group: z.string().nullable().optional().describe('Id of the group to put it in; omit for top level'),
       attrs: attrs.optional(),
     })
@@ -370,17 +370,25 @@ function stringifyAttrs<T extends Record<string, string | number | boolean | nul
   return out;
 }
 
-/** Convert validated tool input to core's EditOp (attribute values become strings). */
+/**
+ * Labels are display text, but agents write them the way the language does: `\n` (a backslash and an n) for a line
+ * break, as in `api: "API\nGateway"`. Turn that into the newline it means, so it isn't printed as a literal `\n`.
+ */
+export function labelText<T extends string | null | undefined>(label: T): T {
+  return (typeof label === 'string' ? label.replace(/\\n/g, '\n') : label) as T;
+}
+
+/** Convert validated tool input to core's EditOp (attribute values become strings, `\n` in labels a line break). */
 export function toEditOp(op: EditOpInput): EditOp {
   switch (op.op) {
     case 'add_node':
     case 'add_edge':
     case 'add_group':
-      return { ...op, attrs: stringifyAttrs(op.attrs) as Record<string, string> | undefined } as EditOp;
+      return { ...op, ...('label' in op ? { label: labelText(op.label) } : {}), attrs: stringifyAttrs(op.attrs) as Record<string, string> | undefined } as EditOp;
     case 'update_node':
     case 'update_edge':
     case 'update_group':
-      return { ...op, attrs: stringifyAttrs(op.attrs) } as EditOp;
+      return { ...op, ...('label' in op ? { label: labelText(op.label) } : {}), attrs: stringifyAttrs(op.attrs) } as EditOp;
     case 'set':
       return { op: 'set', key: op.key, value: op.value === null ? null : String(op.value) };
     default:

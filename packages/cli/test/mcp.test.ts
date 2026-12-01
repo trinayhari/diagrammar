@@ -6,7 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EXAMPLES } from '@diagrammar/core';
+import { EXAMPLES, parse } from '@diagrammar/core';
 import { lineDiff, numbered, createMcpServer, pinnedOverlaps, resolveExportTarget } from '../src/mcp.js';
 import { renderDiagram } from '../src/rendering.js';
 import { DiagramStore } from '../src/store.js';
@@ -268,6 +268,25 @@ layout {
     expect(after).toContain('cache: Redis [shape: cylinder, color: red, width: 120]');
     expect(after).toContain('api ..> cache: reads');
     expect(after).toContain('db: Orders DB [shape: cylinder]');
+  });
+
+  it('reads \\n in labels as a line break, as the language does, not as a literal backslash', async () => {
+    await store.write('breaks', 'a -> b\n');
+    const r = await call('edit_diagram', {
+      name: 'breaks',
+      operations: [
+        { op: 'update_node', id: 'a', label: 'Web server\\nEC2' },
+        { op: 'add_node', id: 'c', label: 'Real\nnewline' },
+        { op: 'update_edge', id: 'a->b', label: 'HTTP\\n:80' },
+        { op: 'add_group', id: 'g', label: 'VPC\\n10.0.0.0/16', members: ['b'] },
+      ],
+    });
+    expect(r.isError).toBe(false);
+    const diagram = parse((await store.read('breaks')).source).diagram;
+    expect(diagram.nodes.find((n) => n.id === 'a')?.label).toBe('Web server\nEC2');
+    expect(diagram.nodes.find((n) => n.id === 'c')?.label).toBe('Real\nnewline');
+    expect(diagram.edges[0].label).toBe('HTTP\n:80');
+    expect(diagram.groups.find((g) => g.id === 'g')?.label).toBe('VPC\n10.0.0.0/16');
   });
 
   it('names pinned nodes that overlap other nodes, and how to unpin them', async () => {
