@@ -8,4 +8,5 @@ if (!/\bpnpm\//.test(process.env.npm_config_user_agent ?? '')) {
   );
   process.exit(1);
 }
-execSync('pnpm run build', { stdio: 'inherit' });
+// Build core and the editor first (flowdraft... = this package and its workspace dependencies, in order).
+execSync('pnpm --filter "flowdraft..." run build', { stdio: 'inherit' });
