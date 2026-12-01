@@ -483,6 +483,23 @@ export function summarizeChange(prev: string | undefined, next: string): string 
     return o && (o.label ?? '') !== (e.label ?? '');
   });
   if (relabeledEdges.length) parts.push(`relabeled edge${relabeledEdges.length > 1 ? 's' : ''} ${relabeledEdges.map((e) => e.id).slice(0, 3).join(', ')}`);
+  const relabeledGroups = b.groups.filter((g) => {
+    const o = a.groups.find((x) => x.id === g.id);
+    return o && o.label !== g.label;
+  });
+  if (relabeledGroups.length) parts.push(`relabeled group${relabeledGroups.length > 1 ? 's' : ''} ${relabeledGroups.map((g) => g.id).slice(0, 3).join(', ')}`);
+  // Moves between groups ("moved docs into ingest", "moved api to top level").
+  const regrouped = [...b.nodes, ...b.groups].flatMap((y) => {
+    const x = [...a.nodes, ...a.groups].find((o) => o.id === y.id && ('shape' in o) === ('shape' in y));
+    return x && x.parent !== y.parent ? [`${y.id} ${y.parent ? `into ${y.parent}` : 'to top level'}`] : [];
+  });
+  if (regrouped.length) parts.push(`moved ${regrouped.slice(0, 3).join(', ')}${regrouped.length > 3 ? ` +${regrouped.length - 3} more` : ''}`);
+  // Arrow kind changes (-> to ..>) aren't attributes, so compare the drawn style.
+  const restyled = b.edges.filter((e) => {
+    const o = a.edges.find((x) => x.id === e.id);
+    return o && (o.style !== e.style || o.arrowStart !== e.arrowStart || o.arrowEnd !== e.arrowEnd || o.thickness !== e.thickness) && !Object.keys({ ...o.attrs, ...e.attrs }).some((k) => o.attrs[k] !== e.attrs[k]);
+  });
+  if (restyled.length) parts.push(`changed arrow${restyled.length > 1 ? 's' : ''} ${restyled.map((e) => e.id).slice(0, 3).join(', ')}`);
   const attrChanges = (kind: string, xs: Array<{ id: string; attrs: Record<string, string> }>, ys: typeof xs) => {
     const changed: string[] = [];
     for (const y of ys) {

@@ -178,6 +178,13 @@ describe('summarizeChange', () => {
       'relabeled edge a->b; changed node a (icon, color); changed edge a->b (style)',
     );
   });
+
+  it('describes moves between groups, group relabels and arrow changes', () => {
+    const before = 'group g "G" {\n  a\n}\ngroup h "H" {\n  b\n}\nc\na -> b\nb -> c';
+    const after = 'group g "Gee" {\n  c\n}\ngroup h "H" {\n  b\n  a\n}\na ..> b\nb -> c';
+    expect(summarizeChange(before, after)).toBe('relabeled group g; moved c into g, a into h; changed arrow a->b');
+    expect(summarizeChange('group g {\n  a\n}', 'group g {\n}\na')).toBe('moved a to top level');
+  });
 });
 
 describe('watcher', () => {
