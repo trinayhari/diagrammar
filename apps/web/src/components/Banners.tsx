@@ -3,16 +3,25 @@ import { AlertTriangle, ChevronUp, CircleAlert, CircleCheck, Eye, GitMerge, Rota
 import { useState } from 'react';
 import type { IncomingChange } from '../lib/session';
 import { timeAgo } from '../lib/util';
-import { AuthorIcon, authorLabel, type HistoryPreview } from './HistoryPanel';
+import { AuthorIcon, type HistoryPreview } from './HistoryPanel';
 import { Button, cx } from './ui';
 
+/** "An agent changed this diagram", as a subject and the rest, for the conflict banner. */
+export function changedBy(author: string): [string, string] {
+  if (author === 'agent') return ['An agent', 'changed this diagram'];
+  if (author === 'external') return ['The file', 'changed on disk'];
+  if (author === 'user') return ['You', 'changed this diagram in another tab'];
+  if (!author || author === 'someone') return ['Someone else', 'changed this diagram'];
+  return [author, 'changed this diagram'];
+}
+
 export function MergeBanner(props: { incoming: IncomingChange; onMine: () => void; onTheirs: () => void; onMerge: () => void; onDiff: () => void }) {
-  const who = props.incoming.author === 'someone' ? 'Someone' : authorLabel(props.incoming.author) === 'You' ? 'Another tab' : authorLabel(props.incoming.author);
+  const [who, what] = changedBy(String(props.incoming.author));
   return (
     <div className="banner warn" role="alert" data-testid="merge-banner">
       <AuthorIcon author={props.incoming.author} size={15} />
       <span className="banner-text">
-        <strong>{who}</strong> changed this diagram while you had unsaved edits.
+        <strong>{who}</strong> {what} while you had unsaved edits.
         {props.incoming.merged !== undefined ? ' The changes don’t overlap, so they can be merged.' : ' The changes overlap.'}
       </span>
       <Button variant="ghost" onClick={props.onDiff}>

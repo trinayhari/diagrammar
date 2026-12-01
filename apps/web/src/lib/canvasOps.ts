@@ -255,3 +255,87 @@ export function edgeLookOp(
 export function groupMembershipOp(kind: 'node' | 'group', id: string, group: string | null): EditOp {
   return kind === 'node' ? { op: 'update_node', id, group } : { op: 'update_group', id, parent: group };
 }
+
+// --- Dragging into and out of groups ---------------------------------------------------------------
+
+const parentOfIn = (d: Diagram, r: { kind: string; id: string }): string | null =>
+  (r.kind === 'node' ? d.nodes.find((n) => n.id === r.id)?.parent : d.groups.find((g) => g.id === r.id)?.parent) ?? null;
+
+/** Is `id` (a node or group) inside group `groupId`, at any depth? */
+export function isInsideGroup(d: Diagram, r: { kind: string; id: string }, groupId: string): boolean {
+  let p = parentOfIn(d, r);
+  for (let guard = 0; p && guard < 100; guard++) {
+    if (p === groupId) return true;
+    p = d.groups.find((g) => g.id === p)?.parent ?? null;
+  }
+  return false;
+}
+
+/** The selected nodes and groups a drag moves as units: those not inside another selected group. */
+export function dragRoots(d: Diagram, sel: Selection): Array<{ kind: 'node' | 'group'; id: string }> {
+  const refs = sel.map(parseRefKey).filter((r): r is { kind: 'node' | 'group'; id: string } => (r.kind === 'node' && d.nodes.some((n) => n.id === r.id)) || (r.kind === 'group' && d.groups.some((g) => g.id === r.id)));
+  const groups = refs.filter((r) => r.kind === 'group').map((r) => r.id);
+  return refs.filter((r) => !groups.some((g) => g !== r.id && isInsideGroup(d, r, g)));
+}
+
+/** The group a drag currently belongs to: the parent of the root that holds the grabbed element. */
+export function dragParent(d: Diagram, roots: Array<{ kind: string; id: string }>, grabbed: { kind: string; id: string }): string | null {
+  const root = roots.find((r) => r.kind === grabbed.kind && r.id === grabbed.id) ?? roots.find((r) => r.kind === 'group' && isInsideGroup(d, grabbed, r.id)) ?? grabbed;
+  return parentOfIn(d, root);
+}
+
+/**
+ * Where a drop at `p` puts the dragged elements: the innermost group under the point, leaving out the dragged
+ * groups and everything inside them (a group can't go into itself). Group boxes are the pre-drag layout's.
+ */
+export function dropTargetGroup(d: Diagram, groupBoxes: Record<string, { x: number; y: number; w: number; h: number }>, p: Point, roots: Array<{ kind: string; id: string }>): string | null {
+  const dragged = roots.filter((r) => r.kind === 'group').map((r) => r.id);
+  let best: string | null = null;
+  let bestArea = Infinity;
+  for (const g of d.groups) {
+    if (dragged.includes(g.id) || dragged.some((x) => isInsideGroup(d, { kind: 'group', id: g.id }, x))) continue;
+    const b = groupBoxes[g.id];
+    if (!b || p.x < b.x || p.x > b.x + b.w || p.y < b.y || p.y > b.y + b.h) continue;
+    const area = b.w * b.h;
+    if (area < bestArea) {
+      best = g.id;
+      bestArea = area;
+    }
+  }
+  return best;
+}
+
+/** The diagram as it would be with the roots moved into `target` (for the live drag preview). */
+export function withParent(d: Diagram, roots: Array<{ kind: string; id: string }>, target: string | null): Diagram {
+  const nodes = new Set(roots.filter((r) => r.kind === 'node').map((r) => r.id));
+  const groups = new Set(roots.filter((r) => r.kind === 'group').map((r) => r.id));
+  return {
+    ...d,
+    nodes: d.nodes.map((n) => (nodes.has(n.id) ? { ...n, parent: target } : n)),
+    groups: d.groups.map((g) => (groups.has(g.id) ? { ...g, parent: target } : g)),
+  };
+}
+
+/**
+ * A drop that changes membership: `update_node {group}` / `update_group {parent}` for roots not already there,
+ * then where the dragged nodes go. In a hand-placed layout (every other node pinned) they're pinned where they
+ * were dropped. Otherwise ELK lays the diagram out again for its new structure, so a pin from the old layout
+ * would land somewhere unrelated (overlapping other groups): the dragged nodes are unpinned instead and
+ * auto-layout places them inside their new group.
+ */
+export function reparentOps(d: Diagram, roots: Array<{ kind: string; id: string }>, target: string | null, positions: Record<string, Point>): EditOp[] {
+  const ops: EditOp[] = [];
+  for (const r of roots) {
+    if (parentOfIn(d, r) === target) continue;
+    ops.push(groupMembershipOp(r.kind as 'node' | 'group', r.id, target));
+  }
+  if (!ops.length) return [];
+  const moved = Object.keys(positions).filter((id) => d.nodes.some((n) => n.id === id));
+  const manual = d.nodes.every((n) => moved.includes(n.id) || d.positions[n.id]);
+  if (manual) for (const id of moved) ops.push({ op: 'move', id, x: positions[id].x, y: positions[id].y });
+  else {
+    const pinned = moved.filter((id) => d.positions[id]);
+    if (pinned.length) ops.push({ op: 'unpin', ids: pinned });
+  }
+  return ops;
+}

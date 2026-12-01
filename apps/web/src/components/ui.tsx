@@ -90,14 +90,32 @@ export function Menu(props: { trigger: (open: boolean, toggle: () => void) => Re
     const down = (e: PointerEvent) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false);
     };
+    // Keyboard: arrows, Home and End move through the items (from the trigger too), Escape closes and gives focus
+    // back to the trigger, Tab closes. Captured so the editor's own arrow-key nudge doesn't also run.
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      const wrap = ref.current;
+      const inside = !!wrap && wrap.contains(document.activeElement);
+      if (e.key === 'Escape') {
+        setOpen(false);
+        if (inside) wrap!.querySelector<HTMLElement>('button:not([role="menuitem"])')?.focus();
+        return;
+      }
+      if (e.key === 'Tab') return setOpen(false);
+      if (!inside || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      const items = [...wrap!.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])')];
+      if (!items.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const i = items.indexOf(document.activeElement as HTMLElement);
+      const next =
+        e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : e.key === 'ArrowDown' ? (i + 1) % items.length : i < 0 ? items.length - 1 : (i - 1 + items.length) % items.length;
+      items[next].focus();
     };
     window.addEventListener('pointerdown', down, true);
-    window.addEventListener('keydown', key);
+    window.addEventListener('keydown', key, true);
     return () => {
       window.removeEventListener('pointerdown', down, true);
-      window.removeEventListener('keydown', key);
+      window.removeEventListener('keydown', key, true);
     };
   }, [open]);
   const close = useCallback(() => setOpen(false), []);
@@ -224,7 +242,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const push = useCallback((t: Omit<Toast, 'id'>) => {
     const id = ++seq.current;
     setToasts((ts) => [...ts.slice(-3), { ...t, id }]);
-    setTimeout(() => setToasts((ts) => ts.filter((x) => x.id !== id)), t.kind === 'error' ? 6000 : 3200);
+    // A toast with an action (Undo, Restore) stays long enough to use it.
+    setTimeout(() => setToasts((ts) => ts.filter((x) => x.id !== id)), t.action ? 8000 : t.kind === 'error' ? 6000 : 3200);
   }, []);
   return (
     <ToastCtx.Provider value={push}>

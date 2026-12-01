@@ -18,7 +18,8 @@ apps/web        @flowdraft/web    the editor (Vite + React + CodeMirror 6), serv
   (`add_node`, `update_node`, `remove_node`, `rename_node`, `add_edge`, `update_edge`, `remove_edge`,
   `add_group`, `update_group`, `remove_group`, `set`, `move`, `unpin`). Throw `EditError(message, hint)`.
 - `setNodePositions(source, {id: {x, y}})` — pins positions in the `layout { }` block (used on drag).
-- `layoutDiagram(diagram)` (async, ELK layered) → `Layout` with absolute boxes for nodes and groups and
+- `layoutDiagram(diagram)` (async, ELK layered; ELK is loaded with a dynamic `import()` on first use, so bundles that
+  never lay out, such as the editor's main thread, don't include it) → `Layout` with absolute boxes for nodes and groups and
   polyline routes for edges; pinned nodes override ELK and their edges are re-routed.
 - `renderSvg(diagram, layout, {icons, theme})` → SVG string. Every node/edge/group is a `<g>` with
   `data-fd-kind` (`node` | `edge` | `group`) and `data-fd-id`; hit areas carry `data-fd-hit`.
@@ -122,12 +123,25 @@ renders on machines with no fonts installed.
   Right: live preview, re-rendered on every keystroke (layout runs in the browser via core).
 - Canvas editing: select (click), drag to move (pins position), double-click to rename, connect handle to
   draw an edge, Delete key to remove, toolbar to add shapes, auto-layout (unpin all), zoom/fit, themes.
+  Dragging nodes or groups onto another group (highlighted while dragging) or out of theirs writes
+  `update_node {group}` / `update_group {parent}`; the drop position is pinned when the layout is hand-placed
+  (every other node pinned), otherwise auto-layout places them in their new group.
   Every canvas action is a core edit op applied to the source, so the code view stays the truth.
+- Keyboard on the focused canvas: Tab / Shift+Tab step through nodes in source order (focus leaves past the
+  ends), Alt+arrows select the nearest node in that direction, Enter renames, Escape clears, arrows nudge.
 - Two-way sync: clicking a node highlights and scrolls to its line; moving the cursor in the code selects
   the node under it (like SyncTeX in Overleaf).
 - Autosave (debounced) with `baseVersion`; agent changes arrive over SSE and are applied live when the
   local buffer is clean, or offered as a merge banner when it isn't.
-- Export menu: SVG, PNG, draw.io, Mermaid, copy source, copy MCP config.
+  The banner names who changed it (the SSE event's `author`, or `lastAuthor` from `GET` after a 409).
+- History panel: one short line per change in a snapshot's summary, an author chip, relative times. Deleting
+  offers Undo; in server mode a deleted diagram's URL offers to restore its last snapshot.
+- Export menu: SVG, PNG, draw.io, Excalidraw, Mermaid (core's exporters, icons from the editor's icon cache),
+  copy source, copy SVG.
+- Import dialog (sidebar, top bar, or drop a file anywhere): Mermaid, draw.io (page picker), DOT, Kubernetes or
+  Compose YAML (detected by name and content), Terraform (several files or a dropped folder), `.fd`. Runs core's
+  importers in the browser, so it works with `flowdraft serve` and in browser-only mode; previews the result
+  live with the importer's warnings, then creates the diagram through the backend.
 - Built by `pnpm -r build` before the CLI (the CLI has a workspace devDependency on `@flowdraft/web`, so
   the order is core → web → cli); the CLI's build copies `apps/web/dist` to `dist/web`. In the monorepo
   the server serves whichever of the two is newer.

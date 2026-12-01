@@ -1,4 +1,4 @@
-import ELK from 'elkjs/lib/elk.bundled.js';
+import type ELKConstructor from 'elkjs/lib/elk.bundled.js';
 import type { Box, Diagram, DiagramNode, EdgeRoute, Layout, Point } from './types.js';
 import { textWidth, wrapText } from './measure.js';
 import { ICON_FIGURE, PERSON_FIGURE, nodeOutline, rayToOutline } from './outline.js';
@@ -103,10 +103,29 @@ const DIR = { right: 'RIGHT', down: 'DOWN', left: 'LEFT', up: 'UP' } as const;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ElkNode = any;
 
-let elk: InstanceType<typeof ELK> | null = null;
+type Elk = InstanceType<typeof ELKConstructor>;
+let elkLoading: Promise<Elk> | null = null;
+
+/**
+ * ELK (~1.5 MB) is loaded on first use, so code that only parses, edits or renders (the editor's main thread,
+ * whose layout runs in a Web Worker) never downloads it.
+ */
+function loadElk(): Promise<Elk> {
+  if (elkLoading) return elkLoading;
+  const loading = import('elkjs/lib/elk.bundled.js').then((m) => {
+    const Ctor = ((m as { default?: typeof ELKConstructor }).default ?? m) as typeof ELKConstructor;
+    return new Ctor();
+  });
+  // A failed load (a network blip in the browser) can be retried by the next layout. Attached once, not per call.
+  loading.catch(() => {
+    if (elkLoading === loading) elkLoading = null;
+  });
+  elkLoading = loading;
+  return loading;
+}
 
 export async function layoutDiagram(d: Diagram): Promise<Layout> {
-  elk ??= new ELK();
+  const elk = await loadElk();
   const sp = d.spacing;
   const childrenOf = new Map<string | null, ElkNode[]>();
   const push = (parent: string | null, n: ElkNode) => {

@@ -185,3 +185,43 @@ describe('DiagramSession remote changes', () => {
     expect(s.deleted).toBe(true);
   });
 });
+
+describe('DiagramSession conflict author', () => {
+  it('names the author of a conflicting version from its change event, even when the event arrives after the 409', async () => {
+    const { s, t, backend } = await setup();
+    s.edit('mine\n');
+    const cur = await backend.get('d');
+    const theirs = await backend.save('d', 'theirs\n', cur.version, { author: 'agent' });
+    await t.flush(); // our save: 409
+    expect(s.incoming).toMatchObject({ author: 'someone', reason: 'conflict' });
+    await s.handleEvent({ type: 'change', name: 'd', version: theirs.version, author: 'agent' });
+    expect(s.incoming?.author).toBe('agent');
+  });
+
+  it('uses an event seen before the 409', async () => {
+    const { s, t, backend } = await setup();
+    s.edit('mine\n');
+    const cur = await backend.get('d');
+    const theirs = await backend.save('d', 'theirs\n', cur.version, { author: 'agent' });
+    // The event is handled while our save is in flight.
+    const saving = s.save();
+    const ev = s.handleEvent({ type: 'change', name: 'd', version: theirs.version, author: 'agent' });
+    await saving;
+    expect(s.incoming?.author).toBe('agent');
+    await ev;
+    expect(s.incoming?.author).toBe('agent');
+    void t;
+  });
+
+  it("asks the backend who wrote it when no event says (the server's lastAuthor)", async () => {
+    const { s, t, backend } = await setup();
+    const get = backend.get.bind(backend);
+    backend.get = async (n: string) => ({ ...(await get(n)), lastAuthor: 'external' });
+    s.edit('mine\n');
+    const cur = await get('d');
+    await backend.save('d', 'theirs\n', cur.version, { author: 'external' });
+    await t.flush();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(s.incoming?.author).toBe('external');
+  });
+});
