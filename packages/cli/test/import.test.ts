@@ -102,6 +102,20 @@ describe('import_diagram', () => {
     expectPng(r.images);
   });
 
+  it('folds Services into their workloads when asked, and suggests it in the notes', async () => {
+    const svc = (n: string) => `---\napiVersion: v1\nkind: Service\nmetadata: {name: ${n}}\nspec: {selector: {app: ${n}}, ports: [{port: 80}]}\n`;
+    const dep = (n: string, env = '') => `---\napiVersion: apps/v1\nkind: Deployment\nmetadata: {name: ${n}}\nspec: {template: {metadata: {labels: {app: ${n}}}, spec: {containers: [{name: c, image: x${env}}]}}}\n`;
+    const source = svc('web') + svc('api') + svc('db') + dep('web', ', env: [{name: API_ADDR, value: "api:80"}]') + dep('api', ', env: [{name: DB_HOST, value: "db"}]') + dep('db');
+    let r = await call('import_diagram', { from: 'kubernetes', source, name: 'fold/off' });
+    expect(r.text).toContain('pass foldServices: true to draw each as part of its workload');
+    r = await call('import_diagram', { from: 'kubernetes', source, name: 'fold/on', foldServices: true });
+    expect(r.isError).toBe(false);
+    expect(r.text).toMatch(/— 3 nodes, 2 edges/);
+    expect(r.text).toContain('deploy.web->deploy.api');
+    r = await call('import_diagram', { from: 'terraform', source: 'x', foldServices: true });
+    expect(r.text).toMatch(/foldServices is for from: "kubernetes" or "helm"/);
+  });
+
   it('imports Docker Compose from a folder, Mermaid, DOT and draw.io files', async () => {
     let r = await call('import_diagram', { from: 'compose', path: fixture('compose'), name: 'compose' });
     expect(r.isError).toBe(false);
@@ -287,12 +301,17 @@ describe('reading import paths', () => {
   });
 
   it('names imports after the file, folder or chart', () => {
-    expect(suggestName('terraform', '/x/infra/main.tf')).toBe('infra');
-    expect(suggestName('terraform', '/x/infra')).toBe('infra');
+    expect(suggestName('terraform', '/x/infra/main.tf')).toBe('x/infra');
+    expect(suggestName('terraform', '/x/network')).toBe('network');
     expect(suggestName('compose', '/x/shop/docker-compose.yml')).toBe('shop');
     expect(suggestName('kubernetes', '/x/My Deploy.yaml')).toBe('my-deploy');
     expect(suggestName('helm', '/x/c', 'nginx')).toBe('nginx');
     expect(suggestName('mermaid')).toBe('imported-mermaid');
+    // generic folder names get the project in front, so two projects' "terraform" don't clash
+    expect(suggestName('terraform', '/src/microservices-demo/terraform')).toBe('microservices-demo/terraform');
+    expect(suggestName('terraform', '/src/shop/infra/main.tf')).toBe('shop/infra');
+    expect(suggestName('kubernetes', '/src/shop/kubernetes-manifests')).toBe('shop/kubernetes-manifests');
+    expect(suggestName('kubernetes', '/src/shop/k8s/deploy.yaml')).toBe('deploy');
   });
 
   it('splits helm template output per template', () => {

@@ -563,6 +563,7 @@ Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "pa
         releaseName: z.string().optional().describe('helm: release name (default: the chart\'s name, so objects are named like the chart)'),
         namespace: z.string().optional().describe('helm: namespace to template into'),
         rbac: z.boolean().optional().describe('kubernetes/helm: also draw RBAC objects (Roles, RoleBindings…); left out by default'),
+        foldServices: z.boolean().optional().describe('kubernetes/helm: draw each ClusterIP Service that fronts one workload as part of it (ports on its label, calls go workload → workload). Good for an overview of a microservices app'),
         keepGlue: z.boolean().optional().describe('terraform: keep glue resources (associations, attachments, policies, subnet groups…) as nodes; left out by default'),
         title: z.string().optional().describe('Diagram title (default: the importer\'s)'),
         direction: z.enum(['right', 'down', 'left', 'up']).optional().describe('Flow direction (default: the importer\'s)'),
@@ -579,6 +580,7 @@ Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "pa
         return fail(`values, valuesYaml, releaseName and namespace are for from: "helm" only; from is "${from}".`);
       }
       if (args.rbac && from !== 'kubernetes' && from !== 'helm') return fail(`rbac is for from: "kubernetes" or "helm"; from is "${from}".`);
+      if (args.foldServices && from !== 'kubernetes' && from !== 'helm') return fail(`foldServices is for from: "kubernetes" or "helm"; from is "${from}".`);
       if (args.keepGlue && from !== 'terraform') return fail(`keepGlue is for from: "terraform"; from is "${from}".`);
       const ctx = { cwd, workspace: store.dir, roots: readRoots };
       let input: { text: string } | { files: { path: string; content: string }[] };
@@ -609,7 +611,7 @@ Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "pa
         throw e;
       }
       const title = args.title ?? (chart ? `${chart} (Helm chart)` : undefined);
-      const result = await convertImport(from, input, { title, direction: args.direction, rbac: args.rbac, keepGlue: args.keepGlue });
+      const result = await convertImport(from, input, { title, direction: args.direction, rbac: args.rbac, foldServices: args.foldServices, keepGlue: args.keepGlue });
       const warnings = [...notes, ...result.warnings].map((w) => phraseWarning(w, 'mcp'));
       const shown = warnings.slice(0, 25).map((w) => `- ${w}`);
       if (warnings.length > shown.length) shown.push(`- … ${warnings.length - shown.length} more`);

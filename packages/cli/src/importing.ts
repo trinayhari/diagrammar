@@ -516,13 +516,16 @@ export interface ConvertOptions {
   direction?: Direction;
   /** kubernetes/helm: also draw RBAC objects. */
   rbac?: boolean;
+  /** kubernetes/helm: draw a ClusterIP Service in front of one workload as part of it. */
+  foldServices?: boolean;
   /** terraform: keep glue resources (associations, attachments, policies…) as nodes. */
   keepGlue?: boolean;
 }
 
 /** Core's notes name its options as code ("pass { rbac: true }"); say it the way the caller passes it. */
 export function phraseWarning(w: string, style: 'mcp' | 'cli'): string {
-  return w.replace(/pass \{ (rbac|keepGlue): true \}/g, (_, k: string) => (style === 'mcp' ? `pass ${k}: true` : `pass --${k === 'keepGlue' ? 'keep-glue' : 'rbac'}`));
+  const flag: Record<string, string> = { rbac: 'rbac', keepGlue: 'keep-glue', foldServices: 'fold-services' };
+  return w.replace(/pass \{ (rbac|keepGlue|foldServices): true \}/g, (_, k: string) => (style === 'mcp' ? `pass ${k}: true` : `pass --${flag[k]}`));
 }
 
 /** Run core's importer for `format` on files (as read by readImportPath / helmTemplate) or on inline text. */
@@ -543,7 +546,7 @@ export async function convertImport(format: ImportFormat, input: { text: string 
       break;
     case 'kubernetes':
     case 'helm':
-      res = importKubernetes(files ?? text, { ...o, ...(opts.rbac ? { rbac: true } : {}) });
+      res = importKubernetes(files ?? text, { ...o, ...(opts.rbac ? { rbac: true } : {}), ...(opts.foldServices ? { foldServices: true } : {}) });
       break;
     case 'terraform':
       res = importTerraform(files ?? text, { ...o, ...(opts.keepGlue ? { keepGlue: true } : {}) });
@@ -575,17 +578,27 @@ export function isEmptyImport(res: ImportResult): boolean {
   return !diagram.nodes.length && !diagram.groups.length;
 }
 
-/** A diagram name for an import, from the file or folder name ("infra/main.tf" → "infra"). */
+/** Folder names that say what's in them but not whose it is: "terraform" alone would clash across projects. */
+const GENERIC_DIRS = /^(terraform|tf|infra|infrastructure|iac|k8s|kube|kubernetes|kubernetes-manifests|manifests|deploy|deployment|deployments|helm|helm-chart|helm-charts|chart|charts|compose|docker|ops|devops)$/;
+
+/**
+ * A diagram name for an import, from the file or folder name ("infra/main.tf" → "infra"). A generic
+ * folder name gets its parent in front as a folder: "microservices-demo/terraform" → "microservices-demo/terraform".
+ */
 export function suggestName(format: ImportFormat, path?: string, chart?: string): string {
-  let base = chart ?? '';
-  if (!base && path) {
-    const abs = resolve(path);
-    const file = basename(abs);
-    base = /^(main\.tf|compose\.ya?ml|docker-compose\.ya?ml|chart\.ya?ml)$/i.test(file) || /\.tf$/i.test(file) ? basename(dirname(abs)) : file.replace(/\.[^.]+$/, '');
-  }
-  const clean = base
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return clean || `imported-${format}`;
+  const clean = (x: string) =>
+    x
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+  if (chart) return clean(chart) || `imported-${format}`;
+  if (!path) return `imported-${format}`;
+  const abs = resolve(path);
+  const file = basename(abs);
+  const inFolder = /^(main\.tf|compose\.ya?ml|docker-compose\.ya?ml|chart\.ya?ml)$/i.test(file) || /\.tf$/i.test(file);
+  const dir = inFolder ? dirname(abs) : abs;
+  const base = clean(inFolder ? basename(dir) : file.replace(/\.[^.]+$/, ''));
+  const parent = clean(basename(dirname(dir)));
+  if (base && GENERIC_DIRS.test(base) && parent && (inFolder || !/\.[^./]+$/.test(file))) return `${parent}/${base}`;
+  return base || `imported-${format}`;
 }
