@@ -6,7 +6,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EXAMPLES } from '@flowdraft/core';
-import { lineDiff, numbered, createMcpServer } from '../src/mcp.js';
+import { lineDiff, numbered, createMcpServer, pinnedOverlaps } from '../src/mcp.js';
+import { renderDiagram } from '../src/rendering.js';
 import { DiagramStore } from '../src/store.js';
 import { tempDir } from './helpers.js';
 
@@ -264,6 +265,31 @@ layout {
     expect(after).toContain('cache: Redis [shape: cylinder, color: red, width: 120]');
     expect(after).toContain('api ..> cache: reads');
     expect(after).toContain('db: Orders DB [shape: cylinder]');
+  });
+
+  it('names pinned nodes that overlap other nodes, and how to unpin them', async () => {
+    await store.write('pins', 'a -> b -> c\ngroup g {\n  d\n}\n');
+    const layout = (await renderDiagram('a -> b -> c\ngroup g {\n  d\n}\n')).layout;
+    const b = layout.nodes.b;
+    // A person drags "a" onto "b".
+    await store.write('pins', `a -> b -> c\ngroup g {\n  d\n}\n\nlayout {\n  a: ${Math.round(b.x + 4)}, ${Math.round(b.y + 4)}\n}\n`, { author: 'user' });
+    const r = await call('edit_diagram', { name: 'pins', operations: [{ op: 'update_node', id: 'c', label: 'See' }] });
+    expect(r.isError).toBe(false);
+    expect(r.text).toMatch(/Overlaps: a overlaps node b\b/);
+    expect(r.text).toContain('{"op": "unpin", "ids": ["a"]}');
+    const fixed = await call('edit_diagram', { name: 'pins', operations: [{ op: 'unpin', ids: ['a'] }] });
+    expect(fixed.text).not.toContain('Overlaps:');
+  });
+
+  it('finds overlaps of pinned nodes with nodes and foreign groups only', async () => {
+    const src = 'group g {\n  x\n}\ny\nz\nlayout {\n  y: 0, 0\n}\n';
+    const { diagram, layout } = await renderDiagram(src);
+    const g = layout.groups.g;
+    layout.nodes.y = { x: g.x + 1, y: g.y + 1, w: 10, h: 10 };
+    layout.nodes.z = { x: 5000, y: 5000, w: 10, h: 10 };
+    expect(pinnedOverlaps(diagram, layout)).toEqual(['y overlaps group g']);
+    delete diagram.positions.y;
+    expect(pinnedOverlaps(diagram, layout)).toEqual([]);
   });
 
   it('reports a failing operation with a hint and saves nothing', async () => {

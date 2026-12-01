@@ -14,9 +14,11 @@ import {
   formatDiagnostics,
   parse,
   type ArrowOp,
+  type Box,
   type Diagnostic,
   type Diagram,
   type EditOp,
+  type Layout,
 } from '@flowdraft/core';
 import { ConflictError, ExistsError, FlowdraftError, NotFoundError } from './errors.js';
 import { defaultIcons, type IconRegistry } from './icons.js';
@@ -88,6 +90,41 @@ function stats(d: Diagram) {
 
 function errorsOf(diags: Diagnostic[]) {
   return diags.filter((d) => d.severity === 'error');
+}
+
+/**
+ * Pinned nodes (positions a person dragged into place) that now sit on top of other nodes or inside a
+ * group they don't belong to. Automatic layout never overlaps, so only pins cause this, and an agent
+ * can see it in the image but is told to leave the layout block alone: name it and the way out.
+ */
+export function pinnedOverlaps(diagram: Diagram, layout: Layout): string[] {
+  const pinned = Object.keys(diagram.positions).filter((id) => layout.nodes[id]);
+  if (!pinned.length) return [];
+  const hit = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const parentOf = new Map<string, string | null>([...diagram.nodes, ...diagram.groups].map((x) => [x.id, x.parent]));
+  const ancestors = (id: string) => {
+    const out = new Set<string>();
+    for (let p = parentOf.get(id); p; p = parentOf.get(p)) out.add(p);
+    return out;
+  };
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of pinned) {
+    const box = layout.nodes[id];
+    const nodes = Object.entries(layout.nodes)
+      .filter(([other, b]) => other !== id && hit(box, b) && !seen.has(`${other}|${id}`))
+      .map(([other]) => other);
+    nodes.forEach((o) => seen.add(`${id}|${o}`));
+    const mine = ancestors(id);
+    const groups = Object.entries(layout.groups)
+      .filter(([g, b]) => !mine.has(g) && hit(box, b))
+      .map(([g]) => g)
+      // Only the innermost foreign group is worth naming.
+      .filter((g, _, all) => !all.some((o) => o !== g && ancestors(o).has(g)));
+    const what = [...nodes.map((n) => `node ${n}`), ...groups.map((g) => `group ${g}`)];
+    if (what.length) out.push(`${id} overlaps ${what.join(', ')}`);
+  }
+  return out;
 }
 
 /** A compact line diff (LCS) of two sources, for confirming what an edit changed. */
@@ -379,6 +416,7 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
       link ? `Editor: ${link}` : '',
       ...extra,
       `\nDiagnostics: ${formatDiagnosticsWithSource(result.diagnostics, source)}`,
+      overlapNote(result.diagram, result.layout),
       `\nStructure:\n${summary(result.diagram)}`,
       `\nThe rendered diagram (${Math.round(width)}×${Math.round(height)} px) is attached. Check that labels are readable, edges go where you meant and the flow reads in one direction; fix problems with edit_diagram (baseVersion "${version}").` +
         (errors.length ? ` Fix the ${plural(errors.length, 'error')} above first.` : ''),
@@ -389,6 +427,13 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
       { type: 'text', text },
       { type: 'image', data: png.toString('base64'), mimeType: 'image/png' },
     ];
+  }
+
+  function overlapNote(diagram: Diagram, layout: Layout): string {
+    const overlaps = pinnedOverlaps(diagram, layout);
+    if (!overlaps.length) return '';
+    const ids = [...new Set(overlaps.map((o) => o.split(' ')[0]))];
+    return `\nOverlaps: ${overlaps.join('; ')}. ${ids.join(', ')} ${ids.length === 1 ? 'has a position' : 'have positions'} pinned in the layout block (placed by hand), which automatic layout doesn't move. Don't change it unasked: tell the user, or if they want a fresh layout, edit_diagram with {"op": "unpin", "ids": ${JSON.stringify(ids)}}.`;
   }
 
   function notSaved(what: string, diags: Diagnostic[], source: string, retry: string): CallToolResult {
@@ -648,7 +693,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
       }
       const result = await renderDiagram(source, { icons, theme });
       const { width, height } = svgSize(result.svg);
-      const text = `Rendered ${label}: ${stats(result.diagram)}, ${Math.round(width)}×${Math.round(height)} px.\nDiagnostics: ${formatDiagnosticsWithSource(result.diagnostics, source)}`;
+      const text = `Rendered ${label}: ${stats(result.diagram)}, ${Math.round(width)}×${Math.round(height)} px.\nDiagnostics: ${formatDiagnosticsWithSource(result.diagnostics, source)}${overlapNote(result.diagram, result.layout)}`;
       if (format === 'svg') return { content: [{ type: 'text', text }, { type: 'text', text: result.svg }] };
       const png = svgToPng(result.svg, { scale: 2, maxSize: IMAGE_MAX });
       return { content: [{ type: 'text', text }, { type: 'image', data: png.toString('base64'), mimeType: 'image/png' }] };
