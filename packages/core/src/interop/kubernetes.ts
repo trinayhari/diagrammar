@@ -257,6 +257,9 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
       attrs.shape = 'circle';
       attrs.color = 'pink';
       detail = `HPA ${spec.minReplicas ?? 1}–${spec.maxReplicas ?? '?'}`;
+    } else if (r.kind === 'NetworkPolicy' || r.kind === 'PodDisruptionBudget') {
+      attrs.shape = 'note';
+      attrs.color = 'gray';
     } else if (r.kind === 'ServiceAccount') {
       attrs.shape = 'person';
       attrs.color = 'slate';
@@ -343,18 +346,24 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
       const saRes = sa ? find('ServiceAccount', sa, r.namespace) : undefined;
       if (sa && saRes && !foldedSa.has(saRes)) link(r, 'ServiceAccount', sa, '..>');
       // Calls to other Services, read from env values ("cartservice:7070", "http://api.shop.svc:80/v1")
-      for (const c of [...arr(ps.containers), ...arr(ps.initContainers)])
-        for (const e of arr(c.env)) {
-          if (typeof e.value !== 'string' || typeof e.name !== 'string') continue;
-          for (const target of serviceRefs(e.name, e.value, r.namespace)) {
+      for (const c of [...arr(ps.containers), ...arr(ps.initContainers)]) {
+        const words: [string, string][] = arr(c.env).filter((e) => typeof e.value === 'string' && typeof e.name === 'string').map((e) => [e.name, e.value]);
+        // and args such as ["--redis", "argocd-redis:6379"] or "--repo-server=argocd-repo-server:8081"
+        for (const a of [...(Array.isArray(c.args) ? c.args : []), ...(Array.isArray(c.command) ? c.command : [])]) if (typeof a === 'string') words.push(['', a.replace(/^--?[\w.-]+=/, '')]);
+        for (const [name, value] of words) {
+          for (const target of serviceRefs(name, value, r.namespace)) {
             const svc = find('Service', target.name, target.namespace);
             if (!svc?.id || selects(svc, r)) continue; // not its own Service
             b.edge(r.id!, svc.id, { dedupe: true });
             calls++;
           }
         }
+      }
     }
     if (r.kind === 'HorizontalPodAutoscaler' && spec.scaleTargetRef?.name) link(r, spec.scaleTargetRef.kind ?? 'Deployment', spec.scaleTargetRef.name, '..>', 'scales');
+    if (r.kind === 'NetworkPolicy' && isObj(spec.podSelector?.matchLabels)) {
+      for (const w of shown) if (WORKLOADS.has(w.kind) && w.namespace === r.namespace && matches(spec.podSelector.matchLabels, podLabels(w))) b.edge(r.id!, w.id!, { op: '..>', label: 'policy', dedupe: true });
+    }
     if (r.kind === 'PodDisruptionBudget' && isObj(spec.selector?.matchLabels)) {
       for (const w of shown) if (WORKLOADS.has(w.kind) && w.kind !== 'Pod' && w.namespace === r.namespace && matches(spec.selector.matchLabels, podLabels(w))) b.edge(r.id!, w.id!, { op: '..>', dedupe: true });
     }

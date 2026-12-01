@@ -86,6 +86,14 @@ describe('importKubernetes', () => {
     const calls = edgeIds(d).filter((e) => e.startsWith('deploy.'));
     // MODE=redis isn't an address variable; GREETING=cart neither; SELF points at its own Service
     expect(calls).toEqual(['deploy.cart->svc.redis', 'deploy.frontend->svc.cart', 'deploy.frontend->svc.catalog']);
+    // container args, and NetworkPolicies point at the workloads they select
+    const more = importKubernetes(
+      yaml.replace('image: x\n        env:\n', 'image: x\n        args: ["--cache=redis:6379", "--verbose"]\n        env:\n') +
+        '---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: {name: lock, namespace: shop}\nspec: {podSelector: {matchLabels: {app: redis}}}\n',
+    );
+    const ids = edgeIds(parseClean(more.source));
+    expect(ids).toContain('deploy.frontend->svc.redis');
+    expect(ids).toContain('netpol.lock->deploy.redis');
   });
 
   it('imports a kubectl dump: folds owned ReplicaSets and Pods, reads typed Lists, ignores {{ }} in data', () => {
