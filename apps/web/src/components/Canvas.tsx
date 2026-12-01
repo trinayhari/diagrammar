@@ -1,4 +1,4 @@
-import type { Box, EditOp, Layout, Point } from '@flowdraft/core';
+import type { Box, EditOp, Layout, Point } from '@diagrammar/core';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { addNodeOps, connectOps, connectToNewNodeOps, dragParent, dragRoots, draggedNodes, dropTargetGroup, labelOp, movedPositions, reparentOps, withParent } from '../lib/canvasOps';
 import { changedIds, dragLayout, type LayoutPart, type View } from '../lib/engine';

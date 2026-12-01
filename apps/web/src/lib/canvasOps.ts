@@ -2,7 +2,7 @@
  * Canvas gestures → core edit operations. Every canvas action goes through these pure functions, so the
  * source stays the single source of truth and the code pane updates with minimal, format-preserving edits.
  */
-import { applyEdits, isValidId, setNodePositions, type Attrs, type AttrPatch, type Diagram, type EditOp, type Point } from '@flowdraft/core';
+import { applyEdits, isValidId, setNodePositions, type Attrs, type AttrPatch, type Diagram, type EditOp, type Point } from '@diagrammar/core';
 import { parseCached } from './engine';
 import { parseRefKey, type Selection } from './model';
 import { slugify } from './util';

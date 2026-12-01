@@ -6,7 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EXAMPLES } from '@flowdraft/core';
+import { EXAMPLES } from '@diagrammar/core';
 import { lineDiff, numbered, createMcpServer, pinnedOverlaps, resolveExportTarget } from '../src/mcp.js';
 import { renderDiagram } from '../src/rendering.js';
 import { DiagramStore } from '../src/store.js';
@@ -66,7 +66,7 @@ describe('server metadata', () => {
   it('has instructions, a small tool set, resources and a prompt', async () => {
     expect(client.getInstructions()).toContain('diagram_syntax');
     expect(client.getInstructions()).toContain('import_diagram');
-    expect(client.getServerVersion()?.name).toBe('flowdraft');
+    expect(client.getServerVersion()?.name).toBe('diagrammar');
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
       [
@@ -95,14 +95,14 @@ describe('server metadata', () => {
 
   it('serves the syntax resource, diagram resources and the draw_diagram prompt', async () => {
     await store.write('res/one', 'a -> b');
-    const syntax = await client.readResource({ uri: 'flowdraft://syntax' });
-    expect((syntax.contents[0] as { text: string }).text).toContain('# FlowDraft diagram syntax');
+    const syntax = await client.readResource({ uri: 'diagrammar://syntax' });
+    expect((syntax.contents[0] as { text: string }).text).toContain('# Diagrammar diagram syntax');
     const { resources } = await client.listResources();
-    expect(resources.map((r) => r.uri)).toContain('flowdraft://diagrams/res/one');
-    const one = await client.readResource({ uri: 'flowdraft://diagrams/res/one' });
+    expect(resources.map((r) => r.uri)).toContain('diagrammar://diagrams/res/one');
+    const one = await client.readResource({ uri: 'diagrammar://diagrams/res/one' });
     expect((one.contents[0] as { text: string }).text).toBe('a -> b');
     const { resourceTemplates } = await client.listResourceTemplates();
-    expect(resourceTemplates[0].uriTemplate).toBe('flowdraft://diagrams/{+name}');
+    expect(resourceTemplates[0].uriTemplate).toBe('diagrammar://diagrams/{+name}');
     const prompt = await client.getPrompt({ name: 'draw_diagram', arguments: { description: 'a CI pipeline' } });
     const text = (prompt.messages[0].content as { text: string }).text;
     expect(text).toContain('a CI pipeline');
@@ -113,7 +113,7 @@ describe('server metadata', () => {
 describe('diagram_syntax', () => {
   it('returns the guide with examples, or one example', async () => {
     let r = await call('diagram_syntax');
-    expect(r.text).toContain('# FlowDraft diagram syntax');
+    expect(r.text).toContain('# Diagrammar diagram syntax');
     expect(r.text).toContain('- aws-serverless:');
     expect(r.text).toContain('logos:');
     r = await call('diagram_syntax', { example: 'kubernetes' });
@@ -377,7 +377,7 @@ describe('render, export, list, search, history, delete', () => {
     expect(r.isError).toBe(true);
     expect(r.text).toContain('format is "svg"');
 
-    r = await call('export_diagram', { name: 'shop/checkout', path: join(store.dir, '.flowdraft', 'history', 'x.svg') });
+    r = await call('export_diagram', { name: 'shop/checkout', path: join(store.dir, '.diagrammar', 'history', 'x.svg') });
     expect(r.isError).toBe(true);
     expect(r.text).toContain('history folder');
 
@@ -437,12 +437,12 @@ describe('render, export, list, search, history, delete', () => {
       const [x, y] = InMemoryTransport.createLinkedPair();
       const c2 = new Client({ name: 'test', version: '1.0.0' });
       await Promise.all([server.connect(x), c2.connect(y)]);
-      const res = (await c2.callTool({ name: 'export_diagram', arguments: { name: 'shop/checkout', path: 'flowdraft-test-never/x.svg' } })) as CallToolResult;
+      const res = (await c2.callTool({ name: 'export_diagram', arguments: { name: 'shop/checkout', path: 'diagrammar-test-never/x.svg' } })) as CallToolResult;
       expect(res.isError).toBe(true);
       expect((res.content[0] as { text: string }).text).toContain(`outside the folders this server may write (${store.dir})`);
       await c2.close();
     }
-    expect(existsSync(join(homedir(), 'flowdraft-test-never'))).toBe(false);
+    expect(existsSync(join(homedir(), 'diagrammar-test-never'))).toBe(false);
     // the CLI passes no roots: anywhere goes (but still only export files)
     const r = await resolveExportTarget(join(homedir(), 'x.svg'), undefined, 'a', { cwd: dir, workspace: store.dir });
     expect(r).toMatchObject({ format: 'svg' });

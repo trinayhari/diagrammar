@@ -6,8 +6,8 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { EXAMPLES, THEMES, parse, type Diagnostic } from '@flowdraft/core';
-import { FlowdraftError } from './errors.js';
+import { EXAMPLES, THEMES, parse, type Diagnostic } from '@diagrammar/core';
+import { DiagrammarError } from './errors.js';
 import { defaultIcons } from './icons.js';
 import { createApp, startServer, type RunningServer } from './http.js';
 import { createMcpServer } from './mcp.js';
@@ -15,66 +15,67 @@ import { packageVersion } from './paths.js';
 import { EXPORT_FORMATS, EXTENSIONS, exportSource, formatFromPath, renderDiagram, type ExportFormat } from './rendering.js';
 import { FORMAT_LABEL, IMPORT_FORMATS, ImportError, convertImport, helmTemplate, isEmptyImport, parseImportFormat, phraseWarning, readImportPath } from './importing.js';
 import { DiagramStore, normalizeName } from './store.js';
+import { env, isSourceFile, stripSourceExt } from './names.js';
 
 const DEFAULT_PORT = 5178;
 const DEFAULT_HOST = '127.0.0.1';
-const defaultDir = () => process.env.FLOWDRAFT_DIR || './diagrams';
+const defaultDir = () => env('DIR') || './diagrams';
 
 const HELP: Record<string, string> = {
-  main: `flowdraft ${packageVersion()} — diagrams as code, with a live editor and an MCP server for AI agents
+  main: `diagrammar ${packageVersion()} — diagrams as code, with a live editor and an MCP server for AI agents
 
-Usage: flowdraft <command> [options]
+Usage: diagrammar <command> [options]
 
 Commands:
   serve            Start the editor and HTTP API (and MCP over HTTP at /mcp)
   mcp              Run the MCP server over stdio (also starts the editor in the same process)
-  render <file>    Render a .fd file to PNG, SVG, draw.io, Mermaid or Excalidraw
-  export <file>    Same as render: export a .fd file (-o out.svg|png|drawio|mmd|excalidraw)
+  render <file>    Render a .dg file to PNG, SVG, draw.io, Mermaid or Excalidraw
+  export <file>    Same as render: export a .dg file (-o out.svg|png|drawio|mmd|excalidraw)
   import <from> <path>
-                   Turn Terraform, Kubernetes, Helm, Compose, Mermaid, DOT or draw.io into a .fd file
-  check <files>    Check .fd files for errors (exit code 1 if any)
+                   Turn Terraform, Kubernetes, Helm, Compose, Mermaid, DOT or draw.io into a .dg file
+  check <files>    Check .dg files for errors (exit code 1 if any)
   init             Create a diagrams folder with an example and print MCP config snippets
 
-Run "flowdraft <command> --help" for a command's options.
+Run "diagrammar <command> --help" for a command's options.
 Docs: the language reference is printed by an agent's diagram_syntax tool, or see docs/SYNTAX.md.`,
-  serve: `Usage: flowdraft serve [options]
+  serve: `Usage: diagrammar serve [options]
 
-Start the FlowDraft editor and HTTP API on http://127.0.0.1:5178. MCP clients can also connect over
+Start the Diagrammar editor and HTTP API on http://127.0.0.1:5178. MCP clients can also connect over
 Streamable HTTP at http://127.0.0.1:5178/mcp.
 
 Options:
-  -d, --dir <dir>     Workspace folder of .fd files (default: $FLOWDRAFT_DIR or ./diagrams)
+  -d, --dir <dir>     Workspace folder of .dg files (default: $DIAGRAMMAR_DIR or ./diagrams)
   -p, --port <port>   Port (default 5178; the next free one is used if it's taken)
       --host <host>   Interface to listen on (default 127.0.0.1; 0.0.0.0 serves your network)
       --open          Open the editor in a browser
       --web <dir>     Serve the editor from this folder instead of the bundled build
       --allow-read <dir>
-                      Let MCP's import_diagram read this folder too (repeatable; also $FLOWDRAFT_ALLOW_READ)
+                      Let MCP's import_diagram read this folder too (repeatable; also $DIAGRAMMAR_ALLOW_READ)
       --allow-write <dir>
-                      Let MCP's export_diagram write this folder too (repeatable; also $FLOWDRAFT_ALLOW_WRITE)
+                      Let MCP's export_diagram write this folder too (repeatable; also $DIAGRAMMAR_ALLOW_WRITE)
   -h, --help          Show this help`,
-  mcp: `Usage: flowdraft mcp [options]
+  mcp: `Usage: diagrammar mcp [options]
 
-Run the FlowDraft MCP server over stdio for an agent (Claude Code, Claude Desktop, Cursor, Codex...).
+Run the Diagrammar MCP server over stdio for an agent (Claude Code, Claude Desktop, Cursor, Codex...).
 It also starts the editor on the same port as "serve" so tool results can link to it; if another
-FlowDraft already serves the same folder on that port, its URL is reused (and this process starts its
+Diagrammar already serves the same folder on that port, its URL is reused (and this process starts its
 own editor if that one stops). Logs go to stderr.
 
 Options:
-  -d, --dir <dir>     Workspace folder of .fd files (default: $FLOWDRAFT_DIR or ./diagrams)
+  -d, --dir <dir>     Workspace folder of .dg files (default: $DIAGRAMMAR_DIR or ./diagrams)
   -p, --port <port>   Editor port (default 5178)
       --host <host>   Editor interface (default 127.0.0.1)
       --no-editor     Don't start the editor (tool results then have no editor links)
       --allow-read <dir>
-                      Let import_diagram read this folder too (repeatable; also $FLOWDRAFT_ALLOW_READ).
+                      Let import_diagram read this folder too (repeatable; also $DIAGRAMMAR_ALLOW_READ).
                       By default it reads only the current folder and the workspace, never hidden files.
       --allow-write <dir>
-                      Let export_diagram write this folder too (repeatable; also $FLOWDRAFT_ALLOW_WRITE).
+                      Let export_diagram write this folder too (repeatable; also $DIAGRAMMAR_ALLOW_WRITE).
                       By default it writes only in the current folder, the workspace and --allow-read folders.
   -h, --help          Show this help
 
-Example (Claude Code):  claude mcp add flowdraft -- npx -y flowdraft mcp --dir ./diagrams`,
-  render: `Usage: flowdraft render <file.fd> [options]   (also: flowdraft export)
+Example (Claude Code):  claude mcp add diagrammar -- npx -y diagrammar mcp --dir ./diagrams`,
+  render: `Usage: diagrammar render <file.dg> [options]   (also: diagrammar export)
 
 Render or export a diagram file. The format follows the output's extension: .png (default), .svg,
 .drawio (draw.io / diagrams.net), .mmd (Mermaid), .excalidraw (Excalidraw).
@@ -85,9 +86,9 @@ Options:
   -t, --theme <name>    Theme: ${THEMES.join(', ')}
   -s, --scale <n>       PNG pixel ratio (default 2)
   -h, --help            Show this help`,
-  import: `Usage: flowdraft import <from> <path|-> [options]
+  import: `Usage: diagrammar import <from> <path|-> [options]
 
-Convert existing infrastructure or diagrams to FlowDraft source. <from> is one of:
+Convert existing infrastructure or diagrams to Diagrammar source. <from> is one of:
   terraform    a .tf file, or a folder of them (modules included)
   kubernetes   a manifest (.yaml/.yml/.json), or a folder of them (also: k8s)
   helm         a chart folder (with Chart.yaml) or .tgz, rendered with "helm template" (needs helm)
@@ -98,9 +99,9 @@ Convert existing infrastructure or diagrams to FlowDraft source. <from> is one o
 "-" reads from stdin. Without -o or --name the source is printed to stdout; notes go to stderr.
 
 Options:
-  -o, --out <file.fd>   Write the source to this file
+  -o, --out <file.dg>   Write the source to this file
   -n, --name <name>     Save it as a diagram in the workspace (with history), e.g. "infra/aws"
-  -d, --dir <dir>       Workspace folder for --name (default: $FLOWDRAFT_DIR or ./diagrams)
+  -d, --dir <dir>       Workspace folder for --name (default: $DIAGRAMMAR_DIR or ./diagrams)
       --force           Replace an existing file or diagram
       --title <text>    Diagram title
       --direction <d>   right, down, left or up
@@ -115,31 +116,31 @@ Helm:
   -h, --help            Show this help
 
 Examples:
-  flowdraft import terraform ./infra -o infra.fd
-  flowdraft import helm ./charts/web -f values-prod.yaml --name k8s/web
-  kubectl get deploy,svc,ing -o yaml | flowdraft import kubernetes - -o cluster.fd`,
-  check: `Usage: flowdraft check [files or folders...]
+  diagrammar import terraform ./infra -o infra.dg
+  diagrammar import helm ./charts/web -f values-prod.yaml --name k8s/web
+  kubectl get deploy,svc,ing -o yaml | diagrammar import kubernetes - -o cluster.dg`,
+  check: `Usage: diagrammar check [files or folders...]
 
-Check .fd files (folders are searched recursively; default: the workspace folder) and print
+Check .dg files (folders are searched recursively; default: the workspace folder) and print
 diagnostics as file:line:col. Exits with code 1 when there are errors.
 
 Options:
       --strict        Also exit 1 on warnings (e.g. unknown icons)
   -h, --help          Show this help`,
-  init: `Usage: flowdraft init [options]
+  init: `Usage: diagrammar init [options]
 
 Create the workspace folder with an example diagram and print the config snippets that connect
-Claude Code, Claude Desktop, Cursor and Codex to FlowDraft's MCP server.
+Claude Code, Claude Desktop, Cursor and Codex to Diagrammar's MCP server.
 
 Options:
-  -d, --dir <dir>     Workspace folder to create (default: $FLOWDRAFT_DIR or ./diagrams)
+  -d, --dir <dir>     Workspace folder to create (default: $DIAGRAMMAR_DIR or ./diagrams)
   -h, --help          Show this help`,
 };
 
 const log = (...a: unknown[]) => console.error(...a);
 
 function fail(message: string, code = 1): never {
-  log(`flowdraft: ${message}`);
+  log(`diagrammar: ${message}`);
   process.exit(code);
 }
 
@@ -160,24 +161,24 @@ function openBrowser(url: string) {
   }
 }
 
-interface FlowdraftInfo {
+interface DiagrammarInfo {
   app?: string;
   dir?: string;
   editorUrl?: string;
   version?: string;
 }
 
-async function probe(host: string, port: number): Promise<FlowdraftInfo | undefined> {
+async function probe(host: string, port: number): Promise<DiagrammarInfo | undefined> {
   const h = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host.includes(':') ? `[${host}]` : host;
   return probeUrl(`http://${h}:${port}`);
 }
 
-async function probeUrl(base: string): Promise<FlowdraftInfo | undefined> {
+async function probeUrl(base: string): Promise<DiagrammarInfo | undefined> {
   try {
     const res = await fetch(`${base.replace(/\/$/, '')}/api/info`, { signal: AbortSignal.timeout(1500) });
     if (!res.ok) return undefined;
-    const info = (await res.json()) as FlowdraftInfo;
-    return info.app === 'flowdraft' || (info.dir && info.version) ? info : undefined;
+    const info = (await res.json()) as DiagrammarInfo;
+    return info.app === 'diagrammar' || info.app === 'flowdraft' || (info.dir && info.version) ? info : undefined;
   } catch {
     return undefined;
   }
@@ -192,7 +193,7 @@ function sameDir(a: string, b: string) {
 }
 
 /**
- * Start the editor server on `port`, or the next free port. If a FlowDraft serving the same folder
+ * Start the editor server on `port`, or the next free port. If a Diagrammar serving the same folder
  * already listens there, return its URL instead of starting another.
  */
 async function startOrReuse(
@@ -213,7 +214,7 @@ async function startOrReuse(
         return { url: (info.editorUrl ?? `http://${h}:${port}`).replace(/\/$/, ''), reused: true };
       }
       if (opts.port === 0) throw e;
-      log(`Port ${port} is in use${info ? ` by FlowDraft for another folder (${info.dir})` : ''}; trying ${port + 1}.`);
+      log(`Port ${port} is in use${info ? ` by Diagrammar for another folder (${info.dir})` : ''}; trying ${port + 1}.`);
     }
   }
   throw new Error(`No free port found from ${opts.port} to ${opts.port + 19}`);
@@ -223,19 +224,20 @@ async function startOrReuse(
 // Commands
 // ---------------------------------------------------------------------------
 
-/** --allow-read folders plus $FLOWDRAFT_ALLOW_READ (separated like PATH), absolute. */
+/** --allow-read folders plus $DIAGRAMMAR_ALLOW_READ (separated like PATH), absolute. */
 function allowReadOf(flags: string[] = []): string[] {
-  return foldersOf(flags, 'FLOWDRAFT_ALLOW_READ');
+  return foldersOf(flags, 'ALLOW_READ');
 }
 
-/** --allow-write folders plus $FLOWDRAFT_ALLOW_WRITE (separated like PATH), absolute. */
+/** --allow-write folders plus $DIAGRAMMAR_ALLOW_WRITE (separated like PATH), absolute. */
 function allowWriteOf(flags: string[] = []): string[] {
-  return foldersOf(flags, 'FLOWDRAFT_ALLOW_WRITE');
+  return foldersOf(flags, 'ALLOW_WRITE');
 }
 
-function foldersOf(flags: string[], envName: string): string[] {
-  const env = (process.env[envName] ?? '').split(delimiter).filter(Boolean);
-  return [...flags, ...env].map((p) => resolve(p.replace(/^~(?=$|[/\\])/, homedir())));
+/** `name` is the variable without its prefix: DIAGRAMMAR_<name> (or the pre-rename FLOWDRAFT_<name>). */
+function foldersOf(flags: string[], name: string): string[] {
+  const fromEnv = (env(name) ?? '').split(delimiter).filter(Boolean);
+  return [...flags, ...fromEnv].map((p) => resolve(p.replace(/^~(?=$|[/\\])/, homedir())));
 }
 
 async function cmdServe(argv: string[]) {
@@ -267,12 +269,12 @@ async function cmdServe(argv: string[]) {
   });
   urlRef.url = url;
   if (reused) {
-    console.log(`FlowDraft is already running for ${store.dir} at ${url}`);
+    console.log(`Diagrammar is already running for ${store.dir} at ${url}`);
     if (values.open) openBrowser(url);
     await store.close();
     return;
   }
-  console.log(`FlowDraft ${packageVersion()} — editing ${store.dir}`);
+  console.log(`Diagrammar ${packageVersion()} — editing ${store.dir}`);
   console.log(`  Editor:  ${url}`);
   console.log(`  MCP:     ${url}/mcp  (Streamable HTTP)`);
   if (values.open) openBrowser(url);
@@ -326,7 +328,7 @@ async function cmdMcp(argv: string[]) {
   process.on('SIGINT', () => void shutdown());
   process.on('SIGTERM', () => void shutdown());
   await mcp.connect(transport);
-  log(`FlowDraft MCP server ${packageVersion()} on stdio — workspace ${store.dir}`);
+  log(`Diagrammar MCP server ${packageVersion()} on stdio — workspace ${store.dir}`);
 
   // Watch even without an editor: edits made in a text editor or by git get history snapshots (so
   // restore_version can bring them back) and are credited to "external" rather than to the agent.
@@ -338,14 +340,14 @@ async function cmdMcp(argv: string[]) {
       const res = await startOrReuse(store, editorOpts);
       urlRef.url = res.url;
       server = res.server;
-      log(res.reused ? `Using the FlowDraft editor already running at ${res.url}` : `Editor: ${res.url}`);
+      log(res.reused ? `Using the Diagrammar editor already running at ${res.url}` : `Editor: ${res.url}`);
       if (res.reused) followReused(res.url);
     } catch (e) {
       urlRef.url = undefined;
       log(`Could not start the editor (${(e as Error).message}); continuing without editor links.`);
     }
   };
-  // A reused editor belongs to another process (another agent session, or "flowdraft serve"). When it
+  // A reused editor belongs to another process (another agent session, or "diagrammar serve"). When it
   // goes away, start our own so the links we hand out keep working.
   const followReused = (url: string) => {
     let checking = false;
@@ -361,7 +363,7 @@ async function cmdMcp(argv: string[]) {
       } finally {
         checking = false;
       }
-    }, Number(process.env.FLOWDRAFT_REUSE_CHECK_MS) || 5000);
+    }, Number(env('REUSE_CHECK_MS')) || 5000);
     timer.unref();
   };
   if (editor) await startEditor();
@@ -393,7 +395,7 @@ async function cmdRender(argv: string[], cmd = 'render') {
   });
   if (values.help) return console.log(HELP.render);
   const input = positionals[0];
-  if (!input) fail(`${cmd} needs a .fd file. Usage: flowdraft ${cmd} <file.fd> [-o out.png]`);
+  if (!input) fail(`${cmd} needs a .dg file. Usage: diagrammar ${cmd} <file.dg> [-o out.png]`);
   if (values.theme && !THEMES.includes(values.theme)) fail(`unknown theme "${values.theme}"; use one of: ${THEMES.join(', ')}`);
   let asked: ExportFormat | undefined;
   if (values.format) {
@@ -402,14 +404,14 @@ async function cmdRender(argv: string[], cmd = 'render') {
     asked = f as ExportFormat;
   }
   const source = await readFile(input, 'utf8').catch(() => fail(`can't read ${input}`));
-  const out = values.out ?? input.replace(/\.fd$/i, '') + (asked ? `.${EXTENSIONS[asked]}` : '.png');
+  const out = values.out ?? stripSourceExt(input) + (asked ? `.${EXTENSIONS[asked]}` : '.png');
   const fromPath = out === '-' ? undefined : formatFromPath(out);
   if (asked && fromPath && asked !== fromPath) fail(`"${out}" has a ${fromPath} extension but --format is ${asked}`);
   const format = asked ?? (out === '-' ? 'svg' : fromPath);
   if (!format) fail(`can't tell the format of "${out}"; use .png, .svg, .drawio, .mmd or .excalidraw (or pass --format)`);
   const scale = values.scale ? Number(values.scale) : undefined;
   const result = await exportSource(source, format, { theme: values.theme, scale }).catch((e) => {
-    if (e instanceof FlowdraftError) fail(`${e.message}. ${e.hint}`);
+    if (e instanceof DiagrammarError) fail(`${e.message}. ${e.hint}`);
     throw e;
   });
   for (const d of result.result.diagnostics) log(formatDiag(input, d));
@@ -425,9 +427,9 @@ async function cmdRender(argv: string[], cmd = 'render') {
 /** Importer messages speak MCP ("from: \"helm\" and path: \"x\""); say it as a command here. */
 function cliPhrase(s: string): string {
   return s
-    .replace(/from: "(\w+)" and path: "([^"]+)"/g, '"flowdraft import $1 $2"')
-    .replace(/from: "(\w+)" with this path/g, '"flowdraft import $1 <path>"')
-    .replace(/(as|with) from: "(\w+)"/g, '$1 "flowdraft import $2 -"');
+    .replace(/from: "(\w+)" and path: "([^"]+)"/g, '"diagrammar import $1 $2"')
+    .replace(/from: "(\w+)" with this path/g, '"diagrammar import $1 <path>"')
+    .replace(/(as|with) from: "(\w+)"/g, '$1 "diagrammar import $2 -"');
 }
 
 async function readStdin(): Promise<string> {
@@ -459,13 +461,13 @@ async function cmdImport(argv: string[]) {
   });
   if (values.help) return console.log(HELP.import);
   const [fromArg, input] = positionals;
-  if (!fromArg || !input) fail(`import needs a format and a path. Usage: flowdraft import <${IMPORT_FORMATS.join('|')}> <path|-> [-o out.fd]`);
+  if (!fromArg || !input) fail(`import needs a format and a path. Usage: diagrammar import <${IMPORT_FORMATS.join('|')}> <path|-> [-o out.dg]`);
   const from = parseImportFormat(fromArg);
   if (!from) fail(`unknown import format "${fromArg}"; use one of: ${IMPORT_FORMATS.join(', ')}`);
   if (values.out && values.name) fail('pass either -o (a file) or --name (a diagram in the workspace), not both');
   if (values.direction && !['right', 'down', 'left', 'up'].includes(values.direction)) fail(`invalid direction "${values.direction}"; use right, down, left or up`);
   if (from !== 'helm' && (values.values || values.release || values.namespace)) fail('--values, --release and --namespace are for "import helm" only');
-  if (values.out && !/\.fd$/i.test(values.out)) fail(`-o writes FlowDraft source; use a .fd file (e.g. ${values.out.replace(/\.[^./\\]*$/, '')}.fd), and --render for an image`);
+  if (values.out && !isSourceFile(values.out.toLowerCase())) fail(`-o writes Diagrammar source; use a .dg file (e.g. ${values.out.replace(/\.[^./\\]*$/, '')}.dg), and --render for an image`);
   const dir = values.dir ?? defaultDir();
   const ctx = { cwd: process.cwd(), workspace: dir };
   let result;
@@ -474,7 +476,7 @@ async function cmdImport(argv: string[]) {
   try {
     let inputData: { text: string } | { files: { path: string; content: string }[] };
     if (input === '-') {
-      if (from === 'helm') fail('helm imports a chart folder or .tgz, not stdin. Pipe "helm template" output to "flowdraft import kubernetes -" instead.');
+      if (from === 'helm') fail('helm imports a chart folder or .tgz, not stdin. Pipe "helm template" output to "diagrammar import kubernetes -" instead.');
       inputData = { text: await readStdin() };
     } else if (from === 'helm') {
       const res = await helmTemplate(input, ctx, { values: values.values, releaseName: values.release, namespace: values.namespace });
@@ -505,7 +507,7 @@ async function cmdImport(argv: string[]) {
     const name = normalizeName(values.name);
     if ((await store.exists(name)) && !values.force) fail(`diagram "${name}" already exists in ${store.dir}; pass --force to replace it`);
     const res = (await store.exists(name)) ? await store.write(name, result.source, { author: 'user' }) : await store.create(name, result.source, { author: 'user' });
-    log(`Saved "${res.name}" in ${store.dir}${stats}. Open it with: flowdraft serve --dir ${dir} → /d/${res.name}`);
+    log(`Saved "${res.name}" in ${store.dir}${stats}. Open it with: diagrammar serve --dir ${dir} → /d/${res.name}`);
     await store.close();
   } else if (values.out) {
     if (existsSync(values.out) && !values.force) fail(`${values.out} exists; pass --force to replace it`);
@@ -524,15 +526,15 @@ async function cmdImport(argv: string[]) {
   if (errors.length) process.exitCode = 1;
 }
 
-async function findFd(path: string): Promise<string[]> {
+async function findSources(path: string): Promise<string[]> {
   if (!existsSync(path)) return [path];
   if (!statSync(path).isDirectory()) return [path];
   const out: string[] = [];
   for (const e of await readdir(path, { withFileTypes: true })) {
     if (e.name.startsWith('.') || e.name === 'node_modules') continue;
     const p = join(path, e.name);
-    if (e.isDirectory()) out.push(...(await findFd(p)));
-    else if (e.name.endsWith('.fd')) out.push(p);
+    if (e.isDirectory()) out.push(...(await findSources(p)));
+    else if (isSourceFile(e.name)) out.push(p);
   }
   return out.sort();
 }
@@ -545,8 +547,8 @@ async function cmdCheck(argv: string[]) {
   });
   if (values.help) return console.log(HELP.check);
   const targets = positionals.length ? positionals : [defaultDir()];
-  const files = (await Promise.all(targets.map(findFd))).flat();
-  if (!files.length) fail(`no .fd files found in ${targets.join(', ')}`);
+  const files = (await Promise.all(targets.map(findSources))).flat();
+  if (!files.length) fail(`no .dg files found in ${targets.join(', ')}`);
   let errors = 0;
   let warnings = 0;
   for (const file of files) {
@@ -576,19 +578,19 @@ async function cmdInit(argv: string[]) {
   const dir = values.dir ?? defaultDir();
   const abs = resolve(dir);
   await mkdir(abs, { recursive: true });
-  const example = join(abs, 'example.fd');
+  const example = join(abs, 'example.dg');
   if (!existsSync(example)) {
     await writeFile(example, EXAMPLES['aws-serverless'].source);
     console.log(`Created ${relative(process.cwd(), example) || example}`);
   } else console.log(`${relative(process.cwd(), example)} already exists; left it alone.`);
   const rel = relative(process.cwd(), abs) || '.';
   const relArg = rel.startsWith('..') ? abs : `./${rel.replace(/^\.\//, '')}`;
-  const json = (d: string) => JSON.stringify({ mcpServers: { flowdraft: { command: 'npx', args: ['-y', 'flowdraft', 'mcp', '--dir', d] } } }, null, 2);
+  const json = (d: string) => JSON.stringify({ mcpServers: { diagrammar: { command: 'npx', args: ['-y', 'diagrammar', 'mcp', '--dir', d] } } }, null, 2);
   console.log(`
-Connect your agent to FlowDraft's MCP server:
+Connect your agent to Diagrammar's MCP server:
 
 Claude Code (run in this folder):
-  claude mcp add flowdraft -- npx -y flowdraft mcp --dir ${relArg}
+  claude mcp add diagrammar -- npx -y diagrammar mcp --dir ${relArg}
   (or commit this as .mcp.json to share it with your team)
 ${indent(json(relArg))}
 
@@ -599,12 +601,12 @@ Cursor (.cursor/mcp.json in this project):
 ${indent(json(relArg))}
 
 Codex (~/.codex/config.toml):
-  [mcp_servers.flowdraft]
+  [mcp_servers.diagrammar]
   command = "npx"
-  args = ["-y", "flowdraft", "mcp", "--dir", ${JSON.stringify(abs)}]
+  args = ["-y", "diagrammar", "mcp", "--dir", ${JSON.stringify(abs)}]
 
-Or run "flowdraft serve" and point any MCP client at http://127.0.0.1:${DEFAULT_PORT}/mcp (Streamable HTTP).
-Open the editor with: npx flowdraft serve --dir ${relArg} --open
+Or run "diagrammar serve" and point any MCP client at http://127.0.0.1:${DEFAULT_PORT}/mcp (Streamable HTTP).
+Open the editor with: npx diagrammar serve --dir ${relArg} --open
 `);
 }
 
@@ -643,13 +645,13 @@ export async function main(argv = process.argv.slice(2)) {
       case 'help':
         return console.log(rest[0] && HELP[rest[0] === 'export' ? 'render' : rest[0]] ? HELP[rest[0] === 'export' ? 'render' : rest[0]] : HELP.main);
       default:
-        fail(`unknown command "${cmd}". Run "flowdraft --help".`);
+        fail(`unknown command "${cmd}". Run "diagrammar --help".`);
     }
   } catch (e) {
     if ((e as { code?: string }).code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION' || (e as { code?: string }).code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE') {
-      fail(`${(e as Error).message}\nRun "flowdraft ${cmd} --help".`);
+      fail(`${(e as Error).message}\nRun "diagrammar ${cmd} --help".`);
     }
-    if (e instanceof FlowdraftError) fail(`${e.message}. ${e.hint}`);
+    if (e instanceof DiagrammarError) fail(`${e.message}. ${e.hint}`);
     throw e;
   }
 }

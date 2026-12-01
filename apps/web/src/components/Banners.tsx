@@ -1,4 +1,4 @@
-import type { Diagnostic } from '@flowdraft/core';
+import type { Diagnostic } from '@diagrammar/core';
 import { AlertTriangle, ChevronUp, CircleAlert, CircleCheck, Eye, GitMerge, RotateCcw, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import type { IncomingChange } from '../lib/session';

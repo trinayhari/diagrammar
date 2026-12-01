@@ -2,10 +2,10 @@
  * Import other diagram formats in the browser with core's interop module (no server needed, so it works in
  * local mode too): format detection from file names and content, running the importer, and a name to save as.
  */
-import { importDockerCompose, importDot, importDrawio, importKubernetes, importMermaid, importTerraform, type ImportResult, type SourceFile } from '@flowdraft/core';
+import { importDockerCompose, importDot, importDrawio, importKubernetes, importMermaid, importTerraform, type ImportResult, type SourceFile } from '@diagrammar/core';
 import { baseName, normalizeDiagramName } from './util';
 
-export type ImportFormat = 'mermaid' | 'dot' | 'drawio' | 'kubernetes' | 'compose' | 'terraform' | 'flowdraft';
+export type ImportFormat = 'mermaid' | 'dot' | 'drawio' | 'kubernetes' | 'compose' | 'terraform' | 'diagrammar';
 
 export const FORMATS: Array<{ id: ImportFormat; label: string; ext: string }> = [
   { id: 'mermaid', label: 'Mermaid flowchart', ext: '.mmd' },
@@ -14,13 +14,13 @@ export const FORMATS: Array<{ id: ImportFormat; label: string; ext: string }> = 
   { id: 'kubernetes', label: 'Kubernetes YAML', ext: '.yaml' },
   { id: 'compose', label: 'Docker Compose', ext: 'compose.yml' },
   { id: 'terraform', label: 'Terraform', ext: '.tf' },
-  { id: 'flowdraft', label: 'FlowDraft', ext: '.fd' },
+  { id: 'diagrammar', label: 'Diagrammar', ext: '.dg' }, // also reads pre-rename .fd files
 ];
 
 export const formatLabel = (f: ImportFormat) => FORMATS.find((x) => x.id === f)?.label ?? f;
 
 /** What the file picker offers. */
-export const ACCEPT = '.mmd,.mermaid,.dot,.gv,.drawio,.xml,.yaml,.yml,.tf,.fd,.txt';
+export const ACCEPT = '.mmd,.mermaid,.dot,.gv,.drawio,.xml,.yaml,.yml,.tf,.dg,.fd,.txt';
 
 const isYaml = (p: string) => /\.ya?ml$/i.test(p);
 const isComposeName = (p: string) => /(^|\/)(docker-)?compose(\.[\w-]+)?\.ya?ml$/i.test(p);
@@ -52,8 +52,8 @@ export function sniffFormat(text: string): ImportFormat | null {
   if (/^\s*apiVersion\s*:/m.test(head) && /^\s*kind\s*:/m.test(head)) return 'kubernetes';
   if (/^services\s*:/m.test(head)) return 'compose';
   if (/^\s*items\s*:/m.test(head) && /kind\s*:\s*List/.test(head)) return 'kubernetes';
-  if (/^\s*(title|direction|theme)\b/m.test(head) && /(->|--|=>|\.\.>|<->)/.test(head)) return 'flowdraft';
-  if (/^\s*[\w.-]+\s*(->|=>|\.\.>|<->|--)\s*[\w.-]+/m.test(head)) return 'flowdraft';
+  if (/^\s*(title|direction|theme)\b/m.test(head) && /(->|--|=>|\.\.>|<->)/.test(head)) return 'diagrammar';
+  if (/^\s*[\w.-]+\s*(->|=>|\.\.>|<->|--)\s*[\w.-]+/m.test(head)) return 'diagrammar';
   return null;
 }
 
@@ -64,7 +64,7 @@ export function detectFileFormat(file: SourceFile): ImportFormat | null {
   if (/\.(dot|gv)$/.test(p)) return 'dot';
   if (/\.drawio(\.xml)?$/.test(p)) return 'drawio';
   if (/\.tf$/.test(p)) return 'terraform';
-  if (/\.fd$/.test(p)) return 'flowdraft';
+  if (/\.(dg|fd)$/.test(p)) return 'diagrammar';
   if (isYaml(p)) {
     if (isComposeName(p)) return 'compose';
     const s = sniffFormat(file.content);
@@ -143,7 +143,7 @@ export async function runImport(format: ImportFormat, files: SourceFile[], opts:
       case 'terraform':
         res = importTerraform(pick);
         break;
-      case 'flowdraft':
+      case 'diagrammar':
         res = { source: text.endsWith('\n') ? text : text + '\n', warnings: [] };
         break;
     }
@@ -184,7 +184,7 @@ export async function readFiles(list: Iterable<File & { relPath?: string }>): Pr
 }
 
 /** Files with an extension we can import (used to filter folder drops). */
-export const importable = (path: string) => /\.(mmd|mermaid|dot|gv|drawio|xml|ya?ml|tf|fd)$/i.test(path);
+export const importable = (path: string) => /\.(mmd|mermaid|dot|gv|drawio|xml|ya?ml|tf|dg|fd)$/i.test(path);
 
 /** Files from a drop, walking dropped folders (e.g. a Terraform module tree). */
 export async function filesFromDrop(dt: DataTransfer): Promise<SourceFile[]> {

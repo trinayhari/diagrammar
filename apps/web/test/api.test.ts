@@ -1,5 +1,5 @@
 /**
- * ApiBackend against the real `flowdraft serve` app (packages/cli), started in-process on a temp folder:
+ * ApiBackend against the real `diagrammar serve` app (packages/cli), started in-process on a temp folder:
  * these are the contract tests between the editor and the server (docs/ARCHITECTURE.md, "HTTP API").
  */
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -22,7 +22,7 @@ let b: ApiBackend;
 const agentEdit = (name: string, source: string) => store.write(name, source, { author: 'agent' });
 
 beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'flowdraft-web-api-'));
+  dir = await mkdtemp(join(tmpdir(), 'diagrammar-web-api-'));
   store = new DiagramStore(dir);
   await store.create('payments/checkout', 'title "Checkout"\na -> b\n', { author: 'user' });
   server = await startServer(createApp({ store, keepAliveMs: 1000 }), { port: 0, host: '127.0.0.1' });
@@ -34,7 +34,7 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-describe('ApiBackend (against the real flowdraft serve)', () => {
+describe('ApiBackend (against the real diagrammar serve)', () => {
   it('is picked by detectBackend when /api/info answers', async () => {
     const detected = await detectBackend({ base: server.url });
     expect(detected.info).toMatchObject({ kind: 'api', dir });

@@ -1,4 +1,4 @@
-import { parse } from '@flowdraft/core';
+import { parse } from '@diagrammar/core';
 import { describe, expect, it } from 'vitest';
 import { IconCache, LayoutEngine, changedIds, dragLayout, layoutSignature, parseCached, svgFor, viewDiagnostics } from '../src/lib/engine';
 

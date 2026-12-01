@@ -1,5 +1,5 @@
 /** Selection model and the mapping between diagram elements and source lines (two-way sync, like SyncTeX). */
-import { parse, walk, type Diagram, type ParseResult } from '@flowdraft/core';
+import { parse, walk, type Diagram, type ParseResult } from '@diagrammar/core';
 
 export type ElementKind = 'node' | 'edge' | 'group';
 export interface ElementRef {

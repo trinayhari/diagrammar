@@ -1,6 +1,6 @@
-# FlowDraft diagram syntax
+# Diagrammar diagram syntax
 
-FlowDraft is diagrams as code: a short text file (`.fd`) that renders to a laid-out diagram.
+Diagrammar is diagrams as code: a short text file (`.dg`) that renders to a laid-out diagram.
 One statement per line. Lines starting with `#` or `//` are comments.
 
 ## Directives (top of file)

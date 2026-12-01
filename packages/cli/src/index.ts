@@ -1,6 +1,6 @@
 export { DiagramStore, contentVersion, normalizeName, isValidName, summarizeChange, AUTHORS } from './store.js';
 export type { Author, DiagramSummary, DiagramFile, WriteResult, HistoryEntry, ChangeEvent, StoreEvents, StoreOptions } from './store.js';
-export { FlowdraftError, InvalidNameError, NotFoundError, ExistsError, ConflictError, NotImplementedError } from './errors.js';
+export { DiagrammarError, InvalidNameError, NotFoundError, ExistsError, ConflictError, NotImplementedError } from './errors.js';
 export { IconRegistry, DEFAULT_ICON_SETS, defaultIcons } from './icons.js';
 export type { IconSetSpec, IconSearchResult, IconSetInfo } from './icons.js';
 export { svgToPng, svgSize, bundledFonts, needsSystemFonts } from './png.js';

@@ -1,15 +1,15 @@
 ---
 name: diagramming
-description: Draw and edit diagrams (architecture, infrastructure, flowcharts, data flows, org charts) with the FlowDraft MCP server, so they render cleanly and stay editable by people in the FlowDraft editor. Use whenever a task asks for a diagram, a picture of a system, or a visual explanation of how parts connect.
+description: Draw and edit diagrams (architecture, infrastructure, flowcharts, data flows, org charts) with the Diagrammar MCP server, so they render cleanly and stay editable by people in the Diagrammar editor. Use whenever a task asks for a diagram, a picture of a system, or a visual explanation of how parts connect.
 ---
 
-# Diagramming with FlowDraft
+# Diagramming with Diagrammar
 
-FlowDraft diagrams are short text files (`.fd`) that render to clean, auto-laid-out diagrams. People
-open the same files in the FlowDraft editor (code on the left, live diagram on the right) and can
+Diagrammar diagrams are short text files (`.dg`) that render to clean, auto-laid-out diagrams. People
+open the same files in the Diagrammar editor (code on the left, live diagram on the right) and can
 drag, rename and restyle what you made. Write diagrams so a person can keep editing them.
 
-## Tools (FlowDraft MCP server)
+## Tools (Diagrammar MCP server)
 | Tool | Use it to |
 |---|---|
 | `diagram_syntax` | Read the language (do this once per session before your first diagram). `example: "aws-serverless"` returns a full example. |
@@ -47,7 +47,7 @@ another diagram tool, import it instead of retyping it, then edit the result int
    file per diagram.
 4. To hand the diagram to another tool, `export_diagram` to `.drawio`, `.mmd` or `.excalidraw`.
 
-## Writing good FlowDraft
+## Writing good Diagrammar
 ```
 title "Checkout"
 direction right

@@ -1,5 +1,5 @@
 /**
- * Terraform import: `.tf` files → FlowDraft source. Resources become nodes (ids are their Terraform
+ * Terraform import: `.tf` files → Diagrammar source. Resources become nodes (ids are their Terraform
  * addresses, e.g. `aws_instance.web`), references become edges, and VPCs / subnets / resource groups /
  * modules / providers become groups when that can be told from the code.
  */
@@ -240,7 +240,7 @@ function tagName(body: HclItem[]): string | undefined {
   return m?.[1];
 }
 
-/** Import Terraform configuration files (`.tf`) as FlowDraft source. */
+/** Import Terraform configuration files (`.tf`) as Diagrammar source. */
 export function importTerraform(files: SourceFile[] | string, opts: TerraformImportOptions = {}): ImportResult {
   return safely('Terraform', () => importTerraformUnsafe(files, opts));
 }

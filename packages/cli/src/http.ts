@@ -4,12 +4,12 @@ import type { AddressInfo } from 'node:net';
 import { basename, extname, join, normalize, resolve, sep } from 'node:path';
 import { createAdaptorServer } from '@hono/node-server';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
-import { EXAMPLES, parse, type Direction } from '@flowdraft/core';
+import { EXAMPLES, parse, type Direction } from '@diagrammar/core';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
-import { ConflictError, FlowdraftError, NotFoundError } from './errors.js';
+import { ConflictError, DiagrammarError, NotFoundError } from './errors.js';
 import { defaultIcons, type IconRegistry } from './icons.js';
 import { IMPORT_FORMATS, IMPORT_LIMITS, convertImport, isEmptyImport, parseImportFormat } from './importing.js';
 import { createMcpServer } from './mcp.js';
@@ -81,7 +81,7 @@ function hostAllowed(hostname: string, allowed: string[]): boolean {
   return LOOPBACK.has(h) || h.endsWith('.localhost') || allowed.includes('*') || allowed.map((x) => x.toLowerCase()).includes(h);
 }
 
-function errorBody(e: FlowdraftError) {
+function errorBody(e: DiagrammarError) {
   return { error: e.message, hint: e.hint, code: e.code };
 }
 
@@ -99,17 +99,17 @@ export function createApp(opts: AppOptions): Hono {
 
   app.onError((e, c) => {
     if (e instanceof ConflictError) return c.json({ ...errorBody(e), current: e.current }, 409);
-    if (e instanceof FlowdraftError) return c.json(errorBody(e), e.status);
+    if (e instanceof DiagrammarError) return c.json(errorBody(e), e.status);
     if (e instanceof SyntaxError) return c.json({ error: 'Invalid JSON body', hint: 'Send a JSON object with Content-Type: application/json.', code: 'bad_json' }, 400);
-    console.error('[flowdraft] request failed:', e);
-    return c.json({ error: e instanceof Error ? e.message : String(e), hint: 'This is a bug in FlowDraft; the server log has details.', code: 'internal' }, 500);
+    console.error('[diagrammar] request failed:', e);
+    return c.json({ error: e instanceof Error ? e.message : String(e), hint: 'This is a bug in Diagrammar; the server log has details.', code: 'internal' }, 500);
   });
 
   // DNS-rebinding and cross-site protection: only loopback (or configured) hosts, and no writes from foreign origins.
   app.use('*', async (c, next) => {
     const url = new URL(c.req.url);
     if (!hostAllowed(url.hostname, allowed)) {
-      return c.json({ error: `Host "${url.hostname}" is not allowed`, hint: 'Open FlowDraft via localhost or 127.0.0.1, or start it with --host to serve another name.', code: 'forbidden_host' }, 403);
+      return c.json({ error: `Host "${url.hostname}" is not allowed`, hint: 'Open Diagrammar via localhost or 127.0.0.1, or start it with --host to serve another name.', code: 'forbidden_host' }, 403);
     }
     const origin = c.req.header('origin');
     if (origin && !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
@@ -141,7 +141,7 @@ export function createApp(opts: AppOptions): Hono {
   );
 
   // Body limits, checked before a body is buffered or parsed (413 with a hint). Diagram sources are small: a
-  // 1 MB .fd file is tens of thousands of nodes, far past what renders usefully. Imports take source of up to
+  // 1 MB .dg file is tens of thousands of nodes, far past what renders usefully. Imports take source of up to
   // 5 MB (JSON escaping can double it), and so does MCP over HTTP (import_diagram's inline source).
   const tooLarge = (max: number, hint: string) =>
     bodyLimit({ maxSize: max, onError: (c) => c.json({ error: `Request body is over ${max >> 20} MB`, hint, code: 'too_large' }, 413) });
@@ -154,19 +154,19 @@ export function createApp(opts: AppOptions): Hono {
     const text = await c.req.text();
     if (!text.trim()) return {} as T;
     const body = JSON.parse(text);
-    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new FlowdraftError('Body must be a JSON object', 'Send e.g. {"source": "a -> b"}.');
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new DiagrammarError('Body must be a JSON object', 'Send e.g. {"source": "a -> b"}.');
     return body as T;
   };
   const authorOf = (a: unknown): Author => (AUTHORS.includes(a as Author) ? (a as Author) : 'user');
   const requireString = (v: unknown, field: string): string => {
-    if (typeof v !== 'string') throw new FlowdraftError(`"${field}" must be a string`, `Send {"${field}": "..."} in the JSON body.`);
+    if (typeof v !== 'string') throw new DiagrammarError(`"${field}" must be a string`, `Send {"${field}": "..."} in the JSON body.`);
     return v;
   };
 
   // --- info ------------------------------------------------------------------
   app.get('/api/info', (c) => {
     const base = baseUrlFor(c);
-    return c.json({ app: 'flowdraft', version: packageVersion(), dir: store.dir, mcpUrl: `${base}/mcp`, editorUrl: base });
+    return c.json({ app: 'diagrammar', version: packageVersion(), dir: store.dir, mcpUrl: `${base}/mcp`, editorUrl: base });
   });
 
   // --- diagrams ----------------------------------------------------------------
@@ -177,7 +177,7 @@ export function createApp(opts: AppOptions): Hono {
     let source = body.source === undefined ? undefined : requireString(body.source, 'source');
     const template = body.template === undefined ? undefined : requireString(body.template, 'template');
     if (template && !EXAMPLES[template]) {
-      throw new FlowdraftError(`Unknown template "${template}"`, `Use one of: ${Object.keys(EXAMPLES).join(', ')}.`);
+      throw new DiagrammarError(`Unknown template "${template}"`, `Use one of: ${Object.keys(EXAMPLES).join(', ')}.`);
     }
     source ??= template ? EXAMPLES[template].source : STARTER_SOURCE;
     let name: string;
@@ -207,20 +207,20 @@ export function createApp(opts: AppOptions): Hono {
     }>(c);
     const fromText = requireString(body.from, 'from');
     const from = parseImportFormat(fromText);
-    if (!from) throw new FlowdraftError(`Unknown import format "${fromText}"`, `Use one of: ${IMPORT_FORMATS.filter((f) => f !== 'helm').join(', ')}.`);
+    if (!from) throw new DiagrammarError(`Unknown import format "${fromText}"`, `Use one of: ${IMPORT_FORMATS.filter((f) => f !== 'helm').join(', ')}.`);
     if (from === 'helm') {
-      throw new FlowdraftError('Helm charts can\'t be imported from text', 'Render the chart (helm template <release> <chart>) and send the YAML with from: "kubernetes", or use flowdraft import helm <chart> / the import_diagram MCP tool.');
+      throw new DiagrammarError('Helm charts can\'t be imported from text', 'Render the chart (helm template <release> <chart>) and send the YAML with from: "kubernetes", or use diagrammar import helm <chart> / the import_diagram MCP tool.');
     }
     const source = requireString(body.source, 'source');
     if (Buffer.byteLength(source) > IMPORT_LIMITS.maxFileBytes) {
-      throw new FlowdraftError(`source is over ${IMPORT_LIMITS.maxFileBytes / 1024 / 1024} MB`, 'Import a smaller file.', 400, 'too_large');
+      throw new DiagrammarError(`source is over ${IMPORT_LIMITS.maxFileBytes / 1024 / 1024} MB`, 'Import a smaller file.', 400, 'too_large');
     }
     const direction = typeof body.direction === 'string' && ['right', 'down', 'left', 'up'].includes(body.direction) ? (body.direction as Direction) : undefined;
     const flag = (key: 'rbac' | 'foldServices' | 'keepGlue', formats: string[]) => {
       const v = body[key];
       if (v === undefined || v === false) return false;
-      if (v !== true) throw new FlowdraftError(`"${key}" must be true or false`, `Send {"${key}": true}.`);
-      if (!formats.includes(from)) throw new FlowdraftError(`${key} is for from: ${formats.map((f) => `"${f}"`).join(' or ')}; from is "${from}"`, `Drop ${key}, or import ${formats[0]} input.`);
+      if (v !== true) throw new DiagrammarError(`"${key}" must be true or false`, `Send {"${key}": true}.`);
+      if (!formats.includes(from)) throw new DiagrammarError(`${key} is for from: ${formats.map((f) => `"${f}"`).join(' or ')}; from is "${from}"`, `Drop ${key}, or import ${formats[0]} input.`);
       return true;
     };
     const rbac = flag('rbac', ['kubernetes']);
@@ -262,7 +262,7 @@ export function createApp(opts: AppOptions): Hono {
     const exp = /^export\.([a-z]+)$/.exec(last);
     if (exp && raw.length > 1 && method === 'GET') {
       const format = exp[1] as ExportFormat;
-      if (!EXPORT_FORMATS.includes(format)) throw new FlowdraftError(`Unknown export format "${exp[1]}"`, `Use one of: ${EXPORT_FORMATS.join(', ')}.`);
+      if (!EXPORT_FORMATS.includes(format)) throw new DiagrammarError(`Unknown export format "${exp[1]}"`, `Use one of: ${EXPORT_FORMATS.join(', ')}.`);
       const name = nameOf(raw.slice(0, -1));
       const file = await store.read(name);
       const scale = c.req.query('scale') ? Number(c.req.query('scale')) : undefined;
@@ -317,8 +317,8 @@ export function createApp(opts: AppOptions): Hono {
     const errors = out.result.diagnostics.filter((d) => d.severity === 'error').length;
     return c.body(typeof out.data === 'string' ? out.data : new Uint8Array(out.data), 200, {
       'Content-Type': CONTENT_TYPES[format],
-      'X-Flowdraft-Diagnostics': String(out.result.diagnostics.length),
-      'X-Flowdraft-Errors': String(errors),
+      'X-Diagrammar-Diagnostics': String(out.result.diagnostics.length),
+      'X-Diagrammar-Errors': String(errors),
     });
   };
   app.post('/api/render.svg', renderRoute('svg'));
@@ -450,9 +450,9 @@ const escHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').re
 async function fallbackPage(store: DiagramStore, pathname: string, base: string): Promise<string> {
   const name = pathname.startsWith('/d/') ? pathname.slice(3).replace(/\/$/, '') : '';
   const list = await store.list();
-  const head = `<!doctype html><html><head><meta charset="utf-8"><title>FlowDraft${name ? ` — ${escHtml(name)}` : ''}</title>
+  const head = `<!doctype html><html><head><meta charset="utf-8"><title>Diagrammar${name ? ` — ${escHtml(name)}` : ''}</title>
 <style>body{font:15px/1.5 system-ui,sans-serif;margin:2rem auto;max-width:960px;padding:0 1rem;color:#0f172a}code{background:#f1f5f9;padding:.1em .3em;border-radius:4px}img{max-width:100%;border:1px solid #e2e8f0;border-radius:8px}a{color:#2563eb}</style></head><body>`;
-  const note = `<p>The FlowDraft server is running, but the editor isn't built here. Build it with <code>pnpm --filter @flowdraft/web build</code> (or pass <code>--web &lt;dir&gt;</code>). MCP endpoint: <code>${escHtml(base)}/mcp</code>.</p>`;
+  const note = `<p>The Diagrammar server is running, but the editor isn't built here. Build it with <code>pnpm --filter @diagrammar/web build</code> (or pass <code>--web &lt;dir&gt;</code>). MCP endpoint: <code>${escHtml(base)}/mcp</code>.</p>`;
   const live = `<script>new EventSource('/api/events').addEventListener('change',e=>{const d=JSON.parse(e.data);document.querySelectorAll('img[data-name]').forEach(i=>{if(i.dataset.name===d.name)i.src=i.src.split('?')[0]+'?download=0&v='+d.version})})</script>`;
   if (name) {
     const exists = list.some((d) => d.name === name);
@@ -463,7 +463,7 @@ async function fallbackPage(store: DiagramStore, pathname: string, base: string)
   const items = list.length
     ? `<ul>${list.map((d) => `<li><a href="/d/${d.name}">${escHtml(d.name)}</a>${d.title ? ` — ${escHtml(d.title)}` : ''} (${d.nodeCount} nodes)</li>`).join('')}</ul>`
     : `<p>No diagrams yet in <code>${escHtml(store.dir)}</code>.</p>`;
-  return `${head}<h1>FlowDraft</h1>${note}<h2>Diagrams</h2>${items}<script>const es=new EventSource('/api/events');['change','delete','rename'].forEach(t=>es.addEventListener(t,()=>location.reload()))</script></body></html>`;
+  return `${head}<h1>Diagrammar</h1>${note}<h2>Diagrams</h2>${items}<script>const es=new EventSource('/api/events');['change','delete','rename'].forEach(t=>es.addEventListener(t,()=>location.reload()))</script></body></html>`;
 }
 
 export interface RunningServer {

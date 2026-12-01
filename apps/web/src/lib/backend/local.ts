@@ -2,9 +2,10 @@
  * Browser-only workspace: diagrams in localStorage, history snapshots in IndexedDB (last 50 per diagram),
  * live updates between tabs over BroadcastChannel, icons from the public Iconify API.
  */
-import { EXAMPLES, parse } from '@flowdraft/core';
+import { EXAMPLES, parse } from '@diagrammar/core';
 import { summarizeChange, diagramTitle } from '../model';
 import { hashString, normalizeDiagramName } from '../util';
+import { LEGACY_DB_NAME } from '../migrate';
 import { IconifySource } from './icons';
 import {
   ConflictError,
@@ -69,14 +70,22 @@ export function memorySnapshots(): SnapshotStore {
   };
 }
 
-export function indexedDbSnapshots(dbName = 'flowdraft'): SnapshotStore {
+export function indexedDbSnapshots(dbName = 'diagrammar', legacyDbName: string | null = LEGACY_DB_NAME): SnapshotStore {
   let dbp: Promise<IDBDatabase> | null = null;
   const db = () =>
-    (dbp ??= new Promise((resolve, reject) => {
+    (dbp ??= new Promise<{ db: IDBDatabase; fresh: boolean }>((resolve, reject) => {
+      let fresh = false;
       const req = indexedDB.open(dbName, 1);
-      req.onupgradeneeded = () => req.result.createObjectStore('history');
-      req.onsuccess = () => resolve(req.result);
+      req.onupgradeneeded = () => {
+        fresh = true;
+        req.result.createObjectStore('history');
+      };
+      req.onsuccess = () => resolve({ db: req.result, fresh });
       req.onerror = () => reject(req.error);
+    }).then(async ({ db, fresh }) => {
+      // A database made just now: bring over the history kept before the rename, once.
+      if (fresh && legacyDbName) await copyLegacyHistory(legacyDbName, db).catch(() => {});
+      return db;
     }));
   const tx = async <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
     const d = await db();
@@ -94,13 +103,45 @@ export function indexedDbSnapshots(dbName = 'flowdraft'): SnapshotStore {
   };
 }
 
+/** Copy every entry of the pre-rename history database into `into`, then delete it. No-op when there's none. */
+async function copyLegacyHistory(legacyName: string, into: IDBDatabase): Promise<void> {
+  const legacy = await new Promise<IDBDatabase | null>((resolve) => {
+    const req = indexedDB.open(legacyName);
+    // No such database: opening would create it, so abort the upgrade instead.
+    req.onupgradeneeded = () => req.transaction?.abort();
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(null);
+  });
+  if (!legacy) return;
+  try {
+    if (!legacy.objectStoreNames.contains('history')) return;
+    const entries = await new Promise<{ keys: IDBValidKey[]; values: unknown[] }>((resolve, reject) => {
+      const s = legacy.transaction('history', 'readonly').objectStore('history');
+      const k = s.getAllKeys();
+      const v = s.getAll();
+      v.onsuccess = () => resolve({ keys: k.result, values: v.result });
+      v.onerror = () => reject(v.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const t = into.transaction('history', 'readwrite');
+      const s = t.objectStore('history');
+      entries.keys.forEach((key, i) => s.put(entries.values[i], key));
+      t.oncomplete = () => resolve();
+      t.onerror = () => reject(t.error);
+    });
+  } finally {
+    legacy.close();
+  }
+  indexedDB.deleteDatabase(legacyName);
+}
+
 interface Stored {
   source: string;
   version: string;
   updatedAt: number;
 }
 
-const PREFIX = 'flowdraft:diagram:';
+const PREFIX = 'diagrammar:diagram:';
 export const HISTORY_LIMIT = 50;
 /** Saves by the same author within a minute of each other (and five minutes overall) share one snapshot. */
 const SNAPSHOT_COALESCE_MS = 60_000;
@@ -129,7 +170,7 @@ export class LocalBackend implements Backend {
     this.snaps = opts.snapshots ?? (typeof indexedDB !== 'undefined' ? indexedDbSnapshots() : memorySnapshots());
     this.icons = opts.icons ?? new IconifySource();
     this.now = opts.now ?? Date.now;
-    this.channel = opts.channel !== undefined ? opts.channel : typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('flowdraft-local') : null;
+    this.channel = opts.channel !== undefined ? opts.channel : typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('diagrammar-local') : null;
     if (this.channel)
       this.channel.onmessage = (e: MessageEvent) => {
         const m = e.data as { from: string; ev: BackendEvent };

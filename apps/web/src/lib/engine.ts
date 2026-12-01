@@ -3,7 +3,7 @@
  * ELK runs without pinned positions and the result is cached by the diagram's layout-relevant structure,
  * so dragging, recoloring and re-pinning never re-run ELK — `applyPinned` re-routes the affected edges.
  */
-import { applyPinned, layoutDiagram, parse, renderSvg, type Box, type Diagnostic, type Diagram, type IconData, type Layout, type ParseResult, type Point } from '@flowdraft/core';
+import { applyPinned, layoutDiagram, parse, renderSvg, type Box, type Diagnostic, type Diagram, type IconData, type Layout, type ParseResult, type Point } from '@diagrammar/core';
 
 /**
  * parse() with a small cache keyed by the source. One keystroke used to parse the same source up to three

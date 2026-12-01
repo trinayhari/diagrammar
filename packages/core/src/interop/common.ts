@@ -1,6 +1,6 @@
 /**
- * Shared helpers for importers and exporters: a FlowDraft source builder that prints nicely
- * formatted `.fd` text, id sanitizing, color normalization and small encoding utilities.
+ * Shared helpers for importers and exporters: a Diagrammar source builder that prints nicely
+ * formatted `.dg` text, id sanitizing, color normalization and small encoding utilities.
  * Everything here is isomorphic (no Node or DOM APIs beyond TextEncoder/btoa/atob, which both have).
  */
 import { isValidId, printAttrs, printEdge, printLabel } from '../edits.js';
@@ -9,7 +9,7 @@ import { PALETTE, paletteEntry, tint } from '../colors.js';
 import { THEME_DEFS, type Theme } from '../render.js';
 import type { ArrowHead, Attrs, DiagramGroup, DiagramNode, Direction, EdgeStyle, Point } from '../types.js';
 
-/** What every importer returns: FlowDraft source plus human/agent-readable notes on what was approximated or skipped. */
+/** What every importer returns: Diagrammar source plus human/agent-readable notes on what was approximated or skipped. */
 export interface ImportResult {
   source: string;
   warnings: string[];
@@ -60,7 +60,7 @@ export function hasOwn(table: object, key: string | undefined): boolean {
 
 const RESERVED = new Set(['group', 'layout', 'title', 'direction', 'theme', 'spacing']);
 
-/** Turn arbitrary text into a valid FlowDraft id (not yet unique). */
+/** Turn arbitrary text into a valid Diagrammar id (not yet unique). */
 export function slugId(raw: string, fallback = 'n'): string {
   let s = raw
     .normalize('NFKD')
@@ -132,7 +132,7 @@ const CSS_COLORS: Record<string, string> = {
   yellowgreen: '#9acd32',
 };
 
-/** Normalize a color from another tool to something FlowDraft accepts (palette name, #hex, rgb()/hsl()), or undefined. */
+/** Normalize a color from another tool to something Diagrammar accepts (palette name, #hex, rgb()/hsl()), or undefined. */
 export function normalizeColor(v: string | undefined): string | undefined {
   if (!v) return undefined;
   const s = v.trim().replace(/^["']|["']$/g, '');
@@ -146,7 +146,7 @@ export function normalizeColor(v: string | undefined): string | undefined {
   return undefined;
 }
 
-/** Colors to FlowDraft attributes, collapsing an exact palette match into `color: name`. */
+/** Colors to Diagrammar attributes, collapsing an exact palette match into `color: name`. */
 export function colorAttrs(c: { fill?: string; stroke?: string; text?: string }): Attrs {
   const fill = normalizeColor(c.fill);
   const stroke = normalizeColor(c.stroke);
@@ -162,7 +162,7 @@ export function colorAttrs(c: { fill?: string; stroke?: string; text?: string })
     if (fill) out.fill = fill;
     if (stroke) out.stroke = stroke;
   }
-  if (text && text !== '#0f172a') out.text = text; // FlowDraft's default label color
+  if (text && text !== '#0f172a') out.text = text; // Diagrammar's default label color
   return out;
 }
 
@@ -173,7 +173,7 @@ export function paletteName(c: string | undefined): string | undefined {
   return hit ? hit[0] : c;
 }
 
-/** Drop colors that are just the defaults of draw.io or FlowDraft's own export, so imports stay terse. */
+/** Drop colors that are just the defaults of draw.io or Diagrammar's own export, so imports stay terse. */
 export function dropDefaultColors(a: Attrs, kind: 'node' | 'group'): Attrs {
   const fills = kind === 'node' ? ['#fff', '#ffffff'] : ['#fff', '#ffffff', '#f8fafc'];
   const strokes = kind === 'node' ? ['#000', '#000000', '#334155'] : ['#000', '#000000', '#cbd5e1'];
@@ -239,7 +239,7 @@ export function opaque(c: string): string {
 // Edge kinds
 // ---------------------------------------------------------------------------
 
-/** Pick the FlowDraft arrow operator (plus any attributes it can't express) for an edge's semantics. */
+/** Pick the Diagrammar arrow operator (plus any attributes it can't express) for an edge's semantics. */
 export function edgeOperator(e: { style?: EdgeStyle; start?: ArrowHead; end?: ArrowHead; thick?: boolean }): { op: ArrowOp; attrs: Attrs } {
   const style = e.style ?? 'solid';
   const start = e.start ?? 'none';
@@ -289,7 +289,7 @@ interface BEdge {
   attrs: Attrs;
 }
 
-/** Builds FlowDraft source: directives, then top-level nodes, then groups with their members, then edges, then layout. */
+/** Builds Diagrammar source: directives, then top-level nodes, then groups with their members, then edges, then layout. */
 export class SourceBuilder {
   title?: string;
   direction?: Direction;
@@ -380,7 +380,7 @@ export class SourceBuilder {
     }
   }
 
-  /** The formatted FlowDraft source. */
+  /** The formatted Diagrammar source. */
   toString(): string {
     const out: string[] = [];
     if (this.title) out.push(`title ${quoteAlways(this.title)}`);

@@ -2,13 +2,14 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Resvg } from '@resvg/resvg-js';
 import { packageRoot } from './paths.js';
+import { env } from './names.js';
 
 export interface PngOptions {
   /** Pixel ratio (default 2, i.e. retina). */
   scale?: number;
   /** Cap on the longest side in pixels; the scale is reduced to fit (default none). */
   maxSize?: number;
-  /** Also use fonts installed on the system, for scripts the bundled Inter lacks (default true; FLOWDRAFT_SYSTEM_FONTS=0 turns it off). */
+  /** Also use fonts installed on the system, for scripts the bundled Inter lacks (default true; DIAGRAMMAR_SYSTEM_FONTS=0 turns it off). */
   systemFonts?: boolean;
 }
 
@@ -48,7 +49,7 @@ export function svgToPng(svg: string, opts: PngOptions = {}): Buffer {
   if (opts.maxSize && Math.max(width, height) * scale > opts.maxSize) scale = opts.maxSize / Math.max(width, height);
   scale = Math.min(Math.max(scale, 0.05), 8);
   // Scanning system fonts costs ~80 ms per render, so only do it when text needs glyphs Inter lacks (CJK, emoji...).
-  const system = opts.systemFonts ?? (process.env.FLOWDRAFT_SYSTEM_FONTS !== '0' && needsSystemFonts(svg));
+  const system = opts.systemFonts ?? (env('SYSTEM_FONTS') !== '0' && needsSystemFonts(svg));
   const resvg = new Resvg(svg, {
     fitTo: { mode: 'zoom', value: scale },
     font: {

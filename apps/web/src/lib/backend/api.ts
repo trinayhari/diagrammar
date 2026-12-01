@@ -1,4 +1,4 @@
-/** Workspace on disk through `flowdraft serve` (see docs/ARCHITECTURE.md, "HTTP API"). */
+/** Workspace on disk through `diagrammar serve` (see docs/ARCHITECTURE.md, "HTTP API"). */
 import { ApiIconSource } from './icons';
 import {
   BackendError,
@@ -68,7 +68,7 @@ export class ApiBackend implements Backend {
         ...(opts.keepalive && (json?.length ?? 0) < 60_000 ? { keepalive: true } : {}),
       });
     } catch (e) {
-      throw new BackendError(`Network error: ${(e as Error).message}`, 0, 'Is `flowdraft serve` still running?');
+      throw new BackendError(`Network error: ${(e as Error).message}`, 0, 'Is `diagrammar serve` still running?');
     }
     const text = await res.text();
     let data: unknown = undefined;

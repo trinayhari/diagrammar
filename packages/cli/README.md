@@ -1,36 +1,36 @@
-# flowdraft
+# diagrammar
 
 Diagrams as code with a live editor, and an MCP server so AI agents draw and edit the same diagrams.
 
 ```bash
-npx flowdraft init                 # creates ./diagrams/example.fd and prints MCP config snippets
-npx flowdraft serve --open         # editor + HTTP API on http://127.0.0.1:5178 (MCP at /mcp)
-npx flowdraft render diagrams/example.fd -o example.svg
-npx flowdraft check diagrams       # exit 1 on errors; file:line:col diagnostics
+npx diagrammar init                 # creates ./diagrams/example.dg and prints MCP config snippets
+npx diagrammar serve --open         # editor + HTTP API on http://127.0.0.1:5178 (MCP at /mcp)
+npx diagrammar render diagrams/example.dg -o example.svg
+npx diagrammar check diagrams       # exit 1 on errors; file:line:col diagnostics
 
 # bring in what exists: terraform, kubernetes (k8s), helm, compose, mermaid, dot, drawio
-npx flowdraft import terraform ./infra -o diagrams/infra.fd
-npx flowdraft import helm ./charts/web -f values-prod.yaml --name k8s/web   # needs helm on PATH
-kubectl get deploy,svc,ing -o yaml | npx flowdraft import k8s - -o diagrams/cluster.fd
-npx flowdraft export diagrams/infra.fd -o infra.excalidraw                   # .svg .png .drawio .mmd .excalidraw
+npx diagrammar import terraform ./infra -o diagrams/infra.dg
+npx diagrammar import helm ./charts/web -f values-prod.yaml --name k8s/web   # needs helm on PATH
+kubectl get deploy,svc,ing -o yaml | npx diagrammar import k8s - -o diagrams/cluster.dg
+npx diagrammar export diagrams/infra.dg -o infra.excalidraw                   # .svg .png .drawio .mmd .excalidraw
 ```
 
 ## Connect an agent
 
 ```bash
-claude mcp add flowdraft -- npx -y flowdraft mcp --dir ./diagrams
+claude mcp add diagrammar -- npx -y diagrammar mcp --dir ./diagrams
 ```
 
-`flowdraft mcp` runs the MCP server over stdio and starts the editor in the same process, so tool
+`diagrammar mcp` runs the MCP server over stdio and starts the editor in the same process, so tool
 results link straight to `http://127.0.0.1:5178/d/<name>`. Pass `--no-editor` to skip it. Any client
-that speaks Streamable HTTP can instead use `http://127.0.0.1:5178/mcp` while `flowdraft serve` runs.
+that speaks Streamable HTTP can instead use `http://127.0.0.1:5178/mcp` while `diagrammar serve` runs.
 
 `import_diagram` reads files only inside the folder the server was started in (unless that's `/` or your
 home folder), the workspace, and folders you add with `--allow-read <dir>` (repeatable, or
-`$FLOWDRAFT_ALLOW_READ`), and never hidden files or folders, so a prompt-injected model can't import
+`$DIAGRAMMAR_ALLOW_READ`), and never hidden files or folders, so a prompt-injected model can't import
 `~/.ssh` or `~/.aws` into a diagram. For other files the agent can pass their text as `source`.
-`export_diagram` writes in the same folders (plus any `--allow-write <dir>` / `$FLOWDRAFT_ALLOW_WRITE`), never in a
-hidden folder below them, and only export files (`.svg`, `.png`, `.drawio`, `.mmd`, `.excalidraw`). `flowdraft export`
+`export_diagram` writes in the same folders (plus any `--allow-write <dir>` / `$DIAGRAMMAR_ALLOW_WRITE`), never in a
+hidden folder below them, and only export files (`.svg`, `.png`, `.drawio`, `.mmd`, `.excalidraw`). `diagrammar export`
 at a shell writes wherever you point it.
 
 | Tool | What it does |
@@ -46,12 +46,12 @@ at a shell writes wherever you point it.
 | `export_diagram` | Write SVG / PNG / draw.io / Mermaid / Excalidraw to a file (only files with those extensions) |
 | `list_diagrams`, `delete_diagram`, `diagram_history`, `restore_version` | Workspace and history |
 
-Resources: `flowdraft://syntax`, `flowdraft://diagrams/{name}`. Prompt: `draw_diagram`.
+Resources: `diagrammar://syntax`, `diagrammar://diagrams/{name}`. Prompt: `draw_diagram`.
 
 ## Workspace
 
-A folder of `.fd` files (`--dir`, `FLOWDRAFT_DIR`, default `./diagrams`). History snapshots live in
-`.flowdraft/history/`. Changes from any process — the editor, an agent, a text editor, `git pull` — are
+A folder of `.dg` files (`--dir`, `DIAGRAMMAR_DIR`, default `./diagrams`). History snapshots live in
+`.diagrammar/history/`. Changes from any process — the editor, an agent, a text editor, `git pull` — are
 picked up and pushed to open editors over `/api/events`. See `docs/ARCHITECTURE.md` for the HTTP API.
 
 ## Icons
@@ -61,7 +61,7 @@ picked up and pushed to open editors over `/api/events`. See `docs/ARCHITECTURE.
 
 ## Publishing
 
-`flowdraft` depends on `@flowdraft/core` (`workspace:*` in the monorepo), so publish core first, then
+`diagrammar` depends on `@diagrammar/core` (`workspace:*` in the monorepo), so publish core first, then
 this package, both with `pnpm publish`, which rewrites `workspace:*` to core's version. `prepack` builds
 from scratch (so `dist/cli.js` and the bundled editor are always included) and refuses `npm pack` /
 `npm publish`, which would ship the `workspace:*` range as is.

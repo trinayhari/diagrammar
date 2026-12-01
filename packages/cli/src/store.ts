@@ -1,11 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync } from 'node:fs';
+import { existsSync, renameSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { parse } from '@flowdraft/core';
+import { parse } from '@diagrammar/core';
 import { watch, type FSWatcher } from 'chokidar';
 import { ConflictError, ExistsError, InvalidNameError, NotFoundError } from './errors.js';
+import { DATA_DIR, EXT, LEGACY_DATA_DIR, SOURCE_EXTS, isSourceFile, stripSourceExt } from './names.js';
 
 export type Author = 'user' | 'agent' | 'external';
 export const AUTHORS: Author[] = ['user', 'agent', 'external'];
@@ -61,19 +62,18 @@ export interface StoreOptions {
 }
 
 const NAME_RE = /^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*$/i;
-const EXT = '.fd';
 
 /** Short content hash used as the optimistic-concurrency version. */
 export function contentVersion(source: string): string {
   return createHash('sha256').update(source).digest('hex').slice(0, 12);
 }
 
-/** Normalize and validate a diagram name; accepts a trailing ".fd" and a leading "./". Throws InvalidNameError. */
+/** Normalize and validate a diagram name; accepts a trailing ".dg" (or the legacy ".fd") and a leading "./". Throws InvalidNameError. */
 export function normalizeName(input: string): string {
   if (typeof input !== 'string') throw new InvalidNameError(String(input));
   let name = input.trim().replace(/\\/g, '/');
   if (name.startsWith('./')) name = name.slice(2);
-  if (name.toLowerCase().endsWith(EXT)) name = name.slice(0, -EXT.length);
+  name = stripSourceExt(name);
   if (!name) throw new InvalidNameError(input, 'it is empty');
   if (name.split('/').includes('..')) throw new InvalidNameError(input, '".." is not allowed');
   if (name.length > 200) throw new InvalidNameError(input, 'it is longer than 200 characters');
@@ -108,7 +108,7 @@ interface Snapshot {
 }
 
 /**
- * A workspace folder of `.fd` files. Writes are serialized within the process and checked against
+ * A workspace folder of `.dg` files (legacy `.fd` files are read and saved in place too). Writes are serialized within the process and checked against
  * `baseVersion`; every write records a history snapshot; changes made by other processes are picked
  * up by a watcher (see `watch()`) and emitted as events with author "external".
  */
@@ -129,14 +129,17 @@ export class DiagramStore extends EventEmitter<StoreEvents> {
     // Every open editor tab (SSE client) adds a listener per event.
     this.setMaxListeners(0);
     this.dir = resolve(dir);
-    this.historyDir = join(this.dir, '.flowdraft', 'history');
+    migrateDataDir(this.dir);
+    this.historyDir = join(this.dir, DATA_DIR, 'history');
     this.coalesceMs = opts.coalesceMs ?? 30_000;
     this.historyLimit = opts.historyLimit ?? 200;
   }
 
-  /** Absolute path of a diagram's file. */
+  /** Absolute path of a diagram's file: its `.dg` file, else an existing legacy `.fd` one, else where a new `.dg` goes. */
   pathOf(name: string): string {
-    return join(this.dir, ...normalizeName(name).split('/')) + EXT;
+    const base = join(this.dir, ...normalizeName(name).split('/'));
+    for (const ext of SOURCE_EXTS) if (existsSync(base + ext)) return base + ext;
+    return base + EXT;
   }
 
   private lock<T>(fn: () => Promise<T>): Promise<T> {
@@ -148,9 +151,12 @@ export class DiagramStore extends EventEmitter<StoreEvents> {
   async list(): Promise<DiagramSummary[]> {
     const files = await this.walk(this.dir);
     const out: DiagramSummary[] = [];
+    const seen = new Set<string>();
     for (const file of files) {
-      const name = relative(this.dir, file).split(sep).join('/').slice(0, -EXT.length);
-      if (!isValidName(name)) continue;
+      const name = this.nameOfFile(file);
+      // A legacy "x.fd" next to "x.dg" is shadowed by it (pathOf reads the .dg).
+      if (!isValidName(name) || seen.has(name) || file !== this.pathOf(name)) continue;
+      seen.add(name);
       try {
         const st = await stat(file);
         const key = `${st.mtimeMs}:${st.size}`;
@@ -180,7 +186,7 @@ export class DiagramStore extends EventEmitter<StoreEvents> {
       if (e.name.startsWith('.') || e.name === 'node_modules') continue;
       const p = join(dir, e.name);
       if (e.isDirectory()) out.push(...(await this.walk(p)));
-      else if (e.isFile() && e.name.endsWith(EXT)) out.push(p);
+      else if (e.isFile() && isSourceFile(e.name)) out.push(p);
     }
     return out;
   }
@@ -321,13 +327,13 @@ export class DiagramStore extends EventEmitter<StoreEvents> {
     const dir = this.historyDirOf(name);
     let files: string[];
     try {
-      files = (await readdir(dir, { withFileTypes: true })).filter((e) => e.isFile() && e.name.endsWith(EXT)).map((e) => e.name);
+      files = (await readdir(dir, { withFileTypes: true })).filter((e) => e.isFile() && isSourceFile(e.name)).map((e) => e.name);
     } catch {
       return [];
     }
     const out: Snapshot[] = [];
     for (const f of files) {
-      const id = f.slice(0, -EXT.length);
+      const id = stripSourceExt(f);
       const m = STAMP_RE.exec(id);
       if (!m) continue;
       out.push({ id, ms: parseStamp(m[1]), author: m[2] as Author, file: join(dir, f) });
@@ -352,7 +358,7 @@ export class DiagramStore extends EventEmitter<StoreEvents> {
     }
     let ms = Math.max(now, (last?.ms ?? 0) + 1);
     let id = `${stampOf(ms)}-${author}`;
-    while (existsSync(join(dir, id + EXT))) id = `${stampOf(++ms)}-${author}`;
+    while (SOURCE_EXTS.some((ext) => existsSync(join(dir, id + ext)))) id = `${stampOf(++ms)}-${author}`;
     await writeFile(join(dir, id + EXT), source, 'utf8');
     const excess = snaps.length + 1 - this.historyLimit;
     for (let i = 0; i < excess; i++) await rm(snaps[i].file, { force: true });
@@ -376,11 +382,14 @@ export class DiagramStore extends EventEmitter<StoreEvents> {
   async historyEntry(name: string, id: string): Promise<string> {
     name = normalizeName(name);
     if (!STAMP_RE.test(id)) throw new NotFoundError(`History entry "${id}" of "${name}"`, 'Use an id from diagram_history (GET /api/diagrams/:name/history).');
-    try {
-      return await readFile(join(this.historyDirOf(name), id + EXT), 'utf8');
-    } catch {
-      throw new NotFoundError(`History entry "${id}" of "${name}"`, 'Use an id from diagram_history (GET /api/diagrams/:name/history).');
+    for (const ext of SOURCE_EXTS) {
+      try {
+        return await readFile(join(this.historyDirOf(name), id + ext), 'utf8');
+      } catch {
+        // try the next extension (snapshots from before the rename are .fd)
+      }
     }
+    throw new NotFoundError(`History entry "${id}" of "${name}"`, 'Use an id from diagram_history (GET /api/diagrams/:name/history).');
   }
 
   /** Write an old version back as the current source (recorded as a new snapshot). */
@@ -398,8 +407,8 @@ export class DiagramStore extends EventEmitter<StoreEvents> {
     if (this.watcher) return;
     await mkdir(this.dir, { recursive: true });
     for (const file of await this.walk(this.dir)) {
-      const name = relative(this.dir, file).split(sep).join('/').slice(0, -EXT.length);
-      if (!isValidName(name) || this.known.has(name)) continue;
+      const name = this.nameOfFile(file);
+      if (!isValidName(name) || this.known.has(name) || file !== this.pathOf(name)) continue;
       try {
         this.known.set(name, contentVersion(await readFile(file, 'utf8')));
       } catch {
@@ -413,7 +422,7 @@ export class DiagramStore extends EventEmitter<StoreEvents> {
         if (p === root) return false;
         const b = basename(p);
         if (b.startsWith('.') || b === 'node_modules') return true;
-        return !!stats?.isFile() && !b.endsWith(EXT);
+        return !!stats?.isFile() && !isSourceFile(b);
       },
       awaitWriteFinish: { stabilityThreshold: 50, pollInterval: 20 },
     });
@@ -429,9 +438,13 @@ export class DiagramStore extends EventEmitter<StoreEvents> {
     this.watcher = undefined;
   }
 
+  private nameOfFile(file: string): string {
+    return stripSourceExt(relative(this.dir, file).split(sep).join('/'));
+  }
+
   private nameOfPath(p: string): string | null {
-    if (!p.endsWith(EXT)) return null;
-    const name = relative(this.dir, p).split(sep).join('/').slice(0, -EXT.length);
+    if (!isSourceFile(p)) return null;
+    const name = this.nameOfFile(p);
     return isValidName(name) ? name : null;
   }
 
@@ -445,7 +458,7 @@ export class DiagramStore extends EventEmitter<StoreEvents> {
       if (this.known.get(name) === version) return;
       this.known.set(name, version);
       this.selfDeleted.delete(name);
-      // Another FlowDraft process on this folder (an agent's "flowdraft mcp" next to "flowdraft serve")
+      // Another Diagrammar process on this folder (an agent's "diagrammar mcp" next to "diagrammar serve")
       // records its own snapshot with the real author; when the file matches it, pass that author on
       // instead of calling it "external".
       const last = (await this.snapshots(name)).at(-1);
@@ -461,7 +474,8 @@ export class DiagramStore extends EventEmitter<StoreEvents> {
     if (!name) return;
     return this.lock(async () => {
       if (this.selfDeleted.delete(name)) return;
-      if (existsSync(p)) return;
+      // Still there, or still there under the other extension (a legacy .fd next to its .dg).
+      if (existsSync(p) || existsSync(this.pathOf(name))) return;
       this.known.delete(name);
       this.summaryCache.delete(name);
       this.emit('delete', { name });
@@ -544,4 +558,19 @@ export function summarizeChange(prev: string | undefined, next: string): string 
     parts.push(`edited ${count(Math.max(changed, 1), 'line')}`);
   }
   return parts.join('; ');
+}
+
+/**
+ * Workspaces from before the rename keep their history in `.flowdraft/`: move it to `.diagrammar/` once,
+ * when there's no `.diagrammar/` yet. Losing a race with another process doing the same is fine.
+ */
+export function migrateDataDir(dir: string): void {
+  const legacy = join(dir, LEGACY_DATA_DIR);
+  const current = join(dir, DATA_DIR);
+  if (!existsSync(legacy) || existsSync(current)) return;
+  try {
+    renameSync(legacy, current);
+  } catch {
+    // another process moved it first, or it can't be moved; history then starts fresh in .diagrammar
+  }
 }

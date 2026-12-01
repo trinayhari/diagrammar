@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EXAMPLES, parse } from '@flowdraft/core';
+import { EXAMPLES, parse } from '@diagrammar/core';
 import { IconRegistry } from '../src/icons.js';
 import { needsSystemFonts, svgSize, svgToPng } from '../src/png.js';
 import { renderDiagram } from '../src/rendering.js';

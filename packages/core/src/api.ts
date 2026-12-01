@@ -11,7 +11,7 @@ export interface RenderResult {
   missingIcons: string[];
 }
 
-/** Parse, lay out and render FlowDraft source to SVG. Never throws on bad source: errors are in diagnostics. */
+/** Parse, lay out and render Diagrammar source to SVG. Never throws on bad source: errors are in diagnostics. */
 export async function render(source: string, opts: RenderOptions = {}): Promise<RenderResult> {
   const { diagram } = parse(source);
   const layout = await layoutDiagram(diagram);

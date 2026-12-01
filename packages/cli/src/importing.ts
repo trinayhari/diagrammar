@@ -1,7 +1,7 @@
 /**
- * Importing other formats as FlowDraft source: reading the input (inline text, a file, or a folder of
+ * Importing other formats as Diagrammar source: reading the input (inline text, a file, or a folder of
  * manifests / .tf files) within limits, running `helm template` for charts, and calling core's importers.
- * Shared by the MCP server (import_diagram), the HTTP API (POST /api/import) and the CLI (flowdraft import).
+ * Shared by the MCP server (import_diagram), the HTTP API (POST /api/import) and the CLI (diagrammar import).
  */
 import { execFile } from 'node:child_process';
 import { lstat, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
@@ -18,8 +18,9 @@ import {
   type Direction,
   type ImportResult,
   type SourceFile,
-} from '@flowdraft/core';
-import { FlowdraftError } from './errors.js';
+} from '@diagrammar/core';
+import { DiagrammarError } from './errors.js';
+import { DATA_DIRS, env } from './names.js';
 
 export type ImportFormat = 'mermaid' | 'dot' | 'drawio' | 'kubernetes' | 'helm' | 'terraform' | 'compose';
 export const IMPORT_FORMATS: ImportFormat[] = ['mermaid', 'dot', 'drawio', 'kubernetes', 'helm', 'terraform', 'compose'];
@@ -92,7 +93,7 @@ export const IMPORT_LIMITS: ImportLimits = { maxFiles: 500, maxFileBytes: 5 * 10
 
 const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(n % (1024 * 1024) ? 1 : 0)} MB` : `${Math.round(n / 1024)} KB`);
 
-export class ImportError extends FlowdraftError {
+export class ImportError extends DiagrammarError {
   constructor(message: string, hint: string, code = 'import_failed') {
     super(message, hint, 400, code);
   }
@@ -101,7 +102,7 @@ export class ImportError extends FlowdraftError {
 export interface PathContext {
   /** Folder relative paths resolve against. */
   cwd: string;
-  /** The diagrams workspace; its `.flowdraft/` folder is never read. */
+  /** The diagrams workspace; its `.diagrammar/` folder (and a pre-rename `.flowdraft/` one) is never read. */
   workspace?: string;
   /**
    * Folders reads must stay inside (after following symlinks), with no hidden file or folder (.ssh, .aws,
@@ -143,7 +144,7 @@ async function realOrSelf(p: string) {
 }
 
 /**
- * Resolve a user/model-given path and refuse FlowDraft's own history folder (also through symlinks) and,
+ * Resolve a user/model-given path and refuse Diagrammar's own history folder (also through symlinks) and,
  * when ctx.roots is set, anything whose real path is outside the roots or hidden below them.
  */
 export async function resolveInputPath(path: string, ctx: PathContext): Promise<{ abs: string; real: string; display: string }> {
@@ -152,13 +153,16 @@ export async function resolveInputPath(path: string, ctx: PathContext): Promise<
   const abs = isAbsolute(path) ? resolve(path) : resolve(ctx.cwd, path);
   const real = await realOrSelf(abs);
   if (ctx.workspace) {
-    const internal = join(await realOrSelf(ctx.workspace), '.flowdraft');
-    if (isInside(real, internal) || isInside(abs, join(resolve(ctx.workspace), '.flowdraft'))) {
-      throw new ImportError(`"${path}" is inside FlowDraft's own history folder`, 'Import from your project files instead, e.g. "./k8s" or "infra/main.tf".', 'forbidden_path');
+    const ws = await realOrSelf(ctx.workspace);
+    const given = resolve(ctx.workspace);
+    if (DATA_DIRS.some((d) => isInside(real, join(ws, d)) || isInside(abs, join(given, d)))) {
+      throw new ImportError(`"${path}" is inside Diagrammar's own history folder`, 'Import from your project files instead, e.g. "./k8s" or "infra/main.tf".', 'forbidden_path');
     }
   }
-  if (real.split(sep).includes('.flowdraft')) {
-    throw new ImportError(`"${path}" is inside a .flowdraft history folder`, 'Import from your project files instead, e.g. "./k8s" or "infra/main.tf".', 'forbidden_path');
+  const segments = real.split(sep);
+  const dataDir = DATA_DIRS.find((d) => segments.includes(d));
+  if (dataDir) {
+    throw new ImportError(`"${path}" is inside a ${dataDir} history folder`, 'Import from your project files instead, e.g. "./k8s" or "infra/main.tf".', 'forbidden_path');
   }
   if (ctx.roots) {
     const roots = await Promise.all(ctx.roots.map(realOrSelf));
@@ -166,7 +170,7 @@ export async function resolveInputPath(path: string, ctx: PathContext): Promise<
     if (!root) {
       throw new ImportError(
         `"${path}" is outside the folders this server may read (${ctx.roots.join(', ')})`,
-        `Import from a path inside ${ctx.roots.length === 1 ? 'that folder' : 'one of them'}, or read the file yourself and pass its text as source. To let the server read another folder, add --allow-read <folder> to its command (e.g. flowdraft mcp --allow-read ~/src/infra).`,
+        `Import from a path inside ${ctx.roots.length === 1 ? 'that folder' : 'one of them'}, or read the file yourself and pass its text as source. To let the server read another folder, add --allow-read <folder> to its command (e.g. diagrammar mcp --allow-read ~/src/infra).`,
         'forbidden_path',
       );
     }
@@ -325,7 +329,7 @@ export interface HelmOptions {
   valuesYaml?: string;
   releaseName?: string;
   namespace?: string;
-  /** The helm binary: default $FLOWDRAFT_HELM, else `helm` on PATH. */
+  /** The helm binary: default $DIAGRAMMAR_HELM (or $FLOWDRAFT_HELM), else `helm` on PATH. */
   helm?: string;
   timeoutMs?: number;
 }
@@ -334,7 +338,7 @@ const DNS_LABEL = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 
 /** The helm binary to run, or undefined when there's none. */
 export async function findHelm(explicit?: string): Promise<string | undefined> {
-  const want = explicit ?? process.env.FLOWDRAFT_HELM;
+  const want = explicit ?? env('HELM');
   if (want) return (await stat(want).catch(() => undefined))?.isFile() ? want : undefined;
   const names = process.platform === 'win32' ? ['helm.exe', 'helm'] : ['helm'];
   for (const dir of (process.env.PATH ?? '').split(delimiter).filter(Boolean)) {
@@ -420,7 +424,7 @@ export async function helmTemplate(
   if (!helm) {
     throw new ImportError(
       'Helm charts need the helm command, and it isn\'t installed (or not on PATH)',
-      'Install helm (https://helm.sh/docs/intro/install/) and try again, or render the chart yourself — helm template <release> <chart> > rendered.yaml — and import that with from: "kubernetes". Set FLOWDRAFT_HELM to use a helm binary that isn\'t on PATH.',
+      'Install helm (https://helm.sh/docs/intro/install/) and try again, or render the chart yourself — helm template <release> <chart> > rendered.yaml — and import that with from: "kubernetes". Set DIAGRAMMAR_HELM to use a helm binary that isn\'t on PATH.',
       'helm_missing',
     );
   }
@@ -474,7 +478,7 @@ export async function helmTemplate(
       args.push('--values', r.abs);
     }
     if (opts.valuesYaml?.trim()) {
-      tmp = await mkdtemp(join(tmpdir(), 'flowdraft-helm-'));
+      tmp = await mkdtemp(join(tmpdir(), 'diagrammar-helm-'));
       const f = join(tmp, 'values.yaml');
       await writeFile(f, opts.valuesYaml);
       args.push('--values', f);

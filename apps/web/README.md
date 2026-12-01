@@ -1,22 +1,22 @@
-# @flowdraft/web: the FlowDraft editor
+# @diagrammar/web: the Diagrammar editor
 
 Code on the left, the live diagram on the right. Edit either side: every canvas action (drag, rename,
-connect, delete, restyle) is a core edit op applied to the `.fd` source, so the code stays the truth.
+connect, delete, restyle) is a core edit op applied to the `.dg` source, so the code stays the truth.
 
 ![Editor](screenshots/editor.png)
 
 ```bash
-pnpm --filter @flowdraft/web dev        # http://localhost:5173 (proxies /api and /mcp to :5178)
-pnpm --filter @flowdraft/web build      # static site in dist/
-pnpm --filter @flowdraft/web test       # vitest: backends (ApiBackend against the real server), sync/merge, canvas → edit ops
-pnpm --filter @flowdraft/web e2e        # Playwright smoke test: real `flowdraft serve` + Chrome + an MCP agent (after `pnpm -r build`)
+pnpm --filter @diagrammar/web dev        # http://localhost:5173 (proxies /api and /mcp to :5178)
+pnpm --filter @diagrammar/web build      # static site in dist/
+pnpm --filter @diagrammar/web test       # vitest: backends (ApiBackend against the real server), sync/merge, canvas → edit ops
+pnpm --filter @diagrammar/web e2e        # Playwright smoke test: real `diagrammar serve` + Chrome + an MCP agent (after `pnpm -r build`)
 ```
 
 ## Storage
-On startup the editor asks `GET /api/info`. When `flowdraft serve` answers, it uses **ApiBackend** (the
+On startup the editor asks `GET /api/info`. When `diagrammar serve` answers, it uses **ApiBackend** (the
 HTTP API and SSE in `docs/ARCHITECTURE.md`). Otherwise, or with `?backend=local`, it uses
 **LocalBackend**: diagrams in localStorage, the last 50 snapshots per diagram in IndexedDB, live updates
-between tabs over BroadcastChannel, and icons from the public Iconify API. Set `FLOWDRAFT_API` to point the
+between tabs over BroadcastChannel, and icons from the public Iconify API. Set `DIAGRAMMAR_API` to point the
 dev proxy elsewhere.
 
 ## How it fits together

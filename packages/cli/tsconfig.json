@@ -3,7 +3,7 @@
   "compilerOptions": {
     "outDir": "dist",
     "types": ["node"],
-    "paths": { "@flowdraft/core": ["../core/src/index.ts"] }
+    "paths": { "@diagrammar/core": ["../core/src/index.ts"] }
   },
   "include": ["src", "test", "tsup.config.ts", "vitest.config.ts"]
 }

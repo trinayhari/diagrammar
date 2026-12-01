@@ -1,6 +1,6 @@
 /**
  * Mermaid interop: export a diagram as a Mermaid `flowchart`, and import Mermaid flowcharts
- * (`flowchart` / `graph`) into FlowDraft source.
+ * (`flowchart` / `graph`) into Diagrammar source.
  */
 import type { ArrowHead, Attrs, Diagram, DiagramNode, Direction, EdgeStyle, Shape } from '../types.js';
 import { SourceBuilder, codePoint, hasOwn, safely, colorAttrs, edgeOperator, orient, paletteName, groupColors, groupDepth, nodeColors, normalizeColor, opaque, cssOr, decodeEntities, type ImportResult } from './common.js';
@@ -298,7 +298,7 @@ function statements(src: string): string[] {
   return out.map((s) => s.trim()).filter(Boolean);
 }
 
-/** Import a Mermaid flowchart (`flowchart` or `graph`) as FlowDraft source. */
+/** Import a Mermaid flowchart (`flowchart` or `graph`) as Diagrammar source. */
 export function importMermaid(text: string): ImportResult {
   return safely('Mermaid', () => importMermaidUnsafe(text));
 }
@@ -398,7 +398,7 @@ function importMermaidUnsafe(text: string): ImportResult {
       let m: RegExpExecArray | null;
       if ((m = /^direction\s+(TB|TD|BT|RL|LR)\s*$/i.exec(stmt))) {
         if (!stack.length) direction = DIRS[m[1].toUpperCase()];
-        else warn('Per-subgraph "direction" was ignored; FlowDraft lays out the whole diagram in one direction.');
+        else warn('Per-subgraph "direction" was ignored; Diagrammar lays out the whole diagram in one direction.');
         continue;
       }
       if ((m = /^classDef\s+(\S+)\s+(.+)$/.exec(stmt))) {
@@ -461,7 +461,7 @@ function importMermaidUnsafe(text: string): ImportResult {
       }
       parseChain(stmt);
     } catch (e) {
-      warn(`Skipped a line Mermaid-to-FlowDraft couldn't read: "${stmt.slice(0, 60)}" (${(e as Error).message}).`);
+      warn(`Skipped a line Mermaid-to-Diagrammar couldn't read: "${stmt.slice(0, 60)}" (${(e as Error).message}).`);
     }
   }
   if (stack.length) warn(`Subgraph "${stack[stack.length - 1].mid}" is missing its "end"; closed it at the end of the file.`);
@@ -477,7 +477,7 @@ function importMermaidUnsafe(text: string): ImportResult {
   }
   for (const [id, css] of pendingGroupStyles) if (groups.get(id)) Object.assign(groups.get(id)!.style, css);
 
-  // -- Build FlowDraft source
+  // -- Build Diagrammar source
   const b = new SourceBuilder();
   b.title = title;
   b.direction = direction;
@@ -570,7 +570,7 @@ function importMermaidUnsafe(text: string): ImportResult {
         pos = close + closer.length;
         node.label = cleanLabel(label);
         node.shape = shape;
-        if (note) warn(`Mermaid's ${note} shape has no FlowDraft equivalent; drew it as a rect.`);
+        if (note) warn(`Mermaid's ${note} shape has no Diagrammar equivalent; drew it as a rect.`);
         if ((open === '[/' && closer === '\\]') || (open === '[\\' && closer === '/]')) warn('Trapezoids were drawn as parallelograms.');
         break;
       }
@@ -690,7 +690,7 @@ function importMermaidUnsafe(text: string): ImportResult {
       if (hasOwn(NEW_SHAPES, s)) {
         node.shape = NEW_SHAPES[s];
       } else {
-        warn(`Mermaid shape "${p.shape}" has no FlowDraft equivalent; drew it as a box.`);
+        warn(`Mermaid shape "${p.shape}" has no Diagrammar equivalent; drew it as a box.`);
         node.shape = undefined;
       }
     }

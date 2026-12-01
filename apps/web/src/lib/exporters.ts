@@ -2,7 +2,7 @@
  * Client-side exports. SVG comes from core's renderer (the same one as the preview); PNG rasterizes that SVG;
  * draw.io, Excalidraw and Mermaid come from core's interop module, with icons from the editor's icon cache.
  */
-import { exportDrawio, exportExcalidraw, exportMermaid, type Diagram, type IconResolver, type Layout } from '@flowdraft/core';
+import { exportDrawio, exportExcalidraw, exportMermaid, type Diagram, type IconResolver, type Layout } from '@diagrammar/core';
 import { baseName } from './util';
 
 export type InteropFormat = 'drawio' | 'excalidraw' | 'mermaid';

@@ -15,10 +15,10 @@ import {
   rectangularSelection,
   crosshairCursor,
 } from '@codemirror/view';
-import type { Diagnostic } from '@flowdraft/core';
+import type { Diagnostic } from '@diagrammar/core';
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { colorChips, completion, flashLines, flashedLines, pushDiagnostics, setSyncedLines, syncedLines, type CompletionDeps } from '../lib/cm/extensions';
-import { flowdraft } from '../lib/cm/language';
+import { diagrammar } from '../lib/cm/language';
 import { minimalChange } from '../lib/diff';
 
 /** Marks transactions that come from outside (canvas edits, undo, remote changes) so they aren't echoed back. */
@@ -72,7 +72,7 @@ export const CodePane = forwardRef<CodePaneHandle, CodePaneProps>(function CodeP
         highlightSelectionMatches(),
         indentUnit.of('  '),
         EditorState.tabSize.of(2),
-        flowdraft(),
+        diagrammar(),
         EditorView.lineWrapping,
         completion(p().completion),
         lintGutter(),

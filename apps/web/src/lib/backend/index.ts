@@ -7,7 +7,7 @@ export { ApiBackend } from './api';
 export { LocalBackend } from './local';
 
 /**
- * Use `flowdraft serve` when it answers `GET /api/info`, otherwise keep diagrams in this browser.
+ * Use `diagrammar serve` when it answers `GET /api/info`, otherwise keep diagrams in this browser.
  * `?backend=local` forces browser-only mode.
  */
 export async function detectBackend(opts: { base?: string; timeoutMs?: number; fetch?: typeof fetch } = {}): Promise<Backend> {

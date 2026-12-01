@@ -1,5 +1,5 @@
 {
-  "name": "flowdraft-monorepo",
+  "name": "diagrammar-monorepo",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.0.0",
@@ -7,7 +7,7 @@
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
-    "dev": "pnpm --filter @flowdraft/web dev"
+    "dev": "pnpm --filter @diagrammar/web dev"
   },
   "engines": { "node": ">=20" }
 }

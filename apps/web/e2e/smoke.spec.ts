@@ -16,7 +16,7 @@ test('editor + agent loop against the real server', async ({ page, baseURL }) =>
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && problems.push(`console: ${m.text()}`));
 
-  // 1. The editor loads from `flowdraft serve` and, on an empty workspace, opens the welcome diagram.
+  // 1. The editor loads from `diagrammar serve` and, on an empty workspace, opens the welcome diagram.
   await page.goto('/');
   await expect(page).toHaveURL(/\/d\/welcome$/);
   await expect(node(page, 'you')).toBeVisible();

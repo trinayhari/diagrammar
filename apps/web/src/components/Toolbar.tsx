@@ -1,4 +1,4 @@
-import { SHAPES, type Shape } from '@flowdraft/core';
+import { SHAPES, type Shape } from '@diagrammar/core';
 import { ArrowDown, ArrowRight, ChevronDown, Group, LayoutGrid, Maximize, Minus, Plus, Redo2, Undo2 } from 'lucide-react';
 import { kbd } from '../lib/util';
 import { ShapeGlyph } from './glyphs';

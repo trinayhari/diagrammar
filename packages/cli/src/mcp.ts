@@ -19,8 +19,9 @@ import {
   type Diagram,
   type EditOp,
   type Layout,
-} from '@flowdraft/core';
-import { ConflictError, ExistsError, FlowdraftError, NotFoundError } from './errors.js';
+} from '@diagrammar/core';
+import { ConflictError, ExistsError, DiagrammarError, NotFoundError } from './errors.js';
+import { DATA_DIRS } from './names.js';
 import { defaultIcons, type IconRegistry } from './icons.js';
 import { packageVersion } from './paths.js';
 import { FORMAT_LABEL, IMPORT_FORMATS, IMPORT_LIMITS, ImportError, convertImport, defaultReadRoots, helmTemplate, isEmptyImport, phraseWarning, readImportPath, suggestName, type ImportFormat } from './importing.js';
@@ -49,9 +50,9 @@ export interface McpOptions {
 /** Longest side of images returned to agents: big enough to read labels, small enough for their context. */
 const IMAGE_MAX = 1568;
 
-export const SERVER_INSTRUCTIONS = `FlowDraft makes diagrams (architecture, cloud infrastructure, flowcharts, data flows) from short text files (.fd) that render to clean auto-laid-out images and that people also edit in a live editor.
+export const SERVER_INSTRUCTIONS = `Diagrammar makes diagrams (architecture, cloud infrastructure, flowcharts, data flows) from short text files (.dg) that render to clean auto-laid-out images and that people also edit in a live editor.
 
-How to diagram with FlowDraft:
+How to diagram with Diagrammar:
 1. Call diagram_syntax once to learn the language (it's small); pass example: "aws-serverless" etc. to see full examples.
 2. Use search_icons for product logos (logos:aws-lambda, logos:postgresql) — never guess icon names.
 3. create_diagram with a descriptive name ("payments/checkout-flow"). It returns errors with line numbers and hints (fix them and call again), a structure summary, the editor link, and a PNG: look at it and fix what reads badly.
@@ -249,14 +250,15 @@ export async function resolveExportTarget(
     format ??= fromPath!;
   }
   const real = await realTarget(target);
-  const internal = join(await realTarget(opts.workspace), '.flowdraft');
-  if (isInside(real, internal)) return { error: `"${path}" is inside FlowDraft's own history folder (${internal}). Export somewhere else, e.g. "docs/".` };
+  const ws = await realTarget(opts.workspace);
+  const internal = DATA_DIRS.map((d) => join(ws, d)).find((d) => isInside(real, d));
+  if (internal) return { error: `"${path}" is inside Diagrammar's own history folder (${internal}). Export somewhere else, e.g. "docs/".` };
   if (opts.roots) {
     const roots = await Promise.all(opts.roots.map(realTarget));
     const root = roots.filter((r) => isInside(real, r)).sort((a, b) => b.length - a.length)[0];
     if (!root) {
       return {
-        error: `"${path}" is outside the folders this server may write (${opts.roots.join(', ')}). Export to a path inside ${opts.roots.length === 1 ? 'that folder' : 'one of them'}, e.g. "docs/${basename(target)}". To let the server write another folder, add --allow-write <folder> to its command (e.g. flowdraft mcp --allow-write ~/src/site/assets), or export from a shell with flowdraft export.`,
+        error: `"${path}" is outside the folders this server may write (${opts.roots.join(', ')}). Export to a path inside ${opts.roots.length === 1 ? 'that folder' : 'one of them'}, e.g. "docs/${basename(target)}". To let the server write another folder, add --allow-write <folder> to its command (e.g. diagrammar mcp --allow-write ~/src/site/assets), or export from a shell with diagrammar export.`,
       };
     }
     const hidden = relative(root, dirname(real)).split(sep).find((seg) => seg.startsWith('.'));
@@ -397,7 +399,7 @@ function fail(text: string): CallToolResult {
 }
 
 function errorResult(e: unknown): CallToolResult {
-  if (e instanceof FlowdraftError) return fail(`${e.message}.\nHint: ${e.hint}`);
+  if (e instanceof DiagrammarError) return fail(`${e.message}.\nHint: ${e.hint}`);
   if (e instanceof EditError) return fail(`Edit failed: ${e.message}${e.hint ? `\nHint: ${e.hint}` : ''}`);
   if (e instanceof z.ZodError) return fail(`Invalid arguments: ${e.message}`);
   return fail(`Internal error: ${e instanceof Error ? e.message : String(e)}`);
@@ -428,7 +430,7 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
   };
 
   const server = new McpServer(
-    { name: 'flowdraft', title: 'FlowDraft', version: packageVersion() },
+    { name: 'diagrammar', title: 'Diagrammar', version: packageVersion() },
     { instructions: SERVER_INSTRUCTIONS, capabilities: { logging: {} } },
   );
 
@@ -492,9 +494,9 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
   server.registerTool(
     'diagram_syntax',
     {
-      title: 'FlowDraft syntax guide',
+      title: 'Diagrammar syntax guide',
       description:
-        'Returns the FlowDraft language reference (nodes, edges, groups, shapes, colors, icons, layout) and the list of example diagrams. Call this once before your first diagram. Pass example (e.g. "aws-serverless", "kubernetes", "flowchart") to get that example\'s full source.',
+        'Returns the Diagrammar language reference (nodes, edges, groups, shapes, colors, icons, layout) and the list of example diagrams. Call this once before your first diagram. Pass example (e.g. "aws-serverless", "kubernetes", "flowchart") to get that example\'s full source.',
       inputSchema: { example: z.string().optional().describe(`Example name: ${Object.keys(EXAMPLES).join(', ')}`) },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -521,12 +523,12 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
     'create_diagram',
     {
       title: 'Create a diagram',
-      description: `Create a new diagram from FlowDraft source, save it in the workspace, and render it. Returns diagnostics (line numbers + hints), a structure summary, the editor URL to give the user, and the rendered PNG so you can check what you drew.
+      description: `Create a new diagram from Diagrammar source, save it in the workspace, and render it. Returns diagnostics (line numbers + hints), a structure summary, the editor URL to give the user, and the rendered PNG so you can check what you drew.
 Refuses to save source with errors (fix them and call again) unless force is true. Fails if the name exists, unless overwrite is true (to change an existing diagram use edit_diagram).
 Example: {"name": "shop/checkout", "source": "title \\"Checkout\\"\\ndirection right\\n\\nuser: Shopper [shape: person]\\napi: API [icon: logos:aws-api-gateway]\\ndb: Orders [shape: cylinder]\\nuser -> api: HTTPS\\napi -> db"}`,
       inputSchema: {
         name: z.string().describe('Diagram name: lowercase words with "-", "/" for folders, e.g. "aws/serverless-api". No extension.'),
-        source: z.string().describe('FlowDraft source (see diagram_syntax)'),
+        source: z.string().describe('Diagrammar source (see diagram_syntax)'),
         overwrite: z.boolean().optional().describe('Replace an existing diagram with this name'),
         force: z.boolean().optional().describe('Save even when there are errors'),
       },
@@ -568,7 +570,7 @@ Example: {"name": "shop/checkout", "source": "title \\"Checkout\\"\\ndirection r
     'import_diagram',
     {
       title: 'Import a diagram from another format',
-      description: `Turn existing infrastructure or diagrams into a FlowDraft diagram: Terraform (.tf), Kubernetes manifests, Helm charts (rendered with helm template), Docker Compose, Mermaid flowcharts, Graphviz DOT or draw.io files. Saves it (like create_diagram) and returns the importer's notes on what it approximated or skipped, diagnostics, a structure summary, the editor URL and a PNG. Then look at the image and tidy it with edit_diagram.
+      description: `Turn existing infrastructure or diagrams into a Diagrammar diagram: Terraform (.tf), Kubernetes manifests, Helm charts (rendered with helm template), Docker Compose, Mermaid flowcharts, Graphviz DOT or draw.io files. Saves it (like create_diagram) and returns the importer's notes on what it approximated or skipped, diagnostics, a structure summary, the editor URL and a PNG. Then look at the image and tidy it with edit_diagram.
 Pass source (the text) or path (a file or folder, relative to ${cwd} or absolute). path must be inside ${readRoots.join(' or ')} (hidden files and folders are never read); for files elsewhere, read them yourself and pass source. Folders: kubernetes reads every .yaml/.yml/.json below it, terraform every .tf (modules included); compose finds compose.yaml / docker-compose.yml. helm needs path: a chart folder (with Chart.yaml) or .tgz on disk.
 Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "path": "deploy/k8s", "name": "shop/k8s"} · {"from": "helm", "path": "charts/web", "values": ["charts/web/values-prod.yaml"]} · {"from": "mermaid", "source": "flowchart LR\\n  a --> b"}`,
       inputSchema: {
@@ -703,7 +705,7 @@ Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "pa
         'Replace a diagram\'s whole source. Use only for rewrites; for changes prefer edit_diagram, which keeps the person\'s layout, comments and formatting. baseVersion is required: the version your new source is based on (from read_diagram, create_diagram or edit_diagram). If someone changed the diagram since, nothing is saved and you get the current source to re-apply your change on. Refuses source with errors unless force is true.',
       inputSchema: {
         name: diagramName,
-        source: z.string().describe('The complete new FlowDraft source'),
+        source: z.string().describe('The complete new Diagrammar source'),
         baseVersion: z
           .string()
           .describe('Version your new source is based on, e.g. "3e9bbbbd490a" (read_diagram shows the current one). Protects edits a person made since you read it.'),
@@ -806,17 +808,17 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
     {
       title: 'Render a diagram',
       description:
-        'Render a saved diagram (name) or unsaved FlowDraft source (source) and return it as a PNG image (default) or SVG text, without saving anything. Use it to look at a diagram, or to preview source before create_diagram.',
+        'Render a saved diagram (name) or unsaved Diagrammar source (source) and return it as a PNG image (default) or SVG text, without saving anything. Use it to look at a diagram, or to preview source before create_diagram.',
       inputSchema: {
         name: z.string().optional().describe('A saved diagram'),
-        source: z.string().optional().describe('Or FlowDraft source to preview'),
+        source: z.string().optional().describe('Or Diagrammar source to preview'),
         format: z.enum(['png', 'svg']).optional().describe('png (default) or svg'),
         theme: z.enum(THEMES as [string, ...string[]]).optional().describe('Override the diagram\'s theme'),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     safe(async ({ name, source, format, theme }) => {
-      if (!name && source === undefined) return fail('Pass either name (a saved diagram) or source (FlowDraft text).');
+      if (!name && source === undefined) return fail('Pass either name (a saved diagram) or source (Diagrammar text).');
       let label = 'source';
       if (source === undefined) {
         const file = await store.read(name!);
@@ -994,17 +996,17 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
   // --- resources ------------------------------------------------------------
   server.registerResource(
     'syntax',
-    'flowdraft://syntax',
-    { title: 'FlowDraft syntax guide', description: 'The FlowDraft diagram language reference', mimeType: 'text/markdown' },
+    'diagrammar://syntax',
+    { title: 'Diagrammar syntax guide', description: 'The Diagrammar diagram language reference', mimeType: 'text/markdown' },
     async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'text/markdown', text: SYNTAX_GUIDE }] }),
   );
 
   server.registerResource(
     'diagram',
-    new ResourceTemplate('flowdraft://diagrams/{+name}', {
+    new ResourceTemplate('diagrammar://diagrams/{+name}', {
       list: async () => ({
         resources: (await store.list()).map((d) => ({
-          uri: `flowdraft://diagrams/${d.name}`,
+          uri: `diagrammar://diagrams/${d.name}`,
           name: d.name,
           title: d.title ?? d.name,
           description: `${plural(d.nodeCount, 'node')}, updated ${d.updatedAt}`,
@@ -1015,7 +1017,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
         name: async (value) => (await store.list()).map((d) => d.name).filter((n) => n.startsWith(value)),
       },
     }),
-    { title: 'Diagram source', description: 'The FlowDraft source of a diagram in the workspace', mimeType: 'text/plain' },
+    { title: 'Diagram source', description: 'The Diagrammar source of a diagram in the workspace', mimeType: 'text/plain' },
     async (uri, vars) => {
       const name = Array.isArray(vars.name) ? vars.name.join('/') : vars.name;
       const file = await store.read(decodeURIComponent(name));
@@ -1028,7 +1030,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
     'draw_diagram',
     {
       title: 'Draw a diagram',
-      description: 'Make a FlowDraft diagram from a description, the FlowDraft way',
+      description: 'Make a Diagrammar diagram from a description, the Diagrammar way',
       argsSchema: { description: z.string().describe('What the diagram should show') },
     },
     ({ description }) => ({
@@ -1037,7 +1039,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
           role: 'user',
           content: {
             type: 'text',
-            text: `Draw this as a FlowDraft diagram: ${description}
+            text: `Draw this as a Diagrammar diagram: ${description}
 
 Work like this:
 1. Call diagram_syntax (once) to learn the language; look at a matching example if one fits.

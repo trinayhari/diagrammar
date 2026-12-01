@@ -1,4 +1,4 @@
-import type { IconData } from '@flowdraft/core';
+import type { IconData } from '@diagrammar/core';
 import type { IconSource } from './types';
 
 type Fetch = typeof fetch;
@@ -79,7 +79,7 @@ export function resolveIconify(data: IconifyJSON, name: string, depth = 0): Icon
   return null;
 }
 
-/** Icons through `flowdraft serve` (`/api/icons/:prefix/:name`, cached on the server). */
+/** Icons through `diagrammar serve` (`/api/icons/:prefix/:name`, cached on the server). */
 export class ApiIconSource implements IconSource {
   constructor(
     private base = '',

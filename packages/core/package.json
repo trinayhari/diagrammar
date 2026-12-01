@@ -1,7 +1,7 @@
 {
-  "name": "@flowdraft/core",
+  "name": "@diagrammar/core",
   "version": "0.1.0",
-  "description": "FlowDraft diagram language: parser, edit operations, layout and SVG renderer",
+  "description": "Diagrammar diagram language: parser, edit operations, layout and SVG renderer",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

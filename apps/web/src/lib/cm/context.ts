@@ -1,4 +1,4 @@
-/** Where the cursor is in a FlowDraft line, for autocomplete. Pure, so it's unit-tested. */
+/** Where the cursor is in a Diagrammar line, for autocomplete. Pure, so it's unit-tested. */
 
 export type Target = 'node' | 'edge' | 'group';
 

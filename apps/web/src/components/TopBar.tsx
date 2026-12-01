@@ -1,4 +1,4 @@
-import { THEME_DEFS, THEMES } from '@flowdraft/core';
+import { THEME_DEFS, THEMES } from '@diagrammar/core';
 import {
   Bot,
   Check,
@@ -38,14 +38,14 @@ export type Appearance = 'light' | 'dark' | 'system';
 
 export function Logo() {
   return (
-    <div className="logo" aria-label="FlowDraft">
+    <div className="logo" aria-label="Diagrammar">
       <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
         <rect width="32" height="32" rx="8" fill="var(--accent)" />
         <rect x="6" y="8" width="9" height="7" rx="2" fill="#fff" />
         <rect x="17" y="17" width="9" height="7" rx="2" fill="#fff" opacity=".7" />
         <path d="M10.5 15v5.5H17" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
-      <span className="wordmark">FlowDraft</span>
+      <span className="wordmark">Diagrammar</span>
     </div>
   );
 }

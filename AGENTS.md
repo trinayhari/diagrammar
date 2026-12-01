@@ -1,9 +1,9 @@
-# Working on FlowDraft
+# Working on Diagrammar
 
 - Monorepo with pnpm workspaces: `packages/core` (language), `packages/cli` (server, MCP, CLI), `apps/web` (editor).
 - Read `docs/ARCHITECTURE.md` first; it is the contract between packages (HTTP API, events, core exports).
 - The language reference agents see is `SYNTAX_GUIDE` in `packages/core/src/guide.ts`; after changing it run
-  `pnpm --filter @flowdraft/core gen-docs` to refresh `docs/SYNTAX.md` (a test checks they match).
+  `pnpm --filter @diagrammar/core gen-docs` to refresh `docs/SYNTAX.md` (a test checks they match).
 - Core must stay isomorphic (no Node or DOM APIs) — it runs in the browser and in Node. `packages/core/tsconfig.json`
   typechecks `src` with neither Node nor DOM types; `src/platform.d.ts` declares the few web APIs both have that core
   uses. Tests and scripts typecheck with Node types through `tsconfig.test.json`.

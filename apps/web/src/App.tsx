@@ -1,4 +1,4 @@
-import { THEME_DEFS, parse, renderSvg, type EditOp, type Layout, type Point, type Shape, type SourceFile } from '@flowdraft/core';
+import { THEME_DEFS, parse, renderSvg, type EditOp, type Layout, type Point, type Shape, type SourceFile } from '@diagrammar/core';
 import { Import, MousePointerClick } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, type CanvasHandle } from './components/Canvas';
@@ -67,7 +67,7 @@ function nameFromPath(path = location.pathname): string | null {
     .split('/')
     .map((s) => decodeURIComponent(s))
     .join('/')
-    .replace(/\.fd$/, '');
+    .replace(/\.(dg|fd)$/, '');
 }
 const pathFor = (name: string) => `/d/${name.split('/').map(encodeURIComponent).join('/')}${location.search}`;
 
@@ -87,10 +87,10 @@ export function App() {
   const [selection, setSelection] = useState<Selection>([]);
   const selRef = useRef<Selection>([]);
   const [flash, setFlash] = useState<{ keys: Selection; seq: number }>({ keys: [], seq: 0 });
-  const [mode, setMode] = useLocalState<LayoutMode>('flowdraft:mode', 'split');
-  const [sidebarOpen, setSidebarOpen] = useLocalState('flowdraft:sidebar', true);
-  const [split, setSplit] = useLocalState('flowdraft:split', 0.42);
-  const [appearance, setAppearance] = useLocalState<Appearance>('flowdraft:appearance', 'system');
+  const [mode, setMode] = useLocalState<LayoutMode>('diagrammar:mode', 'split');
+  const [sidebarOpen, setSidebarOpen] = useLocalState('diagrammar:sidebar', true);
+  const [split, setSplit] = useLocalState('diagrammar:split', 0.42);
+  const [appearance, setAppearance] = useLocalState<Appearance>('diagrammar:appearance', 'system');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [preview, setPreview] = useState<HistoryPreview | null>(null);
   const [previewView, setPreviewView] = useState<View | null>(null);
@@ -366,7 +366,7 @@ export function App() {
       setPreview(null);
       setView(null);
       try {
-        localStorage.setItem('flowdraft:last', doc.name);
+        localStorage.setItem('diagrammar:last', doc.name);
       } catch {
         /* ignore */
       }
@@ -375,7 +375,7 @@ export function App() {
         if (location.pathname + location.search !== url) (opts.replace ? history.replaceState : history.pushState).call(history, null, '', url);
       }
       applySource(doc.source, 'load');
-      document.title = `${doc.name} · FlowDraft`;
+      document.title = `${doc.name} · Diagrammar`;
       // Changes made while the icons loaded went to no session; catch up on them.
       void s.resync();
       return true;
@@ -386,7 +386,7 @@ export function App() {
   const openFallback = useCallback(
     async (list: DiagramMeta[], replace = true) => {
       const b = backendRef.current!;
-      const last = localStorage.getItem('flowdraft:last');
+      const last = localStorage.getItem('diagrammar:last');
       if (last && list.some((d) => d.name === last)) return openDiagram(last, { replace });
       if (list.length) {
         const recent = [...list].sort((a, c) => new Date(c.updatedAt).getTime() - new Date(a.updatedAt).getTime())[0];
@@ -472,8 +472,8 @@ export function App() {
         s.name = finalName;
         setSnap(s.snapshot());
         history.replaceState(null, '', pathFor(finalName));
-        localStorage.setItem('flowdraft:last', finalName);
-        document.title = `${finalName} · FlowDraft`;
+        localStorage.setItem('diagrammar:last', finalName);
+        document.title = `${finalName} · Diagrammar`;
       }
       await refreshList();
       toast({ message: `Renamed to ${finalName}`, kind: 'success' });
@@ -517,7 +517,7 @@ export function App() {
       if (isCurrent) await openFallback(list);
       toast({
         message: `Deleted ${target}`,
-        hint: b.info.kind === 'api' ? 'Its history is kept in .flowdraft/history.' : undefined,
+        hint: b.info.kind === 'api' ? 'Its history is kept in .diagrammar/history.' : undefined,
         kind: 'info',
         action: kept !== null ? { label: 'Undo', run: () => void createDiagram(target, kept).catch((e) => toast({ message: (e as Error).message, kind: 'error' })) } : undefined,
       });
@@ -970,7 +970,7 @@ export function App() {
           <div>
             <Import size={26} />
             Drop to import
-            <span>Mermaid, draw.io, DOT, Kubernetes, Compose, Terraform or .fd</span>
+            <span>Mermaid, draw.io, DOT, Kubernetes, Compose, Terraform or .dg</span>
           </div>
         </div>
       )}
@@ -983,8 +983,8 @@ export function App() {
             <>
               {backend?.info.kind === 'api' ? (
                 <>
-                  <code>{dialog.name}.fd</code> will be deleted from the workspace folder. You can restore it from history: its snapshots stay in{' '}
-                  <code>.flowdraft/history</code>.
+                  <code>{dialog.name}.dg</code> will be deleted from the workspace folder. You can restore it from history: its snapshots stay in{' '}
+                  <code>.diagrammar/history</code>.
                 </>
               ) : (
                 <>

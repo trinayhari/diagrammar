@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,7 +69,7 @@ const clients: Client[] = [];
 
 beforeAll(async () => {
   ensureBuilt();
-  ({ dir, cleanup } = await tempDir('flowdraft-e2e-'));
+  ({ dir, cleanup } = await tempDir('diagrammar-e2e-'));
   port = await freePort();
 }, 180_000);
 
@@ -78,7 +78,7 @@ afterAll(async () => {
   await cleanup();
 });
 
-describe('flowdraft mcp (built dist/cli.js over stdio)', () => {
+describe('diagrammar mcp (built dist/cli.js over stdio)', () => {
   it('serves tools over stdio and the editor on the same process', async () => {
     const { client, stderr } = await connect(['mcp', '--dir', 'diagrams', '--port', String(port)], dir);
     clients.push(client);
@@ -94,14 +94,14 @@ describe('flowdraft mcp (built dist/cli.js over stdio)', () => {
     const text = (res.content[0] as { text: string }).text;
     expect(text).toContain(`http://127.0.0.1:${port}/d/e2e/pipeline`);
     expect(res.content.some((c) => c.type === 'image')).toBe(true);
-    expect(await readFile(join(dir, 'diagrams', 'e2e', 'pipeline.fd'), 'utf8')).toContain('Pipeline');
+    expect(await readFile(join(dir, 'diagrams', 'e2e', 'pipeline.dg'), 'utf8')).toContain('Pipeline');
 
     // The editor server runs in the same process and sees the diagram.
     const info = await (await fetch(`http://127.0.0.1:${port}/api/info`)).json();
     expect(info.dir).toBe(join(dir, 'diagrams'));
     const list = await (await fetch(`http://127.0.0.1:${port}/api/diagrams`)).json();
     expect(list.diagrams.map((d: { name: string }) => d.name)).toEqual(['e2e/pipeline']);
-    expect(stderr()).toContain('FlowDraft MCP server');
+    expect(stderr()).toContain('Diagrammar MCP server');
   });
 
   it('serves the same tools over Streamable HTTP at /mcp', async () => {
@@ -122,7 +122,7 @@ describe('flowdraft mcp (built dist/cli.js over stdio)', () => {
   it('reuses an editor already serving the same folder instead of failing', async () => {
     const { client, stderr } = await connect(['mcp', '--dir', join(dir, 'diagrams'), '--port', String(port)], dir);
     clients.push(client);
-    await until(() => stderr().includes('Using the FlowDraft editor already running'), 10_000, 'reuse message');
+    await until(() => stderr().includes('Using the Diagrammar editor already running'), 10_000, 'reuse message');
     const res = (await client.callTool({ name: 'read_diagram', arguments: { name: 'e2e/pipeline' } })) as CallToolResult;
     expect((res.content[0] as { text: string }).text).toContain(`http://127.0.0.1:${port}/d/e2e/pipeline`);
   });
@@ -131,16 +131,16 @@ describe('flowdraft mcp (built dist/cli.js over stdio)', () => {
     const { client, stderr } = await connect(['mcp', '--dir', 'other', '--port', String(port)], dir);
     clients.push(client);
     await until(() => /Editor: http:\/\/127\.0\.0\.1:\d+/.test(stderr()), 10_000, 'editor on another port');
-    expect(stderr()).toContain(`Port ${port} is in use by FlowDraft for another folder`);
+    expect(stderr()).toContain(`Port ${port} is in use by Diagrammar for another folder`);
   });
 
   it('takes over the editor when the process it reused exits', async () => {
     const own = await freePort();
     const a = await connect(['mcp', '--dir', 'takeover', '--port', String(own)], dir);
     await until(() => a.stderr().includes(`Editor: http://127.0.0.1:${own}`), 10_000, 'first editor');
-    const b = await connect(['mcp', '--dir', 'takeover', '--port', String(own)], dir, { FLOWDRAFT_REUSE_CHECK_MS: '100' });
+    const b = await connect(['mcp', '--dir', 'takeover', '--port', String(own)], dir, { DIAGRAMMAR_REUSE_CHECK_MS: '100' });
     clients.push(b.client);
-    await until(() => b.stderr().includes('Using the FlowDraft editor already running'), 10_000, 'reuse');
+    await until(() => b.stderr().includes('Using the Diagrammar editor already running'), 10_000, 'reuse');
     await a.client.close(); // the other agent session ends, and its editor with it
     await until(() => b.stderr().includes('starting one in this process'), 10_000, 'takeover');
     await until(() => b.stderr().includes(`Editor: http://127.0.0.1:${own}`), 10_000, 'own editor');
@@ -154,7 +154,7 @@ describe('flowdraft mcp (built dist/cli.js over stdio)', () => {
     const { client } = await connect(['mcp', '--dir', 'quiet', '--no-editor'], dir);
     clients.push(client);
     await client.callTool({ name: 'create_diagram', arguments: { name: 'q', source: 'a -> b\n' } });
-    await writeFile(join(dir, 'quiet', 'q.fd'), 'a -> b\nb -> c\n'); // a person in their text editor
+    await writeFile(join(dir, 'quiet', 'q.dg'), 'a -> b\nb -> c\n'); // a person in their text editor
     await until(
       async () => JSON.stringify((await client.callTool({ name: 'diagram_history', arguments: { name: 'q' } })).content).match(/external: [^\\]*added edge b->c/),
       10_000,
@@ -174,9 +174,9 @@ describe('flowdraft mcp (built dist/cli.js over stdio)', () => {
   });
 });
 
-describe('flowdraft render / check / init / --help', () => {
+describe('diagrammar render / check / init / --help', () => {
   it('renders to png and svg', async () => {
-    const file = join(dir, 'r.fd');
+    const file = join(dir, 'r.dg');
     await writeFile(file, 'a -> b\n');
     await run(process.execPath, [cli, 'render', file]);
     expect((await readFile(join(dir, 'r.png'))).subarray(1, 4).toString()).toBe('PNG');
@@ -187,26 +187,37 @@ describe('flowdraft render / check / init / --help', () => {
   });
 
   it('checks files and exits 1 on errors', async () => {
-    await writeFile(join(dir, 'good.fd'), 'a -> b\n');
-    await writeFile(join(dir, 'bad.fd'), 'a [shape: blob]\n');
-    const ok = await run(process.execPath, [cli, 'check', join(dir, 'good.fd')]);
+    await writeFile(join(dir, 'good.dg'), 'a -> b\n');
+    await writeFile(join(dir, 'bad.dg'), 'a [shape: blob]\n');
+    const ok = await run(process.execPath, [cli, 'check', join(dir, 'good.dg')]);
     expect(ok.stdout).toContain('1 file checked: 0 errors');
-    const bad = await run(process.execPath, [cli, 'check', join(dir, 'good.fd'), join(dir, 'bad.fd')]).catch((e) => e);
+    const bad = await run(process.execPath, [cli, 'check', join(dir, 'good.dg'), join(dir, 'bad.dg')]).catch((e) => e);
     expect(bad.code).toBe(1);
-    expect(bad.stdout).toContain(`${join(dir, 'bad.fd')}:1:`);
+    expect(bad.stdout).toContain(`${join(dir, 'bad.dg')}:1:`);
     expect(bad.stdout).toContain('Unknown shape "blob"');
+  });
+
+  it('renders and checks legacy .fd files, and reads FLOWDRAFT_DIR as a fallback', async () => {
+    await mkdir(join(dir, 'legacy'), { recursive: true });
+    await writeFile(join(dir, 'legacy', 'old.fd'), 'a -> b\n');
+    await run(process.execPath, [cli, 'render', join(dir, 'legacy', 'old.fd')]);
+    expect(existsSync(join(dir, 'legacy', 'old.png'))).toBe(true);
+    const env: NodeJS.ProcessEnv = { ...process.env, FLOWDRAFT_DIR: join(dir, 'legacy') };
+    delete env.DIAGRAMMAR_DIR;
+    const ok = await run(process.execPath, [cli, 'check'], { env });
+    expect(ok.stdout).toContain('1 file checked: 0 errors');
   });
 
   it('inits a workspace and prints MCP config snippets', async () => {
     const { stdout } = await run(process.execPath, [cli, 'init', '--dir', 'fresh'], { cwd: dir });
-    expect(existsSync(join(dir, 'fresh', 'example.fd'))).toBe(true);
-    for (const s of ['claude mcp add flowdraft', 'Claude Desktop', 'Cursor', '[mcp_servers.flowdraft]', '"mcpServers"']) expect(stdout).toContain(s);
+    expect(existsSync(join(dir, 'fresh', 'example.dg'))).toBe(true);
+    for (const s of ['claude mcp add diagrammar', 'Claude Desktop', 'Cursor', '[mcp_servers.diagrammar]', '"mcpServers"']) expect(stdout).toContain(s);
   });
 
   it('prints help for each command', async () => {
     for (const cmd of ['serve', 'mcp', 'render', 'check', 'init', 'import']) {
       const { stdout, stderr } = await run(process.execPath, [cli, cmd, '--help']);
-      expect(stdout + stderr).toContain(`Usage: flowdraft ${cmd}`);
+      expect(stdout + stderr).toContain(`Usage: diagrammar ${cmd}`);
     }
     const bad = await run(process.execPath, [cli, 'nope']).catch((e) => e);
     expect(bad.code).toBe(1);
@@ -216,12 +227,12 @@ describe('flowdraft render / check / init / --help', () => {
 
 const FIXTURES = resolve(pkg, '..', 'core', 'test', 'interop', 'fixtures');
 
-describe('flowdraft import / export', () => {
-  it('imports a Terraform folder to a .fd file and renders it', async () => {
-    const out = join(dir, 'imp', 'infra.fd');
+describe('diagrammar import / export', () => {
+  it('imports a Terraform folder to a .dg file and renders it', async () => {
+    const out = join(dir, 'imp', 'infra.dg');
     const { stderr } = await run(process.execPath, [cli, 'import', 'terraform', join(FIXTURES, 'terraform-modules'), '-o', out, '--render', join(dir, 'imp', 'infra.png')]);
     expect(stderr).toMatch(/Read 2 files from/);
-    expect(stderr).toMatch(/Wrote .*infra\.fd \(\d+ nodes, \d+ edges, \d+ groups\)/);
+    expect(stderr).toMatch(/Wrote .*infra\.dg \(\d+ nodes, \d+ edges, \d+ groups\)/);
     const source = await readFile(out, 'utf8');
     expect(source).toContain('group module.network');
     expect((await readFile(join(dir, 'imp', 'infra.png'))).subarray(1, 4).toString()).toBe('PNG');
@@ -248,8 +259,8 @@ describe('flowdraft import / export', () => {
     const ws = join(dir, 'ws-import');
     const { stderr } = await run(process.execPath, [cli, 'import', 'compose', join(FIXTURES, 'compose'), '--name', 'shop/compose', '--dir', ws]);
     expect(stderr).toMatch(/Saved "shop\/compose" in/);
-    expect(existsSync(join(ws, 'shop', 'compose.fd'))).toBe(true);
-    expect(readdirSync(join(ws, '.flowdraft', 'history', 'shop', 'compose'))[0]).toMatch(/-user\.fd$/);
+    expect(existsSync(join(ws, 'shop', 'compose.dg'))).toBe(true);
+    expect(readdirSync(join(ws, '.diagrammar', 'history', 'shop', 'compose'))[0]).toMatch(/-user\.dg$/);
     const dup = await run(process.execPath, [cli, 'import', 'compose', join(FIXTURES, 'compose'), '--name', 'shop/compose', '--dir', ws]).catch((e) => e);
     expect(dup.stderr).toMatch(/already exists.*--force/);
 
@@ -258,14 +269,14 @@ describe('flowdraft import / export', () => {
     const wrong = await run(process.execPath, [cli, 'import', 'mermaid', join(FIXTURES, 'dot', 'pipeline.dot')]).catch((e) => e);
     expect(wrong.stderr).toMatch(/isn't a Mermaid file/);
     const png = await run(process.execPath, [cli, 'import', 'mermaid', join(FIXTURES, 'mermaid', 'links.mmd'), '-o', 'x.png']).catch((e) => e);
-    expect(png.stderr).toMatch(/use a \.fd file .*--render/);
-    const nohelm = await run(process.execPath, [cli, 'import', 'helm', dir], { env: { ...process.env, FLOWDRAFT_HELM: join(dir, 'no-helm') } }).catch((e) => e);
+    expect(png.stderr).toMatch(/use a \.dg file .*--render/);
+    const nohelm = await run(process.execPath, [cli, 'import', 'helm', dir], { env: { ...process.env, DIAGRAMMAR_HELM: join(dir, 'no-helm') } }).catch((e) => e);
     expect(nohelm.code).toBe(1);
-    expect(nohelm.stderr).toMatch(/isn't installed[\s\S]*"flowdraft import kubernetes -"/);
+    expect(nohelm.stderr).toMatch(/isn't installed[\s\S]*"diagrammar import kubernetes -"/);
   });
 
   it('exports to every format by extension', async () => {
-    const file = join(dir, 'x.fd');
+    const file = join(dir, 'x.dg');
     await writeFile(file, 'title "X"\ngroup g "G" {\n  a: API [icon: logos:aws-lambda]\n  b: DB [shape: cylinder]\n}\na -> b: SQL\n');
     for (const [ext, check] of [
       ['svg', (s: string) => s.startsWith('<svg')],
