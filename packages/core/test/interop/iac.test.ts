@@ -253,6 +253,35 @@ describe('importDockerCompose', () => {
     expect(warnings.join(' ')).toMatch(/api \(frontend, backend\)/);
   });
 
+  it('leaves out implied depends_on edges and bundles services that share all their edges', () => {
+    const worker = (n: string) => `  worker-${n}:\n    <<: *defaults\n    command: run ${n}`;
+    const { source, warnings } = importDockerCompose(`
+x-defaults: &defaults
+  image: acme/app
+  depends_on:
+    api: {condition: service_healthy}
+    db: {condition: service_healthy}
+    cache: {condition: service_started}
+services:
+  db: {image: postgres}
+  cache: {image: redis}
+  api:
+    image: acme/api
+    depends_on: [db]
+${['a', 'b', 'c'].map(worker).join('\n')}
+  web:
+    image: nginx
+    depends_on: [api, db]
+`);
+    const d = parseClean(source);
+    // worker → db and web → db are implied by → api → db
+    expect(warnings).toEqual(['Left out 4 depends_on edges already implied by others (A → B → C makes A → C redundant).']);
+    expect(d.groups.map((g) => [g.id, g.label])).toEqual([['worker.shared', 'worker-* (3 services)']]);
+    expect(['worker-a', 'worker-b', 'worker-c'].map((id) => parentOf(d, id))).toEqual(['worker.shared', 'worker.shared', 'worker.shared']);
+    expect(edgeIds(d)).toEqual(['api->db', 'web->api', 'worker.shared->api', 'worker.shared->cache'].sort());
+    expect(d.edges.find((e) => e.id === 'worker.shared->api')!.label).toBe('healthy');
+  });
+
   it('handles minimal files and bad input', () => {
     const { source } = importDockerCompose('services:\n  app:\n    image: node:22\n  db:\n    image: mysql:8\n    links: ["app"]\n');
     const d = parseClean(source);

@@ -37,6 +37,12 @@ function shortImage(image: string): string {
   return image.replace(/@sha256:.*$/, '').replace(/^[a-z0-9.-]+\.[a-z]{2,}(:\d+)?\//, '');
 }
 
+function commonPrefix(names: string[]): string {
+  let p = names[0] ?? '';
+  for (const n of names) while (p && !n.startsWith(p)) p = p.slice(0, -1);
+  return p;
+}
+
 /** Import a docker-compose / compose.yaml file as FlowDraft source. */
 export function importDockerCompose(text: string, opts: ComposeImportOptions = {}): ImportResult {
   return safely('Docker Compose', () => importComposeUnsafe(text, opts));
@@ -157,29 +163,89 @@ function importComposeUnsafe(text: string, opts: ComposeImportOptions): ImportRe
   }
 
   // Edges
+  const depsOf = (s: string): string[] => {
+    const svc: Obj = isObj(services[s]) ? services[s] : {};
+    return Array.isArray(svc.depends_on) ? svc.depends_on.map(String) : isObj(svc.depends_on) ? Object.keys(svc.depends_on) : [];
+  };
+  // depends_on is transitive (start order), and files that share defaults through anchors make every service
+  // depend on the same five (Sentry's: 248 edges for 69 services). Leave out a dependency another one implies.
+  const reaches = new Map<string, Set<string>>();
+  const reach = (s: string, stack = new Set<string>()): Set<string> => {
+    const hit = reaches.get(s);
+    if (hit) return hit;
+    const out = new Set<string>();
+    if (stack.has(s)) return out; // a cycle: Compose refuses it, we just stop
+    stack.add(s);
+    for (const d of depsOf(s)) {
+      if (!svcId.has(d)) continue;
+      out.add(d);
+      for (const x of reach(d, stack)) out.add(x);
+    }
+    stack.delete(s);
+    reaches.set(s, out);
+    return out;
+  };
+  let implied = 0;
+  type Out = { to: string; op?: '..>'; label?: string };
+  const outs = new Map<string, Out[]>();
   for (const s of svcNames) {
     const svc: Obj = isObj(services[s]) ? services[s] : {};
-    const deps = Array.isArray(svc.depends_on) ? svc.depends_on.map(String) : isObj(svc.depends_on) ? Object.keys(svc.depends_on) : [];
+    const deps = depsOf(s);
+    const list: Out[] = [];
+    const add = (o: Out) => {
+      if (!list.some((x) => x.to === o.to && x.op === o.op && x.label === o.label)) list.push(o);
+    };
     for (const d of deps) {
       if (!svcId.has(d)) {
         warnings.push(`${s} depends on unknown service "${d}".`);
         continue;
       }
+      if (deps.some((o) => o !== d && svcId.has(o) && reach(o).has(d))) {
+        implied++;
+        continue;
+      }
       const cond = isObj(svc.depends_on) ? svc.depends_on[d]?.condition : undefined;
-      b.edge(svcId.get(s)!, svcId.get(d)!, { label: cond === 'service_healthy' ? 'healthy' : cond === 'service_completed_successfully' ? 'completed' : undefined, dedupe: true });
+      add({ to: svcId.get(d)!, label: cond === 'service_healthy' ? 'healthy' : cond === 'service_completed_successfully' ? 'completed' : undefined });
     }
     for (const l of Array.isArray(svc.links) ? svc.links : []) {
       const target = String(l).split(':')[0];
-      if (svcId.has(target) && !deps.includes(target)) b.edge(svcId.get(s)!, svcId.get(target)!, { dedupe: true });
+      if (svcId.has(target) && !deps.includes(target)) add({ to: svcId.get(target)! });
     }
     const nm = typeof svc.network_mode === 'string' ? /^service:(.+)$/.exec(svc.network_mode) : null;
-    if (nm && svcId.has(nm[1])) b.edge(svcId.get(s)!, svcId.get(nm[1])!, { op: '..>', label: 'network', dedupe: true });
-    for (const u of volUsers.entries()) for (const x of u[1]) if (x.svc === s && volId.has(u[0])) b.edge(svcId.get(s)!, volId.get(u[0])!, { dedupe: true });
+    if (nm && svcId.has(nm[1])) add({ to: svcId.get(nm[1])!, op: '..>', label: 'network' });
+    for (const u of volUsers.entries()) for (const x of u[1]) if (x.svc === s && volId.has(u[0])) add({ to: volId.get(u[0])! });
     for (const [kind, name, id] of extras) {
       const refs = Array.isArray(svc[kind]) ? svc[kind].map((x: unknown) => (isObj(x) ? x.source : String(x))) : [];
-      if (refs.includes(name)) b.edge(svcId.get(s)!, id, { op: '..>', dedupe: true });
+      if (refs.includes(name)) add({ to: id, op: '..>' });
     }
+    outs.set(s, list);
   }
+  // Services that share all their edges (workers built from one `<<: *defaults` anchor) go in a group whose
+  // edges are drawn once: 18 Sentry workers × 9 dependencies is otherwise 162 crossing arrows.
+  const bySig = new Map<string, string[]>();
+  for (const s of svcNames) {
+    const list = outs.get(s)!;
+    if (list.length < 2) continue;
+    const sig = `${placement.get(s) ?? ''}\u0001` + list.map((o) => `${o.to}\u0000${o.op ?? ''}\u0000${o.label ?? ''}`).sort().join('\u0001');
+    bySig.set(sig, [...(bySig.get(sig) ?? []), s]);
+  }
+  const bundled = new Set<string>();
+  for (const members of bySig.values()) {
+    if (members.length < 3) continue;
+    const ids = new Set(members.map((m) => svcId.get(m)!));
+    if (outs.get(members[0])!.some((o) => ids.has(o.to))) continue; // edges among the members: keep them apart
+    const prefix = commonPrefix(members).replace(/[-_.]+$/, '');
+    const gid = b.uniqueId(`${prefix.length >= 3 ? prefix : 'services'}.shared`, 'g');
+    const net = placement.get(members[0]);
+    b.group(gid, prefix.length >= 3 ? `${prefix}-* (${members.length} services)` : `${members.length} services with the same dependencies`, {}, net ? netGroup.get(net) ?? null : null);
+    for (const m of members) {
+      b.nodes.get(svcId.get(m)!)!.parent = gid;
+      bundled.add(m);
+    }
+    for (const o of outs.get(members[0])!) b.edge(gid, o.to, { op: o.op, label: o.label, dedupe: true });
+  }
+  for (const s of svcNames) if (!bundled.has(s)) for (const o of outs.get(s)!) b.edge(svcId.get(s)!, o.to, { op: o.op, label: o.label, dedupe: true });
+  if (implied) warnings.push(`Left out ${implied} depends_on edge${implied > 1 ? 's' : ''} already implied by others (A → B → C makes A → C redundant).`);
   b.pruneEmptyGroups();
   return { source: b.toString(), warnings };
 }
