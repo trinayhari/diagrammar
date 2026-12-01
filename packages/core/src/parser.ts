@@ -486,7 +486,10 @@ export function parse(source: string): ParseResult {
         if (d) diagram.direction = d;
         else err(s.line, `Unknown direction "${v}"`, suggestOr(v, Object.keys(DIRECTION_ALIASES), 'Use one of: right, down, left, up.'));
       } else if (s.name === 'theme') {
-        if (THEMES.includes(v)) diagram.theme = v;
+        if (THEMES.includes(v)) {
+          diagram.theme = v;
+          diagram.themeSet = true;
+        }
         else warn(s.line, `Unknown theme "${v}"`, suggestOr(v, THEMES, `Use one of: ${THEMES.join(', ')}.`));
       } else if (s.name === 'spacing') {
         const n = Number(v);

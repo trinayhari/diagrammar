@@ -167,7 +167,7 @@ describe('importDrawio', () => {
     for (const n of d.nodes) {
       const m = b.nodes.find((x) => x.id === n.id)!;
       expect([m.label, m.shape, m.parent, m.icon, m.color], n.id).toEqual([n.label, n.shape, n.parent, n.icon, n.color]);
-      // positions survive (FlowDraft and draw.io boxes are the same size here)
+      // positions survive (Diagrammar and draw.io boxes are the same size here)
       expect(b.positions[n.id].x - b.positions.user.x, n.id).toBeCloseTo(layout.nodes[n.id].x - layout.nodes.user.x, -1);
       expect(b.positions[n.id].y - b.positions.user.y, n.id).toBeCloseTo(layout.nodes[n.id].y - layout.nodes.user.y, -1);
     }
@@ -240,7 +240,7 @@ describe('importDrawio', () => {
     expect(d.groups.find((g) => g.id === 'subnet')!.fill).toBe('#f3f9fc');
   });
 
-  it('spreads pinned icons apart when FlowDraft draws them wider than draw.io did', async () => {
+  it('spreads pinned icons apart when Diagrammar draws them wider than draw.io did', async () => {
     const cells = ['Application Load Balancer', 'Amazon Elastic Container Service', 'Amazon Simple Queue Service']
       .map((l, i) => `<mxCell id="c${i}" value="${l}" style="rounded=1;" vertex="1" parent="1"><mxGeometry x="${i * 90}" y="0" width="48" height="48" as="geometry"/></mxCell>`)
       .join('');

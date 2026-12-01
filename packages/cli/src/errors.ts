@@ -1,5 +1,5 @@
 /** Base class for errors shown to people and agents: every one carries a hint on how to fix it. */
-export class FlowdraftError extends Error {
+export class DiagrammarError extends Error {
   constructor(
     message: string,
     public hint: string,
@@ -11,7 +11,7 @@ export class FlowdraftError extends Error {
   }
 }
 
-export class InvalidNameError extends FlowdraftError {
+export class InvalidNameError extends DiagrammarError {
   constructor(name: string, reason?: string) {
     super(
       `Invalid diagram name "${name}"${reason ? `: ${reason}` : ''}`,
@@ -22,19 +22,19 @@ export class InvalidNameError extends FlowdraftError {
   }
 }
 
-export class NotFoundError extends FlowdraftError {
+export class NotFoundError extends DiagrammarError {
   constructor(what: string, hint = 'Call list_diagrams (GET /api/diagrams) to see the diagrams that exist.') {
     super(`${what} not found`, hint, 404, 'not_found');
   }
 }
 
-export class ExistsError extends FlowdraftError {
+export class ExistsError extends DiagrammarError {
   constructor(name: string) {
     super(`Diagram "${name}" already exists`, 'Pick another name, or update the existing diagram instead.', 409, 'exists');
   }
 }
 
-export class ConflictError extends FlowdraftError {
+export class ConflictError extends DiagrammarError {
   constructor(
     public name: string,
     public baseVersion: string,
@@ -49,7 +49,7 @@ export class ConflictError extends FlowdraftError {
   }
 }
 
-export class NotImplementedError extends FlowdraftError {
+export class NotImplementedError extends DiagrammarError {
   constructor(what: string, hint: string) {
     super(`${what} is not available in this build`, hint, 501, 'not_implemented');
   }

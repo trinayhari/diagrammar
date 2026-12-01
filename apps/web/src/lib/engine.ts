@@ -3,7 +3,7 @@
  * ELK runs without pinned positions and the result is cached by the diagram's layout-relevant structure,
  * so dragging, recoloring and re-pinning never re-run ELK — `applyPinned` re-routes the affected edges.
  */
-import { applyPinned, layoutDiagram, parse, renderSvg, type Box, type Diagnostic, type Diagram, type IconData, type Layout, type ParseResult, type Point } from '@flowdraft/core';
+import { applyPinned, layoutDiagram, parse, renderSvg, type Box, type Diagnostic, type Diagram, type IconData, type Layout, type ParseResult, type Point } from '@diagrammar/core';
 
 /**
  * parse() with a small cache keyed by the source. One keystroke used to parse the same source up to three
@@ -235,6 +235,14 @@ export function viewDiagnostics(d: Diagram, icons: IconCache): Diagnostic[] {
       });
   }
   return out.sort((a, b) => a.line - b.line || a.col - b.col);
+}
+
+/**
+ * The theme the editor draws a diagram in: the one its `theme` directive names, else the app's appearance
+ * (`dark` in dark mode, `default` in light). Exports don't use this: they keep the diagram's own theme.
+ */
+export function displayTheme(diagram: Pick<Diagram, 'theme' | 'themeSet'>, appDark: boolean): string {
+  return diagram.themeSet ? diagram.theme : appDark ? 'dark' : 'default';
 }
 
 /** SVG for the preview (no background: the canvas paints the theme's background) and exports. */

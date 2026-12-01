@@ -1,8 +1,9 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { EXAMPLES } from '@flowdraft/core';
+import { EXAMPLES } from '@diagrammar/core';
 import { API_BODY_MAX, IMPORT_BODY_MAX, createApp } from '../src/http.js';
+import { launchCommand } from '../src/paths.js';
 
 import { DiagramStore } from '../src/store.js';
 import { SAMPLE, tempDir } from './helpers.js';
@@ -161,7 +162,7 @@ describe('render endpoints', () => {
     expect(await res.text()).toContain('data-fd-theme="sketch"');
     res = await req('/api/render.png', { method: 'POST', json: { source: 'a: [shape: blob]' } });
     expect(res.headers.get('content-type')).toBe('image/png');
-    expect(res.headers.get('x-flowdraft-errors')).toBe('1');
+    expect(res.headers.get('x-diagrammar-errors')).toBe('1');
     expect((await req('/api/render.svg', { method: 'POST', json: {} })).status).toBe(400);
   });
 });
@@ -222,7 +223,7 @@ describe('events (SSE)', () => {
     const reader = res.body!.getReader();
     let buf = '';
     await mkdir(store.dir, { recursive: true });
-    await writeFile(join(store.dir, 'from-disk.fd'), 'x -> y');
+    await writeFile(join(store.dir, 'from-disk.dg'), 'x -> y');
     const end = Date.now() + 5000;
     while (!buf.includes('"author":"external"')) {
       if (Date.now() > end) throw new Error(buf);
@@ -237,7 +238,8 @@ describe('events (SSE)', () => {
 describe('info, security and static files', () => {
   it('reports info', async () => {
     const info = await (await req('/api/info')).json();
-    expect(info).toMatchObject({ app: 'flowdraft', version: expect.any(String), dir: store.dir, mcpUrl: 'http://localhost/mcp' });
+    expect(info).toMatchObject({ app: 'diagrammar', version: expect.any(String), dir: store.dir, mcpUrl: 'http://localhost/mcp' });
+    expect(info.launch).toEqual(launchCommand());
   });
 
   it('rejects foreign hosts and cross-site writes', async () => {
@@ -342,7 +344,7 @@ describe('MCP over HTTP', () => {
     });
     expect(res.status).toBe(200);
     const init = await res.json();
-    expect(init.result.serverInfo.name).toBe('flowdraft');
+    expect(init.result.serverInfo.name).toBe('diagrammar');
     expect(init.result.instructions).toContain('diagram_syntax');
     res = await app.request('/mcp', { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) });
     const list = await res.json();

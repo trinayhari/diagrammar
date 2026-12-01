@@ -1,8 +1,8 @@
 {
-  "name": "@flowdraft/web",
+  "name": "@diagrammar/web",
   "version": "0.1.0",
   "private": true,
-  "description": "FlowDraft editor: code + live diagram, canvas editing that writes back to the source",
+  "description": "Diagrammar editor: code + live diagram, canvas editing that writes back to the source",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -20,7 +20,7 @@
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
-    "@flowdraft/core": "workspace:*",
+    "@diagrammar/core": "workspace:*",
     "@lezer/highlight": "^1.2.5",
     "lucide-react": "^1.85.0",
     "react": "^19.3.1",

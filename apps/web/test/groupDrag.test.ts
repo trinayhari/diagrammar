@@ -1,4 +1,4 @@
-import { applyEdits, parse } from '@flowdraft/core';
+import { applyEdits, parse } from '@diagrammar/core';
 import { describe, expect, it } from 'vitest';
 import { dragParent, dragRoots, dropTargetGroup, reparentOps, withParent } from '../src/lib/canvasOps';
 

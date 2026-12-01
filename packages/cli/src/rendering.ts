@@ -1,4 +1,4 @@
-import { THEMES, exportDrawio, exportExcalidraw, exportMermaid, render, type Diagnostic, type RenderResult } from '@flowdraft/core';
+import { THEMES, exportDrawio, exportExcalidraw, exportMermaid, render, type Diagnostic, type RenderResult } from '@diagrammar/core';
 import { defaultIcons, type IconRegistry } from './icons.js';
 import { svgToPng } from './png.js';
 

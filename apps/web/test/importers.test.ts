@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { parse } from '@flowdraft/core';
+import { parse } from '@diagrammar/core';
 import { describe, expect, it } from 'vitest';
 import { detectFileFormat, detectFormat, drawioPages, runImport, sniffFormat, suggestImportName } from '../src/lib/importers';
 
@@ -15,7 +15,8 @@ describe('format detection', () => {
     expect(detectFileFormat({ path: 'main.tf', content: '' })).toBe('terraform');
     expect(detectFileFormat({ path: 'x/docker-compose.yml', content: 'version: "3"' })).toBe('compose');
     expect(detectFileFormat({ path: 'compose.prod.yaml', content: '' })).toBe('compose');
-    expect(detectFileFormat({ path: 'checkout.fd', content: '' })).toBe('flowdraft');
+    expect(detectFileFormat({ path: 'checkout.dg', content: '' })).toBe('diagrammar');
+    expect(detectFileFormat({ path: 'legacy.fd', content: '' })).toBe('diagrammar');
   });
   it('tells Kubernetes from Compose YAML by content', () => {
     expect(detectFileFormat(fixture('k8s/deployment.yaml'))).toBe('kubernetes');
@@ -33,7 +34,7 @@ describe('format detection', () => {
     expect(sniffFormat('apiVersion: v1\nkind: Service\n')).toBe('kubernetes');
     expect(sniffFormat('services:\n  web:\n    image: nginx\n')).toBe('compose');
     expect(sniffFormat('<mxfile><diagram/></mxfile>')).toBe('drawio');
-    expect(sniffFormat('title "x"\nweb -> api\n')).toBe('flowdraft');
+    expect(sniffFormat('title "x"\nweb -> api\n')).toBe('diagrammar');
     expect(sniffFormat('hello there')).toBeNull();
   });
   it('sniffs Mermaid with Windows line endings and front matter', () => {

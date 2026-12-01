@@ -1,4 +1,4 @@
-import { PALETTE, PALETTE_NAMES, SHAPES, type Diagram, type EditOp } from '@flowdraft/core';
+import { PALETTE, PALETTE_NAMES, SHAPES, type Diagram, type EditOp } from '@diagrammar/core';
 import { ArrowRight, Boxes, Circle, Group, Pin, PinOff, Spline, Trash2, Ungroup, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { addGroupOps, attrOps, edgeLookOp, groupMembershipOp } from '../lib/canvasOps';

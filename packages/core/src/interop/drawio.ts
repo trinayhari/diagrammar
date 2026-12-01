@@ -1,6 +1,6 @@
 /**
  * draw.io / diagrams.net interop: export a laid-out diagram as an `.drawio` file (mxGraph XML) and
- * import `.drawio` files (plain or compressed) back into FlowDraft source, keeping the positions.
+ * import `.drawio` files (plain or compressed) back into Diagrammar source, keeping the positions.
  */
 import { parse } from '../parser.js';
 import { isValidId } from '../edits.js';
@@ -53,7 +53,7 @@ function styleString(s: Record<string, string | number | undefined>): string {
     .replace(/(^|;)([a-zA-Z0-9]+)=\u0001/g, '$1$2');
 }
 
-/** Base style for a FlowDraft shape. Keys whose value is "\u0001" print as bare style names. */
+/** Base style for a Diagrammar shape. Keys whose value is "\u0001" print as bare style names. */
 function shapeStyle(shape: Shape): Record<string, string> {
   const flag = '\u0001';
   switch (shape) {
@@ -155,7 +155,7 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
     );
   }
 
-  // Geometry actually used for each node (icons and people are drawn smaller than their FlowDraft box).
+  // Geometry actually used for each node (icons and people are drawn smaller than their Diagrammar box).
   const cellBox = new Map<string, Box>();
   for (const n of diagram.nodes) {
     const box = layout.nodes[n.id];
@@ -279,8 +279,8 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
   const name = opts.name ?? diagram.title ?? 'Page-1';
   const background = bg.background !== '#ffffff' ? ` background="${bg.background}"` : '';
   return (
-    `<mxfile host="FlowDraft" agent="FlowDraft" version="24.0.0" type="device">\n` +
-    `  <diagram id="flowdraft" name="${escapeXml(name)}">\n` +
+    `<mxfile host="Diagrammar" agent="Diagrammar" version="24.0.0" type="device">\n` +
+    `  <diagram id="diagrammar" name="${escapeXml(name)}">\n` +
     `    <mxGraphModel dx="${pageW}" dy="${pageH}" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="${Math.max(850, pageW)}" pageHeight="${Math.max(1100, pageH)}" math="0" shadow="0"${background}>\n` +
     `      <root>\n` +
     `        <mxCell id="0"/>\n` +
@@ -376,7 +376,7 @@ async function inflatePage(data: string): Promise<string> {
 
 const AUTO_ID = /^[A-Za-z0-9_-]{12,}-\d+$/;
 
-/** Import a draw.io / diagrams.net file into FlowDraft source. Async because compressed pages need DecompressionStream. */
+/** Import a draw.io / diagrams.net file into Diagrammar source. Async because compressed pages need DecompressionStream. */
 export async function importDrawio(xml: string, opts: DrawioImportOptions = {}): Promise<ImportResult> {
   try {
     return await importDrawioUnsafe(xml, opts);
@@ -648,7 +648,7 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     } else if (info.shape !== 'text' && info.shape !== 'icon') {
       const colors = dropDefaultColors(colorAttrs({ fill: seeThrough(v.style.fillColor, v.style), stroke: v.style.strokeColor, text: v.style.fontColor }), 'node');
       if (colors.text && colors.text === colors.fill) delete colors.text; // label below the shape in draw.io
-      // FlowDraft draws a person's or an icon's label below it, on the background: drop light text colors
+      // Diagrammar draws a person's or an icon's label below it, on the background: drop light text colors
       // that were meant to sit on the shape's fill (C4 people have white labels).
       if (colors.text && (info.shape === 'person' || info.icon) && light(colors.text)) delete colors.text;
       Object.assign(attrs, colors);
@@ -663,7 +663,7 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
   }
   if (unknownShapes.size) {
     const names = [...new Set([...unknownShapes].map((u) => (/^stencil\(/.test(u) ? 'custom stencils' : u.length > 60 ? u.slice(0, 57) + '…' : u)))];
-    warnings.push(`Drawn as plain boxes (no FlowDraft equivalent): ${names.slice(0, 12).join(', ')}${names.length > 12 ? ', …' : ''}.`);
+    warnings.push(`Drawn as plain boxes (no Diagrammar equivalent): ${names.slice(0, 12).join(', ')}${names.length > 12 ? ', …' : ''}.`);
   }
 
   // Edges
@@ -719,7 +719,7 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
   if (inner) warnings.push(`Skipped ${inner} edge${inner > 1 ? 's' : ''} between parts of the same shape.`);
   b.direction = guessDirection(vectors);
 
-  // Positions: align FlowDraft's node box with draw.io's (by center; by top-center for icons and people,
+  // Positions: align Diagrammar's node box with draw.io's (by center; by top-center for icons and people,
   // whose labels sit below the shape).
   if (opts.positions !== false && nodeCells.length) {
     const parsed = parse(b.toString()).diagram;
@@ -746,13 +746,13 @@ interface Pinned {
   id: string;
   /** The cell's box in draw.io. */
   d: Box;
-  /** FlowDraft's size for the node. */
+  /** Diagrammar's size for the node. */
   w: number;
   h: number;
 }
 
 /**
- * FlowDraft sizes nodes from their labels, so a draw.io icon (48 px, label below) becomes a box as wide as
+ * Diagrammar sizes nodes from their labels, so a draw.io icon (48 px, label below) becomes a box as wide as
  * its label and neighbours that were apart in draw.io overlap. Scale all positions about the origin by the
  * smallest factor (at most 3) that keeps every pair that was apart in draw.io apart here.
  */
@@ -858,7 +858,7 @@ interface ShapeInfo {
 /** Stencil libraries of glyphs (icons with the label outside), not of boxes with text inside. */
 const STENCIL = /^mxgraph\.(aws\d?|azure|mscae|gcp\d?|kubernetes|cisco\w*|networks\d?|office|ibm|alibaba_cloud|veeam\d?|citrix\d?|openstack|salesforce|sap|signs|webicons|android|ios\d*|rack|lean_mapping|eip)\./;
 
-/** Words in a glyph's name → the FlowDraft shape that says the same thing. */
+/** Words in a glyph's name → the Diagrammar shape that says the same thing. */
 const GLYPH_SHAPES: [RegExp, Shape][] = [
   [/(^|[^a-z])(users?|person|people|actor|customer|client|staff|employee|admin)([^a-z]|$)/, 'person'],
   [/database|(^|[^a-z])(db|sql|rds)([^a-z]|$)|cosmos|dynamo|storage|disk|bucket|blob|datastore|data_store/, 'cylinder'],

@@ -14,7 +14,7 @@ export function hashString(str: string, seed = 0): string {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
 
-/** Turn free text into a valid FlowDraft id / diagram name segment. */
+/** Turn free text into a valid Diagrammar id / diagram name segment. */
 export function slugify(text: string, fallback = 'node'): string {
   const s = text
     .normalize('NFKD')
@@ -34,7 +34,7 @@ export function slugify(text: string, fallback = 'node'): string {
 export function normalizeDiagramName(raw: string): string {
   return raw
     .trim()
-    .replace(/\.fd$/i, '')
+    .replace(/\.(dg|fd)$/i, '')
     .split('/')
     .map((seg) =>
       seg

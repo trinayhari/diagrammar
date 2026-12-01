@@ -29,7 +29,7 @@ function fractionalIndex(i: number): string {
   return 'c' + DIGITS[Math.floor(i / 3844) % 62] + DIGITS[Math.floor(i / 62) % 62] + DIGITS[i % 62];
 }
 
-/** Font size of labels beside an inline icon: FlowDraft's own, so label and icon fit the box the layout made. */
+/** Font size of labels beside an inline icon: Diagrammar's own, so label and icon fit the box the layout made. */
 const INLINE_LABEL_SIZE = 14;
 
 const ARROWHEADS: Record<ArrowHead, string | null> = { none: null, arrow: 'triangle', open: 'arrow', diamond: 'diamond', circle: 'circle_outline' };
@@ -264,7 +264,7 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
     {
       type: 'excalidraw',
       version: 2,
-      source: 'https://github.com/flowdraft/flowdraft',
+      source: 'https://github.com/trinayhari/diagrammar',
       elements: ordered,
       appState: { gridSize: 20, gridStep: 5, gridModeEnabled: false, viewBackgroundColor: bgTheme.background },
       files,

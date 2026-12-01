@@ -1,5 +1,5 @@
 /** Tiny shape glyphs for the toolbar and inspector. */
-import type { Shape } from '@flowdraft/core';
+import type { Shape } from '@diagrammar/core';
 
 export function ShapeGlyph({ shape, size = 18 }: { shape: Shape | string; size?: number }) {
   const p = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinejoin: 'round' as const };

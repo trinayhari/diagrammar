@@ -1,5 +1,5 @@
 /** Keyboard navigation on the canvas: Tab through nodes, Alt+arrows to the nearest node in a direction. */
-import type { Box, Diagram } from '@flowdraft/core';
+import type { Box, Diagram } from '@diagrammar/core';
 import { parseRefKey, type Selection } from './model';
 
 export type Direction = 'left' | 'right' | 'up' | 'down';

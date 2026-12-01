@@ -5,7 +5,7 @@ import { changedBy } from '../src/components/Banners';
 
 describe('normalizeDiagramName', () => {
   it('produces names the server accepts', () => {
-    const cases = ['My Diagram', 'payments/Checkout Flow.fd', 'v1.2 notes', '_draft/-x', 'a//b', ' spaced / out '];
+    const cases = ['My Diagram', 'payments/Checkout Flow.dg', 'v1.2 notes', '_draft/-x', 'a//b', ' spaced / out '];
     expect(cases.map(normalizeDiagramName)).toEqual(['my-diagram', 'payments/checkout-flow', 'v1-2-notes', 'draft/x', 'a/b', 'spaced/out']);
     for (const c of cases) expect(isValidName(normalizeDiagramName(c))).toBe(true);
   });

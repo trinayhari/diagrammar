@@ -16,7 +16,7 @@ test('editor + agent loop against the real server', async ({ page, baseURL }) =>
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && problems.push(`console: ${m.text()}`));
 
-  // 1. The editor loads from `flowdraft serve` and, on an empty workspace, opens the welcome diagram.
+  // 1. The editor loads from `diagrammar serve` and, on an empty workspace, opens the welcome diagram.
   await page.goto('/');
   await expect(page).toHaveURL(/\/d\/welcome$/);
   await expect(node(page, 'you')).toBeVisible();
@@ -165,4 +165,29 @@ test('drag into a group, undo; keyboard-only selection leaves buttons and menus 
   expect(await serverSource(page, 'groups')).toBe(source);
 
   expect(problems).toEqual([]);
+});
+
+test('dark mode: the canvas and diagrams without a theme turn dark; exports keep the diagram theme', async ({ page }) => {
+  await page.request.put('/api/diagrams/darkmode', { data: { source: 'title "Dark"\nweb -> api -> db\n' } });
+  await page.addInitScript(() => localStorage.setItem('diagrammar:appearance', '"dark"'));
+  await page.goto('/d/darkmode');
+  await expect(node(page, 'api')).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-appearance', 'dark');
+  await expect(page.locator('.diagram-svg svg')).toHaveAttribute('data-fd-theme', 'dark');
+  const bg = await page.getByTestId('canvas').evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(bg).toBe('rgb(11, 17, 32)');
+  // The export is the diagram's own theme (light, as it names none).
+  const svg = await (await page.request.get('/api/diagrams/darkmode/export.svg?download=0')).text();
+  expect(svg).toContain('data-fd-theme="default"');
+
+  // Choosing Light writes the theme, so the diagram stays light in dark mode.
+  await page.getByRole('button', { name: 'Diagram theme: Auto' }).click();
+  await page.getByText('Light', { exact: true }).click();
+  await expect.poll(() => serverSource(page, 'darkmode')).toContain('theme default');
+  await expect(page.locator('.diagram-svg svg')).toHaveAttribute('data-fd-theme', 'default');
+  // And Auto drops it again.
+  await page.getByRole('button', { name: 'Diagram theme: Light' }).click();
+  await page.getByText('Auto (light or dark)').click();
+  await expect.poll(() => serverSource(page, 'darkmode')).not.toContain('theme');
+  await expect(page.locator('.diagram-svg svg')).toHaveAttribute('data-fd-theme', 'dark');
 });

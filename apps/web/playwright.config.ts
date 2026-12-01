@@ -1,7 +1,7 @@
 /**
- * End-to-end smoke test: the real `flowdraft serve` (packages/cli) serving the built editor, driven in Chrome,
+ * End-to-end smoke test: the real `diagrammar serve` (packages/cli) serving the built editor, driven in Chrome,
  * with an MCP client acting as the agent. Needs `pnpm -r build` first and Google Chrome (or set
- * FD_E2E_CHANNEL=chromium after `npx playwright install chromium`). Run with `pnpm --filter @flowdraft/web e2e`.
+ * DG_E2E_CHANNEL=chromium after `npx playwright install chromium`). Run with `pnpm --filter @diagrammar/web e2e`.
  */
 import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,9 +19,9 @@ for (const [file, what] of [
 }
 
 // Workers inherit the runner's environment, so every process agrees on the folder and port.
-process.env.FD_E2E_DIR ??= mkdtempSync(join(tmpdir(), 'flowdraft-e2e-'));
-process.env.FD_E2E_PORT ??= '5199';
-const port = Number(process.env.FD_E2E_PORT);
+process.env.DG_E2E_DIR ??= mkdtempSync(join(tmpdir(), 'diagrammar-e2e-'));
+process.env.DG_E2E_PORT ??= '5199';
+const port = Number(process.env.DG_E2E_PORT);
 const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
@@ -33,13 +33,13 @@ export default defineConfig({
   reporter: process.env.CI ? 'line' : 'list',
   use: {
     baseURL,
-    channel: process.env.FD_E2E_CHANNEL ?? 'chrome',
+    channel: process.env.DG_E2E_CHANNEL ?? 'chrome',
     viewport: { width: 1440, height: 900 },
     screenshot: 'only-on-failure',
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: `node "${cli}" serve --dir "${process.env.FD_E2E_DIR}" --port ${port}`,
+    command: `node "${cli}" serve --dir "${process.env.DG_E2E_DIR}" --port ${port}`,
     url: `${baseURL}/api/info`,
     reuseExistingServer: false,
     stdout: 'pipe',

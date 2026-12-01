@@ -23,10 +23,10 @@ describe('names', () => {
   it('accepts paths and normalizes extensions', () => {
     expect(normalizeName('checkout')).toBe('checkout');
     expect(normalizeName('payments/checkout-flow_v2')).toBe('payments/checkout-flow_v2');
-    expect(normalizeName('./Payments/Checkout.fd')).toBe('Payments/Checkout');
+    expect(normalizeName('./Payments/Checkout.dg')).toBe('Payments/Checkout');
   });
 
-  it.each(['', '../etc/passwd', 'a/../../b', '/abs', 'a//b', '.hidden', 'a/.flowdraft', 'has space', 'a\\..\\b', 'x'.repeat(201), '-leading'])(
+  it.each(['', '../etc/passwd', 'a/../../b', '/abs', 'a//b', '.hidden', 'a/.diagrammar', 'has space', 'a\\..\\b', 'x'.repeat(201), '-leading'])(
     'rejects %j',
     (name) => {
       expect(() => normalizeName(name)).toThrow(InvalidNameError);
@@ -38,7 +38,7 @@ describe('names', () => {
     await expect(store.read('../../etc/passwd')).rejects.toThrow(InvalidNameError);
     await expect(store.rename('x', '../y')).rejects.toThrow(InvalidNameError);
     await expect(store.historyEntry('a', '../../x')).rejects.toThrow(NotFoundError);
-    expect(existsSync(join(dir, '..', 'outside.fd'))).toBe(false);
+    expect(existsSync(join(dir, '..', 'outside.dg'))).toBe(false);
   });
 });
 
@@ -46,7 +46,7 @@ describe('CRUD', () => {
   it('creates, reads, lists, writes, renames and deletes', async () => {
     const created = await store.create('shop/main', SAMPLE, { author: 'agent' });
     expect(created.version).toBe(contentVersion(SAMPLE));
-    expect(await readFile(join(dir, 'shop', 'main.fd'), 'utf8')).toBe(SAMPLE);
+    expect(await readFile(join(dir, 'shop', 'main.dg'), 'utf8')).toBe(SAMPLE);
     await expect(store.create('shop/main', 'a')).rejects.toThrow(ExistsError);
 
     const file = await store.read('shop/main');
@@ -64,7 +64,7 @@ describe('CRUD', () => {
     expect(same.changed).toBe(false);
 
     await store.rename('shop/main', 'shop/renamed');
-    expect(existsSync(join(dir, 'shop', 'main.fd'))).toBe(false);
+    expect(existsSync(join(dir, 'shop', 'main.dg'))).toBe(false);
     expect((await store.read('shop/renamed')).source).toContain('cache');
     expect((await store.history('shop/renamed')).length).toBe(2);
     await expect(store.rename('other', 'shop/renamed')).rejects.toThrow(ExistsError);
@@ -74,11 +74,11 @@ describe('CRUD', () => {
     await expect(store.delete('shop/renamed')).rejects.toThrow(NotFoundError);
   });
 
-  it('ignores dot folders and non-.fd files when listing', async () => {
+  it('ignores dot folders and non-.dg files when listing', async () => {
     await store.write('a', 'a');
     await writeFile(join(dir, 'notes.txt'), 'x');
     await mkdir(join(dir, '.git'), { recursive: true });
-    await writeFile(join(dir, '.git', 'x.fd'), 'x');
+    await writeFile(join(dir, '.git', 'x.dg'), 'x');
     expect((await store.list()).map((d) => d.name)).toEqual(['a']);
   });
 });
@@ -137,12 +137,12 @@ describe('history', () => {
     expect(await s.history('d')).toHaveLength(2);
   });
 
-  it('stores snapshots as <timestamp>-<author>.fd and caps them', async () => {
+  it('stores snapshots as <timestamp>-<author>.dg and caps them', async () => {
     const s = new DiagramStore(dir, { historyLimit: 5 });
     for (let i = 0; i < 8; i++) await s.write('cap', `n${i}`, { author: 'agent' });
-    const files = await readdir(join(dir, '.flowdraft', 'history', 'cap'));
+    const files = await readdir(join(dir, '.diagrammar', 'history', 'cap'));
     expect(files).toHaveLength(5);
-    expect(files.every((f) => /^\d{8}T\d{9}Z-agent\.fd$/.test(f))).toBe(true);
+    expect(files.every((f) => /^\d{8}T\d{9}Z-agent\.dg$/.test(f))).toBe(true);
     const h = await s.history('cap');
     expect(await s.historyEntry('cap', h[0].id)).toBe('n7');
     expect(await s.historyEntry('cap', h[4].id)).toBe('n3');
@@ -216,15 +216,15 @@ describe('watcher', () => {
 
     // Another process (or a text editor) writes a file.
     await mkdir(join(dir, 'ext'), { recursive: true });
-    await writeFile(join(dir, 'ext', 'theirs.fd'), 'x -> y');
+    await writeFile(join(dir, 'ext', 'theirs.dg'), 'x -> y');
     const ext = await until(() => events.find((x) => x.type === 'change' && (x.e as ChangeEvent).name === 'ext/theirs'), 5000, 'external add');
     expect(ext.e).toEqual({ name: 'ext/theirs', version: contentVersion('x -> y'), author: 'external' });
     expect((await store.history('ext/theirs'))[0].author).toBe('external');
 
-    await writeFile(join(dir, 'mine.fd'), 'edited elsewhere');
+    await writeFile(join(dir, 'mine.dg'), 'edited elsewhere');
     await until(() => events.find((x) => (x.e as ChangeEvent).author === 'external' && (x.e as ChangeEvent).name === 'mine'), 5000, 'external change');
 
-    await unlink(join(dir, 'ext', 'theirs.fd'));
+    await unlink(join(dir, 'ext', 'theirs.dg'));
     await until(() => events.find((x) => x.type === 'delete'), 5000, 'external delete');
     expect(events.find((x) => x.type === 'delete')!.e).toEqual({ name: 'ext/theirs' });
 
@@ -252,23 +252,90 @@ describe('watcher', () => {
     await store.watch();
     const events: ChangeEvent[] = [];
     store.on('change', (e) => events.push(e));
-    await writeFile(join(dir, '.d.fd.swp'), 'two');
-    await rename(join(dir, '.d.fd.swp'), join(dir, 'd.fd'));
+    await writeFile(join(dir, '.d.dg.swp'), 'two');
+    await rename(join(dir, '.d.dg.swp'), join(dir, 'd.dg'));
     await until(() => events.length, 5000, 'atomic save');
     expect(events[0]).toMatchObject({ name: 'd', author: 'external', version: contentVersion('two') });
   });
 
-  it('credits writes by another FlowDraft process on the same folder to their real author', async () => {
+  it('credits writes by another Diagrammar process on the same folder to their real author', async () => {
     await store.write('shared', 'a');
     await store.watch();
     const events: ChangeEvent[] = [];
     store.on('change', (e) => events.push(e));
-    // "flowdraft mcp" in another process, next to this "flowdraft serve".
+    // "diagrammar mcp" in another process, next to this "diagrammar serve".
     const other = new DiagramStore(dir);
     await other.write('shared', 'a -> b', { author: 'agent' });
     await until(() => events.length, 5000, 'change from the other process');
     expect(events[0]).toMatchObject({ name: 'shared', author: 'agent' });
     const history = await store.history('shared');
     expect(history.map((h) => h.author)).toEqual(['agent', 'user']); // no extra "external" snapshot
+  });
+});
+
+describe('workspaces from before the FlowDraft → Diagrammar rename', () => {
+  it('reads, lists and saves legacy .fd files in place, and writes new diagrams as .dg', async () => {
+    await mkdir(join(dir, 'old'), { recursive: true });
+    await writeFile(join(dir, 'old', 'flow.fd'), 'a -> b');
+    expect(normalizeName('old/flow.fd')).toBe('old/flow');
+    expect((await store.list()).map((d) => d.name)).toEqual(['old/flow']);
+    const doc = await store.read('old/flow');
+    expect(doc.source).toBe('a -> b');
+    await store.write('old/flow', 'a -> c', { baseVersion: doc.version });
+    expect(await readFile(join(dir, 'old', 'flow.fd'), 'utf8')).toBe('a -> c');
+    expect(existsSync(join(dir, 'old', 'flow.dg'))).toBe(false);
+    await store.create('fresh', 'x -> y');
+    expect(existsSync(join(dir, 'fresh.dg'))).toBe(true);
+    await expect(store.create('old/flow', 'z')).rejects.toThrow(ExistsError);
+    // renaming moves it to a .dg file; deleting removes the .fd
+    await store.rename('old/flow', 'renamed');
+    expect(existsSync(join(dir, 'renamed.dg'))).toBe(true);
+    expect(existsSync(join(dir, 'old', 'flow.fd'))).toBe(false);
+    await writeFile(join(dir, 'gone.fd'), 'q');
+    await store.delete('gone');
+    expect(existsSync(join(dir, 'gone.fd'))).toBe(false);
+  });
+
+  it('prefers x.dg over a leftover x.fd and lists the name once', async () => {
+    await writeFile(join(dir, 'x.fd'), 'old');
+    await writeFile(join(dir, 'x.dg'), 'new');
+    expect((await store.list()).map((d) => d.name)).toEqual(['x']);
+    expect((await store.read('x')).source).toBe('new');
+  });
+
+  it('moves .flowdraft/ to .diagrammar/ and keeps reading its .fd snapshots', async () => {
+    const legacy = join(dir, '.flowdraft', 'history', 'shop');
+    await mkdir(legacy, { recursive: true });
+    await writeFile(join(legacy, '20261130T120000000Z-user.fd'), 'a -> b');
+    await writeFile(join(dir, 'shop.fd'), 'a -> b -> c');
+    const s = new DiagramStore(dir);
+    try {
+      expect(existsSync(join(dir, '.flowdraft'))).toBe(false);
+      expect(existsSync(join(dir, '.diagrammar', 'history', 'shop', '20261130T120000000Z-user.fd'))).toBe(true);
+      expect(await s.historyEntry('shop', '20261130T120000000Z-user')).toBe('a -> b');
+      await s.write('shop', 'a -> d', { author: 'agent' });
+      const entries = await s.history('shop');
+      expect(entries.map((e) => e.author)).toEqual(['agent', 'user']);
+      const files = await readdir(join(dir, '.diagrammar', 'history', 'shop'));
+      expect(files.filter((f) => f.endsWith('.dg'))).toHaveLength(1);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('leaves .flowdraft/ alone when .diagrammar/ already exists', async () => {
+    await mkdir(join(dir, '.flowdraft'), { recursive: true });
+    await mkdir(join(dir, '.diagrammar'), { recursive: true });
+    const s = new DiagramStore(dir);
+    expect(existsSync(join(dir, '.flowdraft'))).toBe(true);
+    await s.close();
+  });
+
+  it('watches legacy .fd files too', async () => {
+    await store.watch();
+    const events: ChangeEvent[] = [];
+    store.on('change', (e) => events.push(e));
+    await writeFile(join(dir, 'legacy.fd'), 'x -> y');
+    await until(() => events.find((e) => e.name === 'legacy'), 5000, 'legacy add');
   });
 });

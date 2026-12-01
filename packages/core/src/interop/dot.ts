@@ -165,7 +165,7 @@ function dotLabel(raw: string, html: boolean, nodeName: string, isRecord: boolea
   return s.replace(/\n+$/, '').trim();
 }
 
-/** Import Graphviz DOT (digraph/graph) as FlowDraft source. */
+/** Import Graphviz DOT (digraph/graph) as Diagrammar source. */
 export function importDot(text: string): ImportResult {
   return safely('DOT', () => importDotUnsafe(text));
 }
@@ -380,7 +380,7 @@ function importDotUnsafe(text: string): ImportResult {
     const shapeName = (a.shape ?? '').toLowerCase();
     const isRecord = shapeName === 'record' || shapeName === 'mrecord';
     let shape: Shape | undefined = own(DOT_SHAPES, shapeName);
-    if (shapeName && !hasOwn(DOT_SHAPES, shapeName)) warn(`Graphviz shape "${a.shape}" has no FlowDraft equivalent; drew it as a box.`);
+    if (shapeName && !hasOwn(DOT_SHAPES, shapeName)) warn(`Graphviz shape "${a.shape}" has no Diagrammar equivalent; drew it as a box.`);
     if (shape === 'rect' && /rounded/.test(a.style ?? '')) shape = undefined;
     if (shape && shape !== 'rounded') attrs.shape = shape;
     const filled = /filled/.test(a.style ?? '');

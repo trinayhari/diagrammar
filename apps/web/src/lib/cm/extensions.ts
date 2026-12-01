@@ -1,9 +1,9 @@
-/** CodeMirror extensions for FlowDraft: autocomplete, diagnostics, the synced-selection line, color chips. */
+/** CodeMirror extensions for Diagrammar: autocomplete, diagnostics, the synced-selection line, color chips. */
 import { autocompletion, type Completion, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete';
 import { setDiagnostics, type Diagnostic as CMDiagnostic } from '@codemirror/lint';
 import { RangeSetBuilder, StateEffect, StateField, type EditorState, type Text } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import { PALETTE, PALETTE_NAMES, SHAPES, THEMES, cssColor, isColor, type Diagnostic } from '@flowdraft/core';
+import { PALETTE, PALETTE_NAMES, SHAPES, THEMES, cssColor, isColor, type Diagnostic } from '@diagrammar/core';
 import { completionContext } from './context';
 import { parseCached } from '../engine';
 
@@ -55,7 +55,7 @@ export interface CompletionDeps {
   iconPreview?: (name: string) => string | undefined;
 }
 
-export function flowdraftCompletion(deps: CompletionDeps): CompletionSource {
+export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
   return async (ctx): Promise<CompletionResult | null> => {
     const line = ctx.state.doc.lineAt(ctx.pos);
     const before = line.text.slice(0, ctx.pos - line.from);
@@ -123,7 +123,7 @@ export function flowdraftCompletion(deps: CompletionDeps): CompletionSource {
 
 export function completion(deps: CompletionDeps) {
   return autocompletion({
-    override: [flowdraftCompletion(deps)],
+    override: [diagrammarCompletion(deps)],
     icons: true,
     activateOnTyping: true,
     addToOptions: [
@@ -145,7 +145,7 @@ export function completion(deps: CompletionDeps) {
   });
 }
 
-/** Turn FlowDraft diagnostics into CodeMirror lint diagnostics. */
+/** Turn Diagrammar diagnostics into CodeMirror lint diagnostics. */
 export function toCmDiagnostics(doc: Text, diags: Diagnostic[]): CMDiagnostic[] {
   return diags.map((d) => {
     const line = doc.line(Math.min(Math.max(1, d.line), doc.lines));
@@ -153,7 +153,7 @@ export function toCmDiagnostics(doc: Text, diags: Diagnostic[]): CMDiagnostic[] 
     let to = d.endCol ? Math.min(line.to, line.from + d.endCol - 1) : line.to;
     if (to <= from) to = Math.min(line.to, from + 1);
     if (from === line.from && !d.endCol) to = line.to;
-    return { from, to: Math.max(to, from), severity: d.severity, message: d.message + (d.hint ? `\n${d.hint}` : ''), source: 'flowdraft' };
+    return { from, to: Math.max(to, from), severity: d.severity, message: d.message + (d.hint ? `\n${d.hint}` : ''), source: 'diagrammar' };
   });
 }
 

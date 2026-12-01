@@ -43,7 +43,7 @@ function commonPrefix(names: string[]): string {
   return p;
 }
 
-/** Import a docker-compose / compose.yaml file as FlowDraft source. */
+/** Import a docker-compose / compose.yaml file as Diagrammar source. */
 export function importDockerCompose(text: string, opts: ComposeImportOptions = {}): ImportResult {
   return safely('Docker Compose', () => importComposeUnsafe(text, opts));
 }

@@ -2,7 +2,7 @@
 // Runs ELK off the main thread so typing stays smooth on big diagrams.
 // elkjs's bundled build installs its own `self.onmessage` when it loads inside a worker (it thinks it *is*
 // the ELK worker) and answers with numeric ids, so our protocol is tagged and uses addEventListener.
-import { layoutDiagram, type Diagram } from '@flowdraft/core';
+import { layoutDiagram, type Diagram } from '@diagrammar/core';
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 scope.addEventListener('message', async (e: MessageEvent<{ __fd?: number; diagram: Diagram }>) => {

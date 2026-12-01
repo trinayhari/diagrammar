@@ -1,10 +1,19 @@
 {
-  "name": "flowdraft",
+  "name": "diagrammar",
   "version": "0.1.0",
-  "description": "FlowDraft: diagrams as code with a live editor and an MCP server for AI agents",
+  "description": "Diagrammar: diagrams as code with a live editor and an MCP server for AI agents",
+  "license": "MIT",
+  "author": "Trinayaan Hariharan",
+  "homepage": "https://github.com/trinayhari/diagrammar#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/trinayhari/diagrammar.git",
+    "directory": "packages/cli"
+  },
+  "bugs": "https://github.com/trinayhari/diagrammar/issues",
   "type": "module",
   "bin": {
-    "flowdraft": "dist/cli.js"
+    "diagrammar": "dist/cli.js"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -25,7 +34,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@flowdraft/core": "workspace:*",
+    "@diagrammar/core": "workspace:*",
     "@hono/node-server": "^2.1.11",
     "@iconify-json/logos": "^1.2.21",
     "@iconify-json/lucide": "^1.2.163",
@@ -41,7 +50,7 @@
     "node": ">=20"
   },
   "devDependencies": {
-    "@flowdraft/web": "workspace:*",
+    "@diagrammar/web": "workspace:*",
     "@types/node": "^26.6.11",
     "tsup": "^8.5.0",
     "typescript": "^5.9.0",

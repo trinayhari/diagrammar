@@ -1,4 +1,4 @@
-import type { IconData } from '@flowdraft/core';
+import type { IconData } from '@diagrammar/core';
 
 /** Who made a change: the person in this editor, an AI agent over MCP, or a change seen on disk. */
 export type Author = 'user' | 'agent' | 'external';
@@ -15,7 +15,7 @@ export interface DiagramDoc {
   source: string;
   version: string;
   updatedAt: string | number;
-  /** Who wrote this version, when the backend knows (`flowdraft serve` reads it from the history). */
+  /** Who wrote this version, when the backend knows (`diagrammar serve` reads it from the history). */
   lastAuthor?: Author | string;
 }
 
@@ -43,6 +43,8 @@ export interface BackendInfo {
   version?: string;
   dir?: string;
   mcpUrl?: string;
+  /** The command line that starts this server's Diagrammar (`npx -y diagrammar`, or `node …/cli.js` from a source checkout). */
+  launch?: { command: string; args: string[] };
 }
 
 export interface IconSource {
@@ -52,7 +54,7 @@ export interface IconSource {
   search(query: string, limit?: number): Promise<string[]>;
 }
 
-/** Storage for a workspace of diagrams. `ApiBackend` talks to `flowdraft serve`; `LocalBackend` keeps everything in the browser. */
+/** Storage for a workspace of diagrams. `ApiBackend` talks to `diagrammar serve`; `LocalBackend` keeps everything in the browser. */
 export interface Backend {
   readonly info: BackendInfo;
   readonly icons: IconSource;

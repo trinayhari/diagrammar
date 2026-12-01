@@ -1,0 +1,37 @@
+title "Shop on Kubernetes (production)"
+direction right
+
+users: Shoppers [shape: person]
+dns: DNS + TLS [icon: lucide:globe]
+
+group cluster "Kubernetes cluster" [color: blue] {
+  ingress: NGINX Ingress [icon: logos:nginx]
+  certs: cert-manager [icon: lucide:shield-check]
+  group shop "namespace: shop" [color: sky] {
+    web: storefront (Deployment x3) [icon: logos:kubernetes]
+    api: orders-api (Deployment x4) [icon: logos:kubernetes]
+    worker: email-worker [icon: logos:kubernetes]
+    hpa: HPA [shape: hexagon]
+  }
+  group data "namespace: data" [color: green] {
+    pg: Postgres StatefulSet [icon: logos:postgresql]
+    redis: Redis [icon: logos:redis]
+  }
+  group obs "namespace: monitoring" [color: purple] {
+    prom: Prometheus [icon: logos:prometheus]
+    graf: Grafana [icon: logos:grafana]
+  }
+}
+
+users -> dns
+dns -> ingress: HTTPS
+certs ..> ingress: certificates
+ingress -> web: /
+ingress -> api: /api
+web -> api: REST
+api -> pg: SQL
+api -> redis: cache + queue
+redis -> worker: jobs
+hpa ..> api: scales
+prom ..> web & api & worker: scrape
+graf -> prom: PromQL

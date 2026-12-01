@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import type { IconData, IconResolver } from '@flowdraft/core';
+import type { IconData, IconResolver } from '@diagrammar/core';
 
 interface IconifyIcon {
   body: string;

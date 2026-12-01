@@ -1,4 +1,4 @@
-import { EXAMPLES } from '@flowdraft/core';
+import { EXAMPLES } from '@diagrammar/core';
 import { Check, Copy, FileText, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { BackendInfo } from '../lib/backend/types';
@@ -112,7 +112,7 @@ export function NewDiagramDialog(props: {
       footer={
         <>
           <span className="foot-note">
-            Saved as <code>{finalName}.fd</code>
+            Saved as <code>{finalName}.dg</code>
             {props.onImport && (
               <>
                 {' · '}
@@ -198,17 +198,29 @@ function Snippet({ label, code, note }: { label: string; code: string; note?: Re
   );
 }
 
+/** How agents start this Diagrammar: what the server says (a source checkout runs `node …/cli.js`), else npx. */
+export function connectLaunch(info: BackendInfo | null): { command: string; args: string[] } {
+  const l = info?.launch;
+  return l && typeof l.command === 'string' && Array.isArray(l.args) ? l : { command: 'npx', args: ['-y', 'diagrammar'] };
+}
+
+/** Words joined into a shell command line, single-quoting those that need it. */
+export function shellLine(words: string[]): string {
+  return words.map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`)).join(' ');
+}
+
 export function ConnectDialog(props: { info: BackendInfo | null; onClose: () => void }) {
   const api = props.info?.kind === 'api';
   const dir = props.info?.dir;
   const httpUrl = props.info?.mcpUrl ?? `${location.origin}/mcp`;
-  const args = ['flowdraft', 'mcp', ...(dir ? ['--dir', dir] : [])];
-  const json = JSON.stringify({ mcpServers: { flowdraft: { command: 'npx', args } } }, null, 2);
+  const launch = connectLaunch(props.info);
+  const args = [...launch.args, 'mcp', ...(dir ? ['--dir', dir] : [])];
+  const json = JSON.stringify({ mcpServers: { diagrammar: { command: launch.command, args } } }, null, 2);
   const [tab, setTab] = useState<'claude-code' | 'desktop' | 'http'>('claude-code');
   return (
     <Dialog
       title="Connect an agent"
-      description="Agents edit the same diagrams through FlowDraft's MCP server: they read and change the source with structured edits, and you see their changes here live."
+      description="Agents edit the same diagrams through Diagrammar's MCP server: they read and change the source with structured edits, and you see their changes here live."
       onClose={props.onClose}
       width={620}
     >
@@ -228,10 +240,10 @@ export function ConnectDialog(props: { info: BackendInfo | null; onClose: () => 
       {tab === 'claude-code' && (
         <Snippet
           label="Terminal"
-          code={`claude mcp add flowdraft -- npx ${args.join(' ')}`}
+          code={`claude mcp add diagrammar -- ${shellLine([launch.command, ...args])}`}
           note={
             <>
-              Then ask: <em>“Draw our checkout flow as a FlowDraft diagram.”</em> Run it in the folder that holds your diagrams (or keep <code>--dir</code>).
+              Then ask: <em>“Draw our checkout flow as a Diagrammar diagram.”</em> Run it in the folder that holds your diagrams (or keep <code>--dir</code>).
             </>
           }
         />
@@ -245,13 +257,13 @@ export function ConnectDialog(props: { info: BackendInfo | null; onClose: () => 
       )}
       {tab === 'http' && (
         <>
-          <Snippet label="MCP endpoint (Streamable HTTP)" code={httpUrl} note={api ? 'Served by this flowdraft serve process; changes appear here instantly.' : 'Available while `npx flowdraft serve` is running.'} />
-          <Snippet label="Claude Code over HTTP" code={`claude mcp add --transport http flowdraft ${httpUrl}`} />
+          <Snippet label="MCP endpoint (Streamable HTTP)" code={httpUrl} note={api ? 'Served by this diagrammar serve process; changes appear here instantly.' : 'Available while `npx diagrammar serve` is running.'} />
+          <Snippet label="Claude Code over HTTP" code={`claude mcp add --transport http diagrammar ${httpUrl}`} />
         </>
       )}
       {!api && (
         <div className="callout">
-          <strong>You're in browser-only mode.</strong> Diagrams here live in this browser, where agents can't reach them. Run <code>npx flowdraft serve</code> in a project to edit
+          <strong>You're in browser-only mode.</strong> Diagrams here live in this browser, where agents can't reach them. Run <code>npx diagrammar serve</code> in a project to edit
           its <code>diagrams/</code> folder together with agents.
         </div>
       )}

@@ -1,5 +1,5 @@
 /**
- * Kubernetes import: YAML (multi-document) or JSON manifests → FlowDraft source, grouped by namespace,
+ * Kubernetes import: YAML (multi-document) or JSON manifests → Diagrammar source, grouped by namespace,
  * with Ingress → Service → workload edges (selector matching) and workload → ConfigMap / Secret /
  * PVC / ServiceAccount edges. Helm charts: render them with `helm template` and import the output.
  */

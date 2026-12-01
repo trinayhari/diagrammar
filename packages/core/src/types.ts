@@ -114,7 +114,10 @@ export interface Point {
 export interface Diagram {
   title?: string;
   direction: Direction;
+  /** The `theme` directive's theme, or "default" when there's none (or it names no theme). */
   theme: string;
+  /** True when a valid `theme` directive set `theme`; editors may then pick a theme of their own otherwise. */
+  themeSet?: boolean;
   /** Spacing multiplier, 1 is the default. */
   spacing: number;
   nodes: DiagramNode[];

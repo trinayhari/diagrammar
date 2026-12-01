@@ -1,17 +1,17 @@
-# FlowDraft architecture
+# Diagrammar architecture
 
-FlowDraft is "Overleaf for diagrams": a plain-text diagram language (`.fd`) is the source of truth,
+Diagrammar is "Overleaf for diagrams": a plain-text diagram language (`.dg`) is the source of truth,
 a live preview renders it, and people can edit either side — type in the code editor, or drag,
 rename, connect and delete in the canvas, which writes minimal edits back into the source. Agents
 use the same files through an MCP server, so a human and an agent can work on one diagram at once.
 
 ```
-packages/core   @flowdraft/core   language: parser, diagnostics, edit operations, ELK layout, SVG renderer, interop
-packages/cli    flowdraft         workspace store, HTTP API + SSE, MCP server (stdio + HTTP), icons, PNG, CLI
-apps/web        @flowdraft/web    the editor (Vite + React + CodeMirror 6), served by `flowdraft serve`
+packages/core   @diagrammar/core   language: parser, diagnostics, edit operations, ELK layout, SVG renderer, interop
+packages/cli    diagrammar         workspace store, HTTP API + SSE, MCP server (stdio + HTTP), icons, PNG, CLI
+apps/web        @diagrammar/web    the editor (Vite + React + CodeMirror 6), served by `diagrammar serve`
 ```
 
-## Core (`@flowdraft/core`)
+## Core (`@diagrammar/core`)
 - `parse(source)` → `{ statements, diagram, lines }`. Never throws; problems are `diagram.diagnostics`
   (`{severity, line, col, message, hint}`), written so an agent can fix them unaided.
 - `applyEdit(source, op)` / `applyEdits(source, ops)` — structured, comment- and format-preserving edits
@@ -35,7 +35,7 @@ apps/web        @flowdraft/web    the editor (Vite + React + CodeMirror 6), serv
   data URIs when a resolver is given), `exportMermaid(diagram, {legacyShapes?, icons?})` (`flowchart` text),
   `exportExcalidraw(diagram, layout, {icons?, frames?})` (`.excalidraw` JSON; with a resolver, icon nodes become images and
   shaped nodes get a small icon beside their label, grouped with the shape).
-- Imports return `{ source, warnings }` — formatted FlowDraft source (directives, top-level nodes, groups with
+- Imports return `{ source, warnings }` — formatted Diagrammar source (directives, top-level nodes, groups with
   members, edges, `layout`) plus notes on what was approximated or skipped. Never throw on bad input.
   `importMermaid(text)`, `importDot(text)`, `await importDrawio(xml, {page?, positions?})` (async: compressed
   pages use `DecompressionStream`; draw.io positions become a `layout` block),
@@ -44,18 +44,29 @@ apps/web        @flowdraft/web    the editor (Vite + React + CodeMirror 6), serv
 - Importers only emit `logos:*` icons that exist in `@iconify-json/logos` (`knownImportIcons()` lists them).
 
 ## Workspace store (packages/cli)
-A workspace is a folder of `.fd` files (default `./diagrams`, `--dir` or `FLOWDRAFT_DIR`). Diagram
+A workspace is a folder of `.dg` files (default `./diagrams`, `--dir` or `DIAGRAMMAR_DIR`). Diagram
 names are paths without the extension (`payments/checkout`). Every write records a snapshot in
-`.flowdraft/history/<name>/` for the history panel. File changes from any process (editor, MCP over
+`.diagrammar/history/<name>/` for the history panel. File changes from any process (editor, MCP over
 stdio in another process, a text editor, git) are picked up by a watcher and pushed to editors.
 
-History snapshots are `.flowdraft/history/<name>/<timestamp>-<author>.fd` (e.g.
-`20261201T185502123Z-user.fd`; the file name without `.fd` is the entry's `id`). A person's rapid saves
+History snapshots are `.diagrammar/history/<name>/<timestamp>-<author>.dg` (e.g.
+`20261201T185502123Z-user.dg`; the file name without `.dg` is the entry's `id`). A person's rapid saves
 (author `user` or `external`) update one snapshot per 30 s; every agent save is its own snapshot; at
 most 200 are kept per diagram. Deleting a diagram keeps its history, so restoring an entry brings it back.
 
+### Names from before the rename (FlowDraft)
+The project was called FlowDraft before it became Diagrammar, and workspaces made then keep working:
+- `.fd` files are read, listed, watched and checked like `.dg` files, and saved in place (a rename or a new
+  diagram is always `.dg`). When both `x.dg` and `x.fd` exist, `x.dg` is the diagram.
+- A `.flowdraft/` folder is renamed to `.diagrammar/` when a store opens the workspace and no `.diagrammar/` exists;
+  `.fd` snapshots in it are read like `.dg` ones. Imports and exports refuse both folders.
+- Every `DIAGRAMMAR_*` variable falls back to its `FLOWDRAFT_*` name (`packages/cli/src/names.ts`).
+- The editor moves `flowdraft:*` localStorage keys to `diagrammar:*` and the `flowdraft` IndexedDB history into
+  `diagrammar` once (`apps/web/src/lib/migrate.ts`), and imports `.fd` files.
+- `diagrammar mcp` reuses an editor whose `/api/info` says `app: "flowdraft"` too.
+
 ### Deleting and restoring
-Deleting (`DELETE /api/diagrams/:name`, `delete_diagram`, the editor's delete) removes only the `.fd` file. Its history
+Deleting (`DELETE /api/diagrams/:name`, `delete_diagram`, the editor's delete) removes only the `.dg` file. Its history
 folder stays, and its newest entry is the source that was deleted (a change made on disk that wasn't recorded yet is
 snapshotted, as `external`, before the file goes). Listing no longer shows the name, but history still answers for it:
 - MCP: `delete_diagram`'s result names the entry to restore; `diagram_history {name}` lists the entries and
@@ -65,7 +76,7 @@ snapshotted, as `external`, before the file goes). Listing no longer shows the n
 - Events: the delete is an SSE `delete` `{ name }`; bringing it back is a `change` like any other write.
 Renaming moves the history along with the file. Snapshots are only ever dropped by the 200-per-diagram limit.
 
-## HTTP API (served by `flowdraft serve`, default port 5178)
+## HTTP API (served by `diagrammar serve`, default port 5178)
 All JSON unless noted. `version` is an opaque string (content hash) used for optimistic concurrency.
 Diagram names contain `/`; send them raw (`/api/diagrams/payments/checkout`) or as one encoded segment
 (`/api/diagrams/payments%2Fcheckout`). A trailing `/history`, `/rename` or `/export.*` is always the
@@ -83,15 +94,15 @@ route, so the editor should encode names with `encodeURIComponent`.
 | `GET /api/diagrams/:name/history/:id` | | `{ source }` |
 | `GET /api/diagrams/:name/export.(svg\|png\|drawio\|mermaid\|excalidraw)` | `?theme=` `?scale=` `?download=0` | file download (`download=0` drops `Content-Disposition`, for `<img>`); files are named `<name>.svg`, `.png`, `.drawio`, `.mmd`, `.excalidraw` |
 | `POST /api/import` | `{ from, source, name?, title?, direction?, overwrite?, author?, rbac?, foldServices?, keepGlue? }` | 201 `{ name, version, updatedAt, warnings, errors }` — converts `source` (text) with core's importer and creates the diagram (author default `user`). `from`: `mermaid`, `dot`, `drawio`, `kubernetes` (`k8s`), `terraform` (`tf`), `compose`; `helm` is refused (send `helm template` output as `kubernetes`). No name: `imported-<from>`, `-2`…; 409 if it exists unless `overwrite`; 400 `empty_import` (with `warnings`) when nothing could be drawn; `source` ≤ 5 MB. `warnings` are the importer's notes, `errors` counts parse errors in the result (normally 0). `rbac` and `foldServices` (kubernetes) and `keepGlue` (terraform) are booleans that work as in `import_diagram`; given for another format, 400 |
-| `POST /api/render.(svg\|png)` | `{ source, theme?, scale? }` | image (for previews of unsaved source); `X-Flowdraft-Errors` header counts errors |
+| `POST /api/render.(svg\|png)` | `{ source, theme?, scale? }` | image (for previews of unsaved source); `X-Diagrammar-Errors` header counts errors |
 | `GET /api/icons/search?q=&limit=` | | `{ icons: [{ name, set }] }`, `name` being the full `prefix:name` (`logos:aws-lambda`), `set` its prefix |
 | `GET /api/icons/sets` | | `{ sets: [{ prefix, name, total, license, description }] }` |
 | `GET /api/icons/:prefix/:name` | | `{ body, width, height }` (cached, immutable); 404 with `suggestions` |
 | `GET /api/events` | | Server-Sent Events: `change` `{ name, version, author }`, `delete` `{ name }`, `rename` `{ from, to }` |
-| `GET /api/info` | | `{ app: "flowdraft", version, dir, mcpUrl, editorUrl }` |
+| `GET /api/info` | | `{ app: "diagrammar", version, dir, mcpUrl, editorUrl, launch: { command, args } }`; `launch` starts this same Diagrammar (`npx -y diagrammar`, or `node <checkout>/packages/cli/dist/cli.js` from a source checkout), for agent configs |
 | `POST /mcp` | | MCP Streamable HTTP endpoint (stateless: no session id) |
 
-`author` is `"user"`, `"agent"` or `"external"` (a change seen on disk; when another FlowDraft process
+`author` is `"user"`, `"agent"` or `"external"` (a change seen on disk; when another Diagrammar process
 on the same folder made it, its snapshot's author is used instead). The editor shows who changed what.
 Request bodies are capped before they're buffered: 2 MB on every `/api/*` route that reads one (diagram writes, create,
 rename, render previews; a diagram's source is at most about 1 MB), 10 MB on `POST /api/import` and `POST /mcp`; over the cap
@@ -102,46 +113,50 @@ Vite dev server can call the API directly. Other `GET`s serve the built editor, 
 and `/d/*` (or a plain fallback page listing diagrams when the editor isn't built).
 
 ## MCP server (packages/cli)
-`flowdraft mcp` speaks MCP over stdio and also starts the editor on port 5178 in the same process (if a
-FlowDraft for the same folder already listens there, its URL is reused, and the process starts its own
+`diagrammar mcp` speaks MCP over stdio and also starts the editor on port 5178 in the same process (if a
+Diagrammar for the same folder already listens there, its URL is reused, and the process starts its own
 editor when that one stops; a different folder moves to the next port). It watches the folder even with
-`--no-editor`, so edits by other programs get history snapshots. `flowdraft serve` exposes the same server at `/mcp`. Tools: `diagram_syntax`, `search_icons`,
+`--no-editor`, so edits by other programs get history snapshots. `diagrammar serve` exposes the same server at `/mcp`. Tools: `diagram_syntax`, `search_icons`,
 `create_diagram`, `import_diagram`, `read_diagram`, `edit_diagram` (core edit ops; preferred for changes), `update_diagram`,
 `render_diagram`, `export_diagram`, `list_diagrams`, `delete_diagram`, `diagram_history`, `restore_version`.
 Results that change a diagram carry diagnostics with line numbers and hints, a `describe()` summary, the
 editor link and a PNG (longest side ≤ 1568 px). `export_diagram` only writes files with an export
 extension matching the format (`.svg`, `.png`, `.drawio`, `.mmd`, `.excalidraw`; none given → the format's is added), never
-through a symlink or into `.flowdraft/`, so a model's arguments can't overwrite sources or other files. The file must also land,
+through a symlink or into `.diagrammar/`, so a model's arguments can't overwrite sources or other files. The file must also land,
 after symlinks, inside the folders `import_diagram` may read (the server's cwd unless it's `/` or the home folder, the workspace,
-`--allow-read` folders) or a `--allow-write <dir>` / `$FLOWDRAFT_ALLOW_WRITE` folder, and not in a hidden folder below one
-(`.git`, `.ssh`…); anything else is refused with the allowed folders listed. The CLI's `flowdraft export` is not restricted.
+`--allow-read` folders) or a `--allow-write <dir>` / `$DIAGRAMMAR_ALLOW_WRITE` folder, and not in a hidden folder below one
+(`.git`, `.ssh`…); anything else is refused with the allowed folders listed. The CLI's `diagrammar export` is not restricted.
 
 `import_diagram {from, source? | path?, name?, overwrite?, title?, direction?, rbac?, foldServices?, keepGlue?, values?, valuesYaml?,
 releaseName?, namespace?}` converts with core's importers and saves like `create_diagram` (author `agent`; its result adds the
 importer's notes). `path` (relative to the server's cwd) must resolve, after symlinks, inside the server's cwd (left out when
-it's `/` or the home folder), the workspace or a `--allow-read <dir>` / `$FLOWDRAFT_ALLOW_READ` folder, with no hidden segment
+it's `/` or the home folder), the workspace or a `--allow-read <dir>` / `$DIAGRAMMAR_ALLOW_READ` folder, with no hidden segment
 (`.ssh`, `.aws`, `.env`…) below that folder; anything else is refused with a hint to pass the text as `source`. It is a file or a folder: `kubernetes` reads `*.yaml|*.yml|*.json` and
 `terraform` `*.tf|*.tf.json` recursively (skipping dot-folders, `node_modules`, folders more than 8 levels down and symlinks that
 leave the folder), `compose` finds `compose.yaml`/`docker-compose.yml`; single files must carry the format's extension (so a
-path can't pull a key into a diagram; a symlink's target must carry it too), nothing inside a `.flowdraft/` folder is read (also
+path can't pull a key into a diagram; a symlink's target must carry it too), nothing inside a `.diagrammar/` folder is read (also
 through symlinks), and reads stop at 500 files, 5 MB per file, 20 MB in total and 20,000 folder entries searched (each skip is
 reported). Inline `source` is capped at 5 MB, and `POST /api/import` bodies at 10 MB (413). `helm` runs `helm template <release> <chart>
 --skip-tests [--values f]… [--namespace ns]` on a local chart folder or `.tgz` (never a repository; release defaults to the
 chart's name) with a 30 s timeout, `HELM_NO_PLUGINS=1` and output capped at 20 MB, and feeds the output to `importKubernetes`.
 Values files must be `.yaml|.yml|.json`, and a chart folder with a symlink pointing outside it is refused (helm follows links,
-so a template could print the linked file); the binary is `$FLOWDRAFT_HELM` or `helm` on
+so a template could print the linked file); the binary is `$DIAGRAMMAR_HELM` or `helm` on
 `PATH`, and without one the error says to install helm or import rendered YAML as `kubernetes`. The CLI's
-`flowdraft import <from> <path|-> [-o file.fd | --name n --dir ws]` shares this code (`src/importing.ts`). Resources: `flowdraft://syntax`,
-`flowdraft://diagrams/{+name}`. Prompt: `draw_diagram`.
+`diagrammar import <from> <path|-> [-o file.dg | --name n --dir ws]` shares this code (`src/importing.ts`). Resources: `diagrammar://syntax`,
+`diagrammar://diagrams/{+name}`. Prompt: `draw_diagram`.
 Icons: `logos`, `lucide`, `simple-icons` and `mdi` Iconify sets. PNGs use bundled Inter fonts so text
 renders on machines with no fonts installed.
 
 ## Editor (apps/web)
-- Left: file tree of the workspace (new, rename, delete, templates). Center: CodeMirror with FlowDraft
+- Left: file tree of the workspace (new, rename, delete, templates). Center: CodeMirror with Diagrammar
   highlighting, inline diagnostics, autocomplete (attribute names/values, shapes, colors, node ids, icons).
   Right: live preview, re-rendered on every keystroke (layout runs in the browser via core).
 - Canvas editing: select (click), drag to move (pins position), double-click to rename, connect handle to
   draw an edge, Delete key to remove, toolbar to add shapes, auto-layout (unpin all), zoom/fit, themes.
+- Appearance: the canvas follows the app's light/dark mode. A diagram with no `theme` directive (core's
+  `diagram.themeSet` unset) is drawn in `dark` in dark mode and `default` in light mode — on the canvas, in history
+  previews, template thumbnails and the import preview. Exports (editor and server) use the diagram's own theme, so
+  `default` unless it names one. The theme menu's "Auto" removes the directive; "Light" writes `theme default`.
   Dragging nodes or groups onto another group (highlighted while dragging) or out of theirs writes
   `update_node {group}` / `update_group {parent}`; the drop position is pinned when the layout is hand-placed
   (every other node pinned), otherwise auto-layout places them in their new group.
@@ -158,11 +173,11 @@ renders on machines with no fonts installed.
 - Export menu: SVG, PNG, draw.io, Excalidraw, Mermaid (core's exporters, icons from the editor's icon cache),
   copy source, copy SVG.
 - Import dialog (sidebar, top bar, or drop a file anywhere): Mermaid, draw.io (page picker), DOT, Kubernetes or
-  Compose YAML (detected by name and content), Terraform (several files or a dropped folder), `.fd`. Runs core's
-  importers in the browser, so it works with `flowdraft serve` and in browser-only mode; previews the result
+  Compose YAML (detected by name and content), Terraform (several files or a dropped folder), `.dg`. Runs core's
+  importers in the browser, so it works with `diagrammar serve` and in browser-only mode; previews the result
   live with the importer's warnings, then creates the diagram through the backend.
-- Built by `pnpm -r build` before the CLI (the CLI has a workspace devDependency on `@flowdraft/web`, so
+- Built by `pnpm -r build` before the CLI (the CLI has a workspace devDependency on `@diagrammar/web`, so
   the order is core → web → cli); the CLI's build copies `apps/web/dist` to `dist/web`. In the monorepo
   the server serves whichever of the two is newer.
-- `pnpm --filter @flowdraft/web e2e` runs a Playwright smoke test against the real `flowdraft serve` and
+- `pnpm --filter @diagrammar/web e2e` runs a Playwright smoke test against the real `diagrammar serve` and
   an MCP client (after `pnpm -r build`; needs Chrome).

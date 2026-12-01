@@ -12,5 +12,5 @@ if (existsSync(join(src, 'index.html'))) {
   cpSync(src, dst, { recursive: true });
   console.log(`Copied the editor from ${src} to ${dst}`);
 } else {
-  console.log('No built editor at apps/web/dist; the server will show its fallback page (build @flowdraft/web to include it).');
+  console.log('No built editor at apps/web/dist; the server will show its fallback page (build @diagrammar/web to include it).');
 }

@@ -8,6 +8,6 @@ export default defineConfig({
   dts: { entry: { index: 'src/index.ts' } },
   clean: true,
   sourcemap: true,
-  // Resolve @flowdraft/core from its built package at runtime, not through the tsconfig path alias.
-  external: ['@flowdraft/core'],
+  // Resolve @diagrammar/core from its built package at runtime, not through the tsconfig path alias.
+  external: ['@diagrammar/core'],
 });

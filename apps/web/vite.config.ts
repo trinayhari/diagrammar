@@ -3,9 +3,9 @@ import react from '@vitejs/plugin-react';
 import type { ProxyOptions } from 'vite';
 import { defineConfig } from 'vitest/config';
 
-const API = process.env.FLOWDRAFT_API ?? 'http://127.0.0.1:5178';
+const API = process.env.DIAGRAMMAR_API ?? 'http://127.0.0.1:5178';
 
-/** When `flowdraft serve` isn't running, answer 503 quietly; the editor then falls back to browser storage. */
+/** When `diagrammar serve` isn't running, answer 503 quietly; the editor then falls back to browser storage. */
 const quietProxy: ProxyOptions = {
   target: API,
   changeOrigin: true,
@@ -13,7 +13,7 @@ const quietProxy: ProxyOptions = {
     proxy.on('error', (_err, _req, res) => {
       if ('writeHead' in res && !res.headersSent) {
         res.writeHead(503, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ error: 'flowdraft serve is not running', hint: 'Start it with `npx flowdraft serve`, or keep editing in browser-only mode.' }));
+        res.end(JSON.stringify({ error: 'diagrammar serve is not running', hint: 'Start it with `npx diagrammar serve`, or keep editing in browser-only mode.' }));
       }
     });
   },
@@ -23,7 +23,7 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     // Use core's sources directly so the editor never needs core built first (and picks up new exports at once).
-    alias: { '@flowdraft/core': fileURLToPath(new URL('../../packages/core/src/index.ts', import.meta.url)) },
+    alias: { '@diagrammar/core': fileURLToPath(new URL('../../packages/core/src/index.ts', import.meta.url)) },
   },
   server: {
     port: 5173,

@@ -1,4 +1,4 @@
-import { parse } from '@flowdraft/core';
+import { parse } from '@diagrammar/core';
 import { describe, expect, it } from 'vitest';
 import { changedElements, diagramTitle, elementsAtLine, elementsAtPos, lineOf, pruneSelection, summarizeChange } from '../src/lib/model';
 

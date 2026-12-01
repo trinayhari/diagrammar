@@ -1,4 +1,4 @@
-/** FlowDraft syntax highlighting for CodeMirror 6 (a StreamLanguage tokenizer). */
+/** Diagrammar syntax highlighting for CodeMirror 6 (a StreamLanguage tokenizer). */
 import { HighlightStyle, StreamLanguage, syntaxHighlighting, type StringStream } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
 
@@ -29,8 +29,8 @@ function startLine(state: State, stream: StringStream) {
   state.isEdge = /(<\.\.>|<->|<=>|\.\.>|<\.\.|->|<-|--|\.\.|=>|==)/.test(head);
 }
 
-export const flowdraftLanguage = StreamLanguage.define<State>({
-  name: 'flowdraft',
+export const diagrammarLanguage = StreamLanguage.define<State>({
+  name: 'diagrammar',
   startState: () => ({ inLayout: false, inAttrs: false, expectValue: false, inLabel: false, directive: null, isGroup: false, isEdge: false, first: true }),
   copyState: (s) => ({ ...s }),
   token(stream, state) {
@@ -154,7 +154,7 @@ export const flowdraftLanguage = StreamLanguage.define<State>({
   tokenTable: { labelName: t.labelName, color: t.color, brace: t.brace, squareBracket: t.squareBracket },
 });
 
-export const flowdraftHighlight = HighlightStyle.define([
+export const diagrammarHighlight = HighlightStyle.define([
   { tag: t.comment, color: 'var(--syn-comment)', fontStyle: 'italic' },
   { tag: t.keyword, color: 'var(--syn-keyword)', fontWeight: '600' },
   { tag: t.operator, color: 'var(--syn-operator)', fontWeight: '600' },
@@ -170,4 +170,4 @@ export const flowdraftHighlight = HighlightStyle.define([
   { tag: t.invalid, color: 'var(--syn-invalid)' },
 ]);
 
-export const flowdraft = () => [flowdraftLanguage, syntaxHighlighting(flowdraftHighlight)];
+export const diagrammar = () => [diagrammarLanguage, syntaxHighlighting(diagrammarHighlight)];

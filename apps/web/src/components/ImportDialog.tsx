@@ -1,4 +1,4 @@
-import type { SourceFile } from '@flowdraft/core';
+import type { SourceFile } from '@diagrammar/core';
 import { AlertTriangle, FileText, Import, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { parseCached } from '../lib/engine';
@@ -16,7 +16,7 @@ interface Converted {
 /**
  * Import Mermaid, draw.io, DOT, Kubernetes, Compose or Terraform: paste text or pick/drop files, the format is
  * detected (with an override), and the converted diagram is previewed live with the importer's notes.
- * Conversion runs in the browser with core, so it works with `flowdraft serve` and in browser-only mode.
+ * Conversion runs in the browser with core, so it works with `diagrammar serve` and in browser-only mode.
  */
 export function ImportDialog(props: {
   existing: string[];
@@ -109,14 +109,14 @@ export function ImportDialog(props: {
   return (
     <Dialog
       title="Import diagram"
-      description="Mermaid, draw.io, Graphviz DOT, Kubernetes manifests, Docker Compose or Terraform, converted to FlowDraft in your browser."
+      description="Mermaid, draw.io, Graphviz DOT, Kubernetes manifests, Docker Compose or Terraform, converted to Diagrammar in your browser."
       onClose={props.onClose}
       width={980}
       className="import-dialog"
       footer={
         <>
           <span className="foot-note">
-            Saved as <code>{finalName}.fd</code>
+            Saved as <code>{finalName}.dg</code>
           </span>
           <Button variant="ghost" onClick={props.onClose}>
             Cancel
@@ -245,7 +245,7 @@ export function ImportDialog(props: {
                 {!input.length ? (
                   <>
                     <Upload size={26} strokeWidth={1.25} />
-                    <span>Paste text, choose files, or drop them anywhere in FlowDraft</span>
+                    <span>Paste text, choose files, or drop them anywhere in Diagrammar</span>
                   </>
                 ) : stale ? (
                   <div className="thumb-loading" />
@@ -267,7 +267,7 @@ export function ImportDialog(props: {
           )}
           {out?.source && (
             <details className="import-code">
-              <summary>FlowDraft source ({out.source.split('\n').length} lines)</summary>
+              <summary>Diagrammar source ({out.source.split('\n').length} lines)</summary>
               <pre>
                 <code>{out.source}</code>
               </pre>

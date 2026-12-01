@@ -1,4 +1,4 @@
-import { parse } from '@flowdraft/core';
+import { parse } from '@diagrammar/core';
 import { describe, expect, it } from 'vitest';
 import { currentNode, cycleNode, focusedControlOwnsKey, nearestInDirection, nearestTo } from '../src/lib/keynav';
 

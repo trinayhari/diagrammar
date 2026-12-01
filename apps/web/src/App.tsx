@@ -1,4 +1,4 @@
-import { THEME_DEFS, parse, renderSvg, type EditOp, type Layout, type Point, type Shape, type SourceFile } from '@flowdraft/core';
+import { THEME_DEFS, parse, renderSvg, type EditOp, type Layout, type Point, type Shape, type SourceFile } from '@diagrammar/core';
 import { Import, MousePointerClick } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, type CanvasHandle } from './components/Canvas';
@@ -16,7 +16,7 @@ import { Button, cx, useCopy, useToast } from './components/ui';
 import { detectBackend, NotFoundError, type Backend, type DiagramMeta } from './lib/backend';
 import { addGroupOps, addNodeOps, commitMove, deleteOps, draggedNodes, duplicateOps, tryApply } from './lib/canvasOps';
 import { diffLines, merge3 } from './lib/diff';
-import { IconCache, LayoutEngine, parseCached, svgFor, viewDiagnostics, type View } from './lib/engine';
+import { IconCache, LayoutEngine, parseCached, displayTheme, svgFor, viewDiagnostics, type View } from './lib/engine';
 import { INTEROP_EXPORTS, download, exportFileName, exportInterop, svgToPng } from './lib/exporters';
 import { changedElements, elementsAtPos, lineOf, parseRefKey, pruneSelection, refKey, sameSelection, type Selection } from './lib/model';
 import { dragHasFiles, filesFromDrop } from './lib/importers';
@@ -67,7 +67,7 @@ function nameFromPath(path = location.pathname): string | null {
     .split('/')
     .map((s) => decodeURIComponent(s))
     .join('/')
-    .replace(/\.fd$/, '');
+    .replace(/\.(dg|fd)$/, '');
 }
 const pathFor = (name: string) => `/d/${name.split('/').map(encodeURIComponent).join('/')}${location.search}`;
 
@@ -87,10 +87,10 @@ export function App() {
   const [selection, setSelection] = useState<Selection>([]);
   const selRef = useRef<Selection>([]);
   const [flash, setFlash] = useState<{ keys: Selection; seq: number }>({ keys: [], seq: 0 });
-  const [mode, setMode] = useLocalState<LayoutMode>('flowdraft:mode', 'split');
-  const [sidebarOpen, setSidebarOpen] = useLocalState('flowdraft:sidebar', true);
-  const [split, setSplit] = useLocalState('flowdraft:split', 0.42);
-  const [appearance, setAppearance] = useLocalState<Appearance>('flowdraft:appearance', 'system');
+  const [mode, setMode] = useLocalState<LayoutMode>('diagrammar:mode', 'split');
+  const [sidebarOpen, setSidebarOpen] = useLocalState('diagrammar:sidebar', true);
+  const [split, setSplit] = useLocalState('diagrammar:split', 0.42);
+  const [appearance, setAppearance] = useLocalState<Appearance>('diagrammar:appearance', 'system');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [preview, setPreview] = useState<HistoryPreview | null>(null);
   const [previewView, setPreviewView] = useState<View | null>(null);
@@ -120,10 +120,14 @@ export function App() {
   const name = snap?.name ?? null;
 
   // --- Appearance -----------------------------------------------------------------------------
+  // The canvas follows it: diagrams without a `theme` directive are drawn dark in dark mode (see displayTheme).
+  const [appDark, setAppDark] = useState(() => document.documentElement.dataset.appearance === 'dark');
   useEffect(() => {
     const mq = matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
-      document.documentElement.dataset.appearance = appearance === 'system' ? (mq.matches ? 'dark' : 'light') : appearance;
+      const resolved = appearance === 'system' ? (mq.matches ? 'dark' : 'light') : appearance;
+      document.documentElement.dataset.appearance = resolved;
+      setAppDark(resolved === 'dark');
     };
     apply();
     mq.addEventListener('change', apply);
@@ -160,14 +164,14 @@ export function App() {
     [engine, commitView],
   );
 
-  const svg = useMemo(() => (view ? svgFor(view, icons, { background: false }) : ''), [view, icons, iconTick]);
+  const svg = useMemo(() => (view ? svgFor(view, icons, { background: false, theme: displayTheme(view.diagram, appDark) }) : ''), [view, icons, iconTick, appDark]);
   const diagnostics = useMemo(() => (view ? viewDiagnostics(view.diagram, icons) : []), [view, icons, iconTick]);
   useEffect(() => code.current?.setDiagnostics(diagnostics), [diagnostics]);
 
   const renderLayout = useCallback((layout: Layout) => {
     const v = viewRef.current;
-    return v ? renderSvg(v.diagram, layout, { icons: icons.resolver, background: false }) : '';
-  }, [icons]);
+    return v ? renderSvg(v.diagram, layout, { icons: icons.resolver, background: false, theme: displayTheme(v.diagram, appDark) }) : '';
+  }, [icons, appDark]);
 
   // History preview renders separately (read-only).
   useEffect(() => {
@@ -181,7 +185,10 @@ export function App() {
       alive = false;
     };
   }, [preview, engine, icons]);
-  const previewSvg = useMemo(() => (previewView ? svgFor(previewView, icons, { background: false }) : ''), [previewView, icons, iconTick]);
+  const previewSvg = useMemo(
+    () => (previewView ? svgFor(previewView, icons, { background: false, theme: displayTheme(previewView.diagram, appDark) }) : ''),
+    [previewView, icons, iconTick, appDark],
+  );
 
   // --- Source changes -------------------------------------------------------------------------
   const refreshUndo = () => setUndoFlags({ canUndo: undo.current.canUndo, canRedo: undo.current.canRedo });
@@ -366,7 +373,7 @@ export function App() {
       setPreview(null);
       setView(null);
       try {
-        localStorage.setItem('flowdraft:last', doc.name);
+        localStorage.setItem('diagrammar:last', doc.name);
       } catch {
         /* ignore */
       }
@@ -375,7 +382,7 @@ export function App() {
         if (location.pathname + location.search !== url) (opts.replace ? history.replaceState : history.pushState).call(history, null, '', url);
       }
       applySource(doc.source, 'load');
-      document.title = `${doc.name} · FlowDraft`;
+      document.title = `${doc.name} · Diagrammar`;
       // Changes made while the icons loaded went to no session; catch up on them.
       void s.resync();
       return true;
@@ -386,7 +393,7 @@ export function App() {
   const openFallback = useCallback(
     async (list: DiagramMeta[], replace = true) => {
       const b = backendRef.current!;
-      const last = localStorage.getItem('flowdraft:last');
+      const last = localStorage.getItem('diagrammar:last');
       if (last && list.some((d) => d.name === last)) return openDiagram(last, { replace });
       if (list.length) {
         const recent = [...list].sort((a, c) => new Date(c.updatedAt).getTime() - new Date(a.updatedAt).getTime())[0];
@@ -472,8 +479,8 @@ export function App() {
         s.name = finalName;
         setSnap(s.snapshot());
         history.replaceState(null, '', pathFor(finalName));
-        localStorage.setItem('flowdraft:last', finalName);
-        document.title = `${finalName} · FlowDraft`;
+        localStorage.setItem('diagrammar:last', finalName);
+        document.title = `${finalName} · Diagrammar`;
       }
       await refreshList();
       toast({ message: `Renamed to ${finalName}`, kind: 'success' });
@@ -517,7 +524,7 @@ export function App() {
       if (isCurrent) await openFallback(list);
       toast({
         message: `Deleted ${target}`,
-        hint: b.info.kind === 'api' ? 'Its history is kept in .flowdraft/history.' : undefined,
+        hint: b.info.kind === 'api' ? 'Its history is kept in .diagrammar/history.' : undefined,
         kind: 'info',
         action: kept !== null ? { label: 'Undo', run: () => void createDiagram(target, kept).catch((e) => toast({ message: (e as Error).message, kind: 'error' })) } : undefined,
       });
@@ -583,8 +590,9 @@ export function App() {
 
   const setDirective = (key: 'theme' | 'direction', value: string) => {
     if (!viewRef.current) return;
-    // The default value is written by leaving the directive out, which keeps the source minimal.
-    const isDefault = (key === 'theme' && value === 'default') || (key === 'direction' && value === 'right');
+    // The default value is written by leaving the directive out, which keeps the source minimal. A theme of
+    // "auto" is no directive (drawn in the app's appearance); "default" is written out, so it stays light.
+    const isDefault = (key === 'theme' && value === 'auto') || (key === 'direction' && value === 'right');
     applyOps([{ op: 'set', key, value: isDefault ? null : value }]);
   };
 
@@ -762,7 +770,7 @@ export function App() {
 
   // --- Render ---------------------------------------------------------------------------------
   const shownView = preview ? previewView : view;
-  const theme = shownView ? (THEME_DEFS[shownView.diagram.theme] ?? THEME_DEFS.default) : THEME_DEFS.default;
+  const theme = THEME_DEFS[shownView ? displayTheme(shownView.diagram, appDark) : appDark ? 'dark' : 'default'] ?? THEME_DEFS.default;
   const searchIcons = useCallback((q: string) => backendRef.current?.icons.search(q, 60) ?? Promise.resolve([]), []);
   const completionDeps = useMemo(
     () => ({
@@ -792,7 +800,7 @@ export function App() {
           setMode(m);
           if (m !== 'code') setTimeout(() => canvas.current?.fit(), 30);
         }}
-        theme={view?.diagram.theme ?? 'default'}
+        theme={view?.diagram.themeSet ? view.diagram.theme : 'auto'}
         onTheme={(t) => setDirective('theme', t)}
         onExport={doExport}
         historyOpen={historyOpen}
@@ -941,7 +949,7 @@ export function App() {
           renderPreview={async (src) => {
             const v = await engine.view(src);
             await Promise.race([icons.ensure(icons.needed(v.diagram)), sleep(1500)]);
-            return svgFor(v, icons, { background: true, padding: 12 });
+            return svgFor(v, icons, { background: true, padding: 12, theme: displayTheme(v.diagram, appDark) });
           }}
           onCreate={createDiagram}
           onImport={() => setDialog({ kind: 'import' })}
@@ -956,7 +964,7 @@ export function App() {
           renderPreview={async (src) => {
             const v = await engine.view(src);
             await Promise.race([icons.ensure(icons.needed(v.diagram)), sleep(1500)]);
-            return svgFor(v, icons, { background: true, padding: 12 });
+            return svgFor(v, icons, { background: true, padding: 12, theme: displayTheme(v.diagram, appDark) });
           }}
           onCreate={async (n, src) => {
             await createDiagram(n, src);
@@ -970,7 +978,7 @@ export function App() {
           <div>
             <Import size={26} />
             Drop to import
-            <span>Mermaid, draw.io, DOT, Kubernetes, Compose, Terraform or .fd</span>
+            <span>Mermaid, draw.io, DOT, Kubernetes, Compose, Terraform or .dg</span>
           </div>
         </div>
       )}
@@ -983,8 +991,8 @@ export function App() {
             <>
               {backend?.info.kind === 'api' ? (
                 <>
-                  <code>{dialog.name}.fd</code> will be deleted from the workspace folder. You can restore it from history: its snapshots stay in{' '}
-                  <code>.flowdraft/history</code>.
+                  <code>{dialog.name}.dg</code> will be deleted from the workspace folder. You can restore it from history: its snapshots stay in{' '}
+                  <code>.diagrammar/history</code>.
                 </>
               ) : (
                 <>

@@ -1,15 +1,15 @@
 ---
 name: diagramming
-description: Draw and edit diagrams (architecture, infrastructure, flowcharts, data flows, org charts) with the FlowDraft MCP server, so they render cleanly and stay editable by people in the FlowDraft editor. Use whenever a task asks for a diagram, a picture of a system, or a visual explanation of how parts connect.
+description: Draw and edit diagrams (architecture, infrastructure, flowcharts, data flows, org charts) with the Diagrammar MCP server, so they render cleanly and stay editable by people in the Diagrammar editor. Use whenever a task asks for a diagram, a picture of a system, or a visual explanation of how parts connect.
 ---
 
-# Diagramming with FlowDraft
+# Diagramming with Diagrammar
 
-FlowDraft diagrams are short text files (`.fd`) that render to clean, auto-laid-out diagrams. People
-open the same files in the FlowDraft editor (code on the left, live diagram on the right) and can
+Diagrammar diagrams are short text files (`.dg`) that render to clean, auto-laid-out diagrams. People
+open the same files in the Diagrammar editor (code on the left, live diagram on the right) and can
 drag, rename and restyle what you made. Write diagrams so a person can keep editing them.
 
-## Tools (FlowDraft MCP server)
+## Tools (Diagrammar MCP server)
 | Tool | Use it to |
 |---|---|
 | `diagram_syntax` | Read the language (do this once per session before your first diagram). `example: "aws-serverless"` returns a full example. |
@@ -20,6 +20,7 @@ drag, rename and restyle what you made. Write diagrams so a person can keep edit
 | `read_diagram` | Read a diagram's current source before editing it — a person may have changed it. |
 | `update_diagram` | Replace the whole source (only for rewrites; pass `baseVersion` from `read_diagram`). |
 | `render_diagram`, `export_diagram` | Look at a diagram, or write SVG/PNG/draw.io/Mermaid/Excalidraw files into the repo. |
+| `list_diagrams`, `diagram_history`, `restore_version`, `delete_diagram` | Find diagrams; see who changed what (`user`, `agent`, `external`) and bring back an earlier version. Deleting keeps history. |
 
 ## Workflow
 1. Plan the diagram first: the audience, the 5–25 things that matter, the boundaries (groups), and the
@@ -47,7 +48,7 @@ another diagram tool, import it instead of retyping it, then edit the result int
    file per diagram.
 4. To hand the diagram to another tool, `export_diagram` to `.drawio`, `.mmd` or `.excalidraw`.
 
-## Writing good FlowDraft
+## Writing good Diagrammar
 ```
 title "Checkout"
 direction right
@@ -74,4 +75,8 @@ fn ..> stripe: charge (async)
 - `direction right` for request flows and pipelines, `down` for hierarchies and step-by-step flowcharts.
 - Dashed `..>` for async/optional flows, thick `=>` for the main path.
 - Never edit or delete the `layout { }` block unless asked: it holds positions a person dragged into place.
-- After a person has edited a diagram, always `read_diagram` first and use `edit_diagram`.
+- After a person has edited a diagram, always `read_diagram` first and use `edit_diagram`. If a write reports a
+  conflict, read the current source and redo your change on top of it; never overwrite the person's version.
+- Leave out `theme` unless the user wants one: the editor then follows their light/dark mode, and exports are light.
+- Files are `.dg` (older workspaces may still have `.fd` files, which work the same); diagram names are paths
+  without the extension (`payments/checkout`).

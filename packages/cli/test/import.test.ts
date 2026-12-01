@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { parse } from '@flowdraft/core';
+import { parse } from '@diagrammar/core';
 import { createApp } from '../src/http.js';
 import { defaultReadRoots, findHelm, readImportPath, splitHelmOutput, suggestName } from '../src/importing.js';
 import { createMcpServer } from '../src/mcp.js';
@@ -170,7 +170,7 @@ describe('import_diagram', () => {
     expect(r.text).toMatch(/for from: "helm" only/);
   });
 
-  it('only reads files of the format and never FlowDraft\'s history folder', async () => {
+  it('only reads files of the format and never Diagrammar\'s history folder', async () => {
     await writeFile(join(dir, '.env'), 'SECRET=1');
     await writeFile(join(dir, 'id_rsa'), 'KEY');
     await writeFile(join(dir, 'notes.txt'), 'x');
@@ -189,14 +189,19 @@ describe('import_diagram', () => {
     expect(r.text).not.toContain('KEY');
 
     await call('import_diagram', { from: 'mermaid', source: 'flowchart LR\n  a --> b', name: 'hist' });
-    r = await call('import_diagram', { from: 'kubernetes', path: 'diagrams/.flowdraft', name: 'x' });
+    r = await call('import_diagram', { from: 'kubernetes', path: 'diagrams/.diagrammar', name: 'x' });
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/history folder/);
-    r = await call('import_diagram', { from: 'kubernetes', path: 'diagrams/../diagrams/.flowdraft/history/hist', name: 'x' });
+    r = await call('import_diagram', { from: 'kubernetes', path: 'diagrams/../diagrams/.diagrammar/history/hist', name: 'x' });
     expect(r.text).toMatch(/history folder/);
     // through a symlink too
-    await symlink(join(dir, 'diagrams', '.flowdraft'), join(dir, 'sneaky'));
+    await symlink(join(dir, 'diagrams', '.diagrammar'), join(dir, 'sneaky'));
     r = await call('import_diagram', { from: 'kubernetes', path: 'sneaky', name: 'x' });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/history folder/);
+    // and the pre-rename .flowdraft folder
+    await mkdir(join(dir, 'diagrams', '.flowdraft', 'history'), { recursive: true });
+    r = await call('import_diagram', { from: 'kubernetes', path: 'diagrams/.flowdraft/history', name: 'x' });
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/history folder/);
   });
@@ -372,18 +377,18 @@ spec:
 }
 
 const localHelm = join(homedir(), '.local', 'bin', 'helm');
-const helmBin = process.env.FLOWDRAFT_HELM || (await findHelm()) || (existsSync(localHelm) ? localHelm : undefined);
+const helmBin = process.env.DIAGRAMMAR_HELM || (await findHelm()) || (existsSync(localHelm) ? localHelm : undefined);
 
 describe('import_diagram from: helm', () => {
-  const envHelm = process.env.FLOWDRAFT_HELM;
+  const envHelm = process.env.DIAGRAMMAR_HELM;
   afterEach(() => {
-    if (envHelm === undefined) delete process.env.FLOWDRAFT_HELM;
-    else process.env.FLOWDRAFT_HELM = envHelm;
+    if (envHelm === undefined) delete process.env.DIAGRAMMAR_HELM;
+    else process.env.DIAGRAMMAR_HELM = envHelm;
   });
 
   it('says how to proceed when helm is not installed', async () => {
     await writeChart(join(dir, 'chart-nohelm'));
-    process.env.FLOWDRAFT_HELM = join(dir, 'no-such-helm');
+    process.env.DIAGRAMMAR_HELM = join(dir, 'no-such-helm');
     const r = await call('import_diagram', { from: 'helm', path: 'chart-nohelm', name: 'h' });
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/helm command, and it isn't installed/);
@@ -401,7 +406,7 @@ describe('import_diagram from: helm', () => {
     // A stand-in helm that prints its plugin setting and arguments as a ConfigMap.
     const fake = join(dir, 'fake-helm.sh');
     await writeFile(fake, '#!/bin/sh\necho "# Source: c/templates/x.yaml"\necho "apiVersion: v1"\necho "kind: ConfigMap"\necho "metadata:"\necho "  name: plugins-off-$HELM_NO_PLUGINS"\n', { mode: 0o755 });
-    process.env.FLOWDRAFT_HELM = fake;
+    process.env.DIAGRAMMAR_HELM = fake;
     await writeChart(join(dir, 'chart-fake'));
     let r = await call('import_diagram', { from: 'helm', path: 'chart-fake', name: 'fake' });
     expect(r.isError).toBe(false);
@@ -413,7 +418,7 @@ describe('import_diagram from: helm', () => {
   });
 
   it('refuses a chart with a symlink that leaves it (helm would render the linked file)', async () => {
-    process.env.FLOWDRAFT_HELM = helmBin ?? join(dir, 'fake-helm.sh');
+    process.env.DIAGRAMMAR_HELM = helmBin ?? join(dir, 'fake-helm.sh');
     await writeChart(join(dir, 'chart-link'));
     await writeFile(join(dir, 'secret.txt'), 'TOPSECRET');
     await mkdir(join(dir, 'chart-link', 'files'), { recursive: true });
@@ -427,7 +432,7 @@ describe('import_diagram from: helm', () => {
   });
 
   it.skipIf(!helmBin)('renders a chart with helm template, values and a release name', async () => {
-    process.env.FLOWDRAFT_HELM = helmBin!;
+    process.env.DIAGRAMMAR_HELM = helmBin!;
     await writeChart(join(dir, 'chart'));
     let r = await call('import_diagram', {
       from: 'helm',

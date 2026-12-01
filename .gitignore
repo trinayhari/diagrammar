@@ -4,6 +4,6 @@ coverage
 *.log
 .DS_Store
 /diagrams
-.flowdraft
+.diagrammar
 test-results
 playwright-report

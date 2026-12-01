@@ -51,7 +51,7 @@ export function Sidebar(props: SidebarProps) {
   const [q, setQ] = useState('');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
     try {
-      return JSON.parse(localStorage.getItem('flowdraft:collapsed') ?? '{}');
+      return JSON.parse(localStorage.getItem('diagrammar:collapsed') ?? '{}');
     } catch {
       return {};
     }
@@ -60,7 +60,7 @@ export function Sidebar(props: SidebarProps) {
   const toggle = (name: string) => {
     const next = { ...collapsed, [name]: !collapsed[name] };
     setCollapsed(next);
-    localStorage.setItem('flowdraft:collapsed', JSON.stringify(next));
+    localStorage.setItem('diagrammar:collapsed', JSON.stringify(next));
   };
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -178,7 +178,7 @@ export function Sidebar(props: SidebarProps) {
         <ul>{tree.map((n) => row(n, 0))}</ul>
         {!tree.length && <div className="tree-empty">{q ? 'No matching diagrams' : 'No diagrams yet'}</div>}
       </nav>
-      <div className="sidebar-foot" title={props.info?.kind === 'api' ? `Workspace folder: ${props.info.dir ?? ''}` : 'Diagrams are stored in this browser (localStorage). Run `npx flowdraft serve` to edit a folder of .fd files with agents.'}>
+      <div className="sidebar-foot" title={props.info?.kind === 'api' ? `Workspace folder: ${props.info.dir ?? ''}` : 'Diagrams are stored in this browser (localStorage). Run `npx diagrammar serve` to edit a folder of .dg files with agents.'}>
         {props.info?.kind === 'api' ? <Server size={13} /> : <HardDrive size={13} />}
         <span className="ellipsis">{props.info?.kind === 'api' ? (props.info.dir ?? 'Workspace') : 'Browser storage'}</span>
         <span className={cx('conn-dot', props.connected ? 'on' : 'off')} title={props.connected ? 'Live updates connected' : 'Reconnecting…'} />

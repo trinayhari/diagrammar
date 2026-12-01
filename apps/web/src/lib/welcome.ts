@@ -2,12 +2,12 @@
  * The first-run diagram: a tour of the language, written in the language. Its layout block is hand-placed
  * (a compact two-row picture that fits the preview pane at ~100%) and doubles as the example of pinning.
  */
-export const WELCOME_SOURCE = `# Welcome to FlowDraft: diagrams as code.
+export const WELCOME_SOURCE = `# Welcome to Diagrammar: diagrams as code.
 # Edit this text and the diagram follows.
 # Drag, double-click or connect in the diagram
 # and this text follows.
 
-title "Welcome to FlowDraft"
+title "Welcome to Diagrammar"
 direction right
 
 # Nodes: id, then ": label", then [attributes]
@@ -20,7 +20,7 @@ group editor "This editor" [color: blue] {
   canvas: Canvas [icon: lucide:mouse-pointer-2]
 }
 
-file: welcome.fd [shape: document, color: amber]
+file: welcome.dg [shape: document, color: amber]
 out: SVG · PNG [shape: stadium, color: green]
 
 # Edges: ->  ..> dashed  => thick  <-> both ways

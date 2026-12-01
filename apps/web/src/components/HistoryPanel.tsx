@@ -122,7 +122,7 @@ export function HistoryPanel(props: {
         })}
       </div>
       <div className="panel-foot">
-        <Clock size={12} /> {props.backend.info.kind === 'local' ? 'Last 50 versions, kept in this browser' : 'Snapshots from .flowdraft/history'}
+        <Clock size={12} /> {props.backend.info.kind === 'local' ? 'Last 50 versions, kept in this browser' : 'Snapshots from .diagrammar/history'}
       </div>
     </aside>
   );
