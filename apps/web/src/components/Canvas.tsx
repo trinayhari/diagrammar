@@ -57,7 +57,7 @@ export interface CanvasProps {
 type Gesture =
   | { kind: 'pan'; start: Point; vp: Viewport }
   | { kind: 'drag'; startClient: Point; starts: Record<string, Point>; moved: boolean; key: string; additive: boolean }
-  | { kind: 'connect'; from: string; start: Point; cur: Point; target: string | null }
+  | { kind: 'connect'; from: string; start: Point; cur: Point; target: string | null; overUi?: boolean }
   | { kind: 'marquee'; start: Point; cur: Point; additive: boolean; base: Selection }
   | null;
 
@@ -314,20 +314,30 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
     return () => ro.disconnect();
   }, [fit]);
 
-  // Space to pan.
+  // Space to pan; Escape cancels a drag, connection or box selection in progress.
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
+      if (e.key === 'Escape' && gRef.current) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        cancelAnimationFrame(raf.current);
+        gRef.current = null;
+        setGesture(null);
+        setDrag(null);
+        restoreRef.current();
+        return;
+      }
       if (e.code === 'Space' && !e.repeat && !t.closest('.cm-editor, input, textarea, [contenteditable]')) {
         setSpace(true);
         e.preventDefault();
       }
     };
     const up = (e: KeyboardEvent) => e.code === 'Space' && setSpace(false);
-    window.addEventListener('keydown', down);
+    window.addEventListener('keydown', down, true);
     window.addEventListener('keyup', up);
     return () => {
-      window.removeEventListener('keydown', down);
+      window.removeEventListener('keydown', down, true);
       window.removeEventListener('keyup', up);
     };
   }, []);
@@ -400,6 +410,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
     patched.current = { nodes: new Set(), groups: new Set(), edges: new Set() };
     if (svgHost.current) svgHost.current.innerHTML = propsRef.current.svg;
   }, []);
+
+  const restoreRef = useRef(restoreSvg);
+  restoreRef.current = restoreSvg;
 
   // A new SVG from React replaces the whole content, patched elements included.
   useLayoutEffect(() => {
@@ -489,9 +502,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       renderDrag(movedPositions(g.starts, dx, dy, e.altKey ? 0 : 1));
     } else if (g.kind === 'connect') {
       const under = document.elementFromPoint(e.clientX, e.clientY);
-      let target = hitKey(under);
+      // Over the inspector or the toolbars, a drop means nothing (it must not add a node hidden under them).
+      const overUi = !!under?.closest('.canvas-ui');
+      let target = overUi ? null : hitKey(under);
       if (target && (target.startsWith('edge:') || target === `node:${g.from}`)) target = null;
-      const next = { ...g, cur: world, target };
+      const next = { ...g, cur: world, target, overUi };
       setGestureBoth(next);
     } else if (g.kind === 'marquee') {
       setGestureBoth({ ...g, cur: world });
@@ -536,7 +551,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
         const ops = connectOps(view.diagram, g.from, to);
         const n = view.diagram.edges.filter((x) => x.from === g.from && x.to === to).length;
         if (ops.length) props.onApply(ops, { select: [`edge:${g.from}->${to}${n ? `#${n + 1}` : ''}`] });
-      } else if (Math.hypot(world.x - g.start.x, world.y - g.start.y) * vpRef.current.s > 40) {
+      } else if (!g.overUi && Math.hypot(world.x - g.start.x, world.y - g.start.y) * vpRef.current.s > 40) {
         const { ops, id } = connectToNewNodeOps(view.diagram, g.from, world);
         props.onApply(ops, { select: [`node:${id}`], editLabel: `node:${id}` });
       }
@@ -644,6 +659,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       className={cx('canvas', readOnly && 'read-only', hover && 'hovering')}
       ref={el}
       tabIndex={0}
+      role="application"
+      aria-roledescription="diagram canvas"
+      aria-label="Diagram. Click to select, drag to move, double-click to rename or add, Delete to remove, arrow keys to nudge. Moving the cursor in the code selects its element here."
       data-testid="canvas"
       style={{
         backgroundColor: props.background,

@@ -2161,3 +2161,11 @@ body.resizing .splitter {
 .sidebar {
   overflow: hidden;
 }
+
+/* Keyboard focus on the canvas (it has outline: none for mouse users) and the dialog container itself. */
+.canvas:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.dialog:focus {
+  outline: none;
+}

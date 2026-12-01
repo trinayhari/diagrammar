@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
@@ -133,27 +133,65 @@ export function MenuLabel({ children }: { children: ReactNode }) {
 
 export function Dialog(props: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number; className?: string; description?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const descId = useId();
+  const onClose = useRef(props.onClose);
+  onClose.current = props.onClose;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        props.onClose();
+        onClose.current();
+      } else if (e.key === 'Tab' && ref.current) {
+        // Keep focus inside the dialog (aria-modal).
+        const items = [...ref.current.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(
+          (el) => !el.hasAttribute('disabled') && el.offsetParent !== null,
+        );
+        if (!items.length) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        const active = document.activeElement;
+        if (e.shiftKey && (active === first || !ref.current.contains(active))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (active === last || !ref.current.contains(active))) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
-  });
+  }, []);
   useLayoutEffect(() => {
-    const el = ref.current?.querySelector<HTMLElement>('[autofocus], input, textarea, button.primary');
+    // Focus the first field (or the primary button) and give focus back to where it was on close.
+    const before = document.activeElement as HTMLElement | null;
+    const el = ref.current?.querySelector<HTMLElement>('[autofocus], input, textarea, button.primary') ?? ref.current;
     el?.focus();
+    return () => {
+      if (before?.isConnected) before.focus({ preventScroll: true });
+    };
   }, []);
   return createPortal(
     <div className="dialog-backdrop" onPointerDown={(e) => e.target === e.currentTarget && props.onClose()}>
-      <div className={cx('dialog', props.className)} role="dialog" aria-modal="true" style={{ width: props.width }} ref={ref}>
+      <div
+        className={cx('dialog', props.className)}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={props.description ? descId : undefined}
+        tabIndex={-1}
+        style={{ width: props.width }}
+        ref={ref}
+      >
         <div className="dialog-head">
           <div>
-            <h2>{props.title}</h2>
-            {props.description && <p className="dialog-desc">{props.description}</p>}
+            <h2 id={titleId}>{props.title}</h2>
+            {props.description && (
+              <p className="dialog-desc" id={descId}>
+                {props.description}
+              </p>
+            )}
           </div>
           <IconButton label="Close" onClick={props.onClose} size="sm">
             <X size={16} />
