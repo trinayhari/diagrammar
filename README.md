@@ -32,28 +32,32 @@ Rendered with `diagrammar render` (sources in [docs/images](docs/images)).
 
 ## Quick start
 
-Needs Node.js 20 or newer. Nothing else: no Python, no Graphviz, no native build.
+Needs Node.js 20 or newer. Nothing else at run time: no Python, no Graphviz, no native build.
 
-```bash
-npx diagrammar serve --open        # editor on http://127.0.0.1:5178 for ./diagrams (created if missing)
-```
-
-> Diagrammar isn't on npm yet. Until it is, run it from source:
+Diagrammar isn't on npm yet, so for now run it from a clone. Building it needs [pnpm](https://pnpm.io)
+(`corepack enable` turns on the version the repo asks for, or `npm install -g pnpm`):
 
 ```bash
 git clone https://github.com/trinayhari/diagrammar && cd diagrammar
 pnpm install && pnpm -r build
-node packages/cli/dist/cli.js serve --dir ./diagrams --open
+node packages/cli/dist/cli.js serve --dir ./diagrams --open   # editor on http://127.0.0.1:5178 (folder created if missing)
 ```
 
-Other commands:
+To get a `diagrammar` command on your PATH, link the built CLI once:
 
 ```bash
-npx diagrammar init                                # ./diagrams/example.dg, plus MCP config snippets for your agents
-npx diagrammar render diagrams/example.dg -o example.svg     # .png .svg .drawio .mmd .excalidraw; --theme dark
-npx diagrammar check diagrams                      # file:line:col diagnostics, exit 1 on errors (handy in CI)
-npx diagrammar import terraform ./infra -o diagrams/infra.dg
-npx diagrammar --help
+cd packages/cli && npm link && cd ../..
+```
+
+Once it's published, `npx diagrammar serve --open` will do the same with nothing to clone. Other commands
+(`diagrammar`, `npx diagrammar` once published, or `node packages/cli/dist/cli.js` from the clone):
+
+```bash
+diagrammar init                                     # ./diagrams/example.dg, plus MCP configs for your agents
+diagrammar render diagrams/example.dg -o example.svg       # .png .svg .drawio .mmd .excalidraw; --theme dark
+diagrammar check diagrams                           # file:line:col diagnostics, exit 1 on errors (handy in CI)
+diagrammar import terraform ./infra -o diagrams/infra.dg
+diagrammar --help
 ```
 
 The editor also works without the server: served as static files (the build of `apps/web`), it keeps diagrams in
@@ -64,6 +68,12 @@ the browser.
 `diagrammar mcp` is an MCP server over stdio. It also starts the editor in the same process, so every tool result
 includes a link (`http://127.0.0.1:5178/d/<name>`) where you watch the agent's changes arrive and make your own.
 Run it in your project, or pass `--dir`.
+
+The configs below use `npx -y diagrammar`, which works once Diagrammar is on npm. Until then, start your clone
+instead: `diagrammar mcp` after `npm link`, or `node /absolute/path/to/diagrammar/packages/cli/dist/cli.js mcp`
+(desktop apps such as Claude Desktop may not see your shell's PATH, so prefer the full path there). Easiest:
+run `diagrammar init` (or `node …/cli.js init`) in your project; it prints every config below with the command
+that starts the copy you ran.
 
 **Claude Code**
 
