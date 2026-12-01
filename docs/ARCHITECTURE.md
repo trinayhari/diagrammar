@@ -53,6 +53,17 @@ History snapshots are `.flowdraft/history/<name>/<timestamp>-<author>.fd` (e.g.
 (author `user` or `external`) update one snapshot per 30 s; every agent save is its own snapshot; at
 most 200 are kept per diagram. Deleting a diagram keeps its history, so restoring an entry brings it back.
 
+### Deleting and restoring
+Deleting (`DELETE /api/diagrams/:name`, `delete_diagram`, the editor's delete) removes only the `.fd` file. Its history
+folder stays, and its newest entry is the source that was deleted (a change made on disk that wasn't recorded yet is
+snapshotted, as `external`, before the file goes). Listing no longer shows the name, but history still answers for it:
+- MCP: `delete_diagram`'s result names the entry to restore; `diagram_history {name}` lists the entries and
+  `restore_version {name, id}` writes one back, recreating the diagram (author `agent`).
+- HTTP: `GET /api/diagrams/:name/history` and `GET /api/diagrams/:name/history/:id` work after the delete, and
+  `PUT /api/diagrams/:name {source}` (no `baseVersion`) creates the diagram again, recorded as a new snapshot.
+- Events: the delete is an SSE `delete` `{ name }`; bringing it back is a `change` like any other write.
+Renaming moves the history along with the file. Snapshots are only ever dropped by the 200-per-diagram limit.
+
 ## HTTP API (served by `flowdraft serve`, default port 5178)
 All JSON unless noted. `version` is an opaque string (content hash) used for optimistic concurrency.
 Diagram names contain `/`; send them raw (`/api/diagrams/payments/checkout`) or as one encoded segment
@@ -65,7 +76,7 @@ route, so the editor should encode names with `encodeURIComponent`.
 | `GET /api/diagrams/:name` | | `{ name, source, version, updatedAt, lastAuthor? }` (404 if missing) |
 | `PUT /api/diagrams/:name` | `{ source, baseVersion?, author? }` | `{ name, version, updatedAt }` (creates when missing); 409 `{ error, current: {source, version} }` when `baseVersion` is stale |
 | `POST /api/diagrams` | `{ name?, source?, template? }` | 201 `{ name, version, updatedAt }` (no source: read it back when it came from a template or the starter); 409 if it exists. No name: `untitled`, `untitled-2`… (or the template's name) |
-| `DELETE /api/diagrams/:name` | | `{ ok: true }` |
+| `DELETE /api/diagrams/:name` | | `{ ok: true }`; history is kept, so it can be restored (see Deleting and restoring) |
 | `POST /api/diagrams/:name/rename` | `{ newName }` | `{ name }` |
 | `GET /api/diagrams/:name/history` | | `{ entries: [{ id, at, author, summary }] }` |
 | `GET /api/diagrams/:name/history/:id` | | `{ source }` |

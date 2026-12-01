@@ -260,12 +260,17 @@ export class DiagramStore extends EventEmitter<StoreEvents> {
     });
   }
 
-  /** Delete a diagram. Its history is kept, so restoring a version brings it back. */
+  /**
+   * Delete a diagram. Its history is kept, and the source being deleted is in it (snapshotted now when a
+   * change made on disk hadn't been recorded yet), so restoring the newest entry brings it back as it was.
+   */
   async delete(name: string): Promise<void> {
     name = normalizeName(name);
     return this.lock(async () => {
       const file = this.pathOf(name);
       if (!existsSync(file)) throw new NotFoundError(`Diagram "${name}"`);
+      const source = await this.readOrNull(name);
+      if (source !== null) await this.snapshot(name, source, 'external'); // no-op when history already ends with it
       this.selfDeleted.add(name);
       this.known.delete(name);
       this.summaryCache.delete(name);
