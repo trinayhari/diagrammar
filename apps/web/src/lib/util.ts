@@ -27,7 +27,10 @@ export function slugify(text: string, fallback = 'node'): string {
   return /^[a-z_]/.test(s) ? s : `${fallback}_${s}`;
 }
 
-/** Valid diagram name: path segments of letters, digits, "-", "_", "." separated by "/". */
+/**
+ * Valid diagram name, as the server accepts it: path segments of letters, digits, "-" and "_" (starting with
+ * a letter or digit) separated by "/". Lowercased, since the server's names are case-insensitive on some disks.
+ */
 export function normalizeDiagramName(raw: string): string {
   return raw
     .trim()
@@ -36,9 +39,10 @@ export function normalizeDiagramName(raw: string): string {
     .map((seg) =>
       seg
         .trim()
-        .replace(/\s+/g, '-')
-        .replace(/[^A-Za-z0-9._-]/g, '')
-        .replace(/^\.+/, ''),
+        .toLowerCase()
+        .replace(/[\s.]+/g, '-')
+        .replace(/[^a-z0-9_-]/g, '')
+        .replace(/^[-_]+/, ''),
     )
     .filter(Boolean)
     .join('/');
