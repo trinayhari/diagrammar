@@ -16,7 +16,7 @@ import { Button, cx, useCopy, useToast } from './components/ui';
 import { detectBackend, NotFoundError, type Backend, type DiagramMeta } from './lib/backend';
 import { addGroupOps, addNodeOps, commitMove, deleteOps, draggedNodes, duplicateOps, tryApply } from './lib/canvasOps';
 import { diffLines, merge3 } from './lib/diff';
-import { IconCache, LayoutEngine, parseCached, svgFor, viewDiagnostics, type View } from './lib/engine';
+import { IconCache, LayoutEngine, parseCached, displayTheme, svgFor, viewDiagnostics, type View } from './lib/engine';
 import { INTEROP_EXPORTS, download, exportFileName, exportInterop, svgToPng } from './lib/exporters';
 import { changedElements, elementsAtPos, lineOf, parseRefKey, pruneSelection, refKey, sameSelection, type Selection } from './lib/model';
 import { dragHasFiles, filesFromDrop } from './lib/importers';
@@ -120,10 +120,14 @@ export function App() {
   const name = snap?.name ?? null;
 
   // --- Appearance -----------------------------------------------------------------------------
+  // The canvas follows it: diagrams without a `theme` directive are drawn dark in dark mode (see displayTheme).
+  const [appDark, setAppDark] = useState(() => document.documentElement.dataset.appearance === 'dark');
   useEffect(() => {
     const mq = matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
-      document.documentElement.dataset.appearance = appearance === 'system' ? (mq.matches ? 'dark' : 'light') : appearance;
+      const resolved = appearance === 'system' ? (mq.matches ? 'dark' : 'light') : appearance;
+      document.documentElement.dataset.appearance = resolved;
+      setAppDark(resolved === 'dark');
     };
     apply();
     mq.addEventListener('change', apply);
@@ -160,14 +164,14 @@ export function App() {
     [engine, commitView],
   );
 
-  const svg = useMemo(() => (view ? svgFor(view, icons, { background: false }) : ''), [view, icons, iconTick]);
+  const svg = useMemo(() => (view ? svgFor(view, icons, { background: false, theme: displayTheme(view.diagram, appDark) }) : ''), [view, icons, iconTick, appDark]);
   const diagnostics = useMemo(() => (view ? viewDiagnostics(view.diagram, icons) : []), [view, icons, iconTick]);
   useEffect(() => code.current?.setDiagnostics(diagnostics), [diagnostics]);
 
   const renderLayout = useCallback((layout: Layout) => {
     const v = viewRef.current;
-    return v ? renderSvg(v.diagram, layout, { icons: icons.resolver, background: false }) : '';
-  }, [icons]);
+    return v ? renderSvg(v.diagram, layout, { icons: icons.resolver, background: false, theme: displayTheme(v.diagram, appDark) }) : '';
+  }, [icons, appDark]);
 
   // History preview renders separately (read-only).
   useEffect(() => {
@@ -181,7 +185,10 @@ export function App() {
       alive = false;
     };
   }, [preview, engine, icons]);
-  const previewSvg = useMemo(() => (previewView ? svgFor(previewView, icons, { background: false }) : ''), [previewView, icons, iconTick]);
+  const previewSvg = useMemo(
+    () => (previewView ? svgFor(previewView, icons, { background: false, theme: displayTheme(previewView.diagram, appDark) }) : ''),
+    [previewView, icons, iconTick, appDark],
+  );
 
   // --- Source changes -------------------------------------------------------------------------
   const refreshUndo = () => setUndoFlags({ canUndo: undo.current.canUndo, canRedo: undo.current.canRedo });
@@ -583,8 +590,9 @@ export function App() {
 
   const setDirective = (key: 'theme' | 'direction', value: string) => {
     if (!viewRef.current) return;
-    // The default value is written by leaving the directive out, which keeps the source minimal.
-    const isDefault = (key === 'theme' && value === 'default') || (key === 'direction' && value === 'right');
+    // The default value is written by leaving the directive out, which keeps the source minimal. A theme of
+    // "auto" is no directive (drawn in the app's appearance); "default" is written out, so it stays light.
+    const isDefault = (key === 'theme' && value === 'auto') || (key === 'direction' && value === 'right');
     applyOps([{ op: 'set', key, value: isDefault ? null : value }]);
   };
 
@@ -762,7 +770,7 @@ export function App() {
 
   // --- Render ---------------------------------------------------------------------------------
   const shownView = preview ? previewView : view;
-  const theme = shownView ? (THEME_DEFS[shownView.diagram.theme] ?? THEME_DEFS.default) : THEME_DEFS.default;
+  const theme = THEME_DEFS[shownView ? displayTheme(shownView.diagram, appDark) : appDark ? 'dark' : 'default'] ?? THEME_DEFS.default;
   const searchIcons = useCallback((q: string) => backendRef.current?.icons.search(q, 60) ?? Promise.resolve([]), []);
   const completionDeps = useMemo(
     () => ({
@@ -792,7 +800,7 @@ export function App() {
           setMode(m);
           if (m !== 'code') setTimeout(() => canvas.current?.fit(), 30);
         }}
-        theme={view?.diagram.theme ?? 'default'}
+        theme={view?.diagram.themeSet ? view.diagram.theme : 'auto'}
         onTheme={(t) => setDirective('theme', t)}
         onExport={doExport}
         historyOpen={historyOpen}
@@ -941,7 +949,7 @@ export function App() {
           renderPreview={async (src) => {
             const v = await engine.view(src);
             await Promise.race([icons.ensure(icons.needed(v.diagram)), sleep(1500)]);
-            return svgFor(v, icons, { background: true, padding: 12 });
+            return svgFor(v, icons, { background: true, padding: 12, theme: displayTheme(v.diagram, appDark) });
           }}
           onCreate={createDiagram}
           onImport={() => setDialog({ kind: 'import' })}
@@ -956,7 +964,7 @@ export function App() {
           renderPreview={async (src) => {
             const v = await engine.view(src);
             await Promise.race([icons.ensure(icons.needed(v.diagram)), sleep(1500)]);
-            return svgFor(v, icons, { background: true, padding: 12 });
+            return svgFor(v, icons, { background: true, padding: 12, theme: displayTheme(v.diagram, appDark) });
           }}
           onCreate={async (n, src) => {
             await createDiagram(n, src);

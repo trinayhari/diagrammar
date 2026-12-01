@@ -139,7 +139,9 @@ export interface TopBarProps {
   onSave: () => void;
   mode: LayoutMode;
   onMode: (m: LayoutMode) => void;
+  /** The diagram's theme directive, or "auto" when it has none (drawn in the app's appearance). */
   theme: string;
+  /** A theme name, or "auto" to drop the directive. */
   onTheme: (t: string) => void;
   onExport: (f: 'svg' | 'png' | 'drawio' | 'excalidraw' | 'mermaid' | 'copy-source' | 'copy-svg') => void;
   historyOpen: boolean;
@@ -154,7 +156,7 @@ export interface TopBarProps {
   readOnly?: boolean;
 }
 
-const THEME_LABELS: Record<string, string> = { default: 'Default', dark: 'Dark', mono: 'Mono', sketch: 'Sketch' };
+const THEME_LABELS: Record<string, string> = { auto: 'Auto', default: 'Light', dark: 'Dark', mono: 'Mono', sketch: 'Sketch' };
 
 export function TopBar(p: TopBarProps) {
   return (
@@ -184,7 +186,7 @@ export function TopBar(p: TopBarProps) {
         <Menu
           align="right"
           trigger={(open, t) => (
-            <button type="button" className={cx('btn ghost', open && 'pressed')} onClick={t} data-tip="Diagram theme" disabled={p.readOnly}>
+            <button type="button" className={cx('btn ghost', open && 'pressed')} onClick={t} data-tip="Diagram theme" aria-label={`Diagram theme: ${THEME_LABELS[p.theme] ?? p.theme}`} disabled={p.readOnly}>
               <Palette size={15} />
               <span className="hide-sm">{THEME_LABELS[p.theme] ?? p.theme}</span>
               <ChevronDown size={13} />
@@ -194,6 +196,21 @@ export function TopBar(p: TopBarProps) {
           {(close) => (
             <>
               <MenuLabel>Diagram theme</MenuLabel>
+              <MenuItem
+                checked={p.theme === 'auto'}
+                icon={
+                  <span className="theme-chip theme-chip-auto" aria-hidden="true" style={{ borderColor: THEME_DEFS.default.nodeStroke }}>
+                    <span style={{ background: THEME_DEFS.default.nodeFill, borderColor: THEME_DEFS.default.nodeStroke, fontFamily: THEME_DEFS.default.font }}>A</span>
+                  </span>
+                }
+                hint={p.theme === 'auto' ? <Check size={14} /> : undefined}
+                onClick={() => {
+                  close();
+                  p.onTheme('auto');
+                }}
+              >
+                Auto (light or dark)
+              </MenuItem>
               {THEMES.map((t) => {
                 const d = THEME_DEFS[t];
                 return (

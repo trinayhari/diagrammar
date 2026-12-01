@@ -10,7 +10,8 @@
       // Apply the saved app theme before first paint to avoid a flash.
       try {
         // (falls back to the key from before the FlowDraft → Diagrammar rename; main.tsx then moves it)
-        var m = localStorage.getItem('diagrammar:appearance') || localStorage.getItem('flowdraft:appearance') || 'system';
+        var raw = localStorage.getItem('diagrammar:appearance') || localStorage.getItem('flowdraft:appearance');
+        var m = raw ? JSON.parse(raw) : 'system'; // stored as JSON, e.g. "dark"
         var dark = m === 'dark' || (m === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
         document.documentElement.dataset.appearance = dark ? 'dark' : 'light';
       } catch (e) {}

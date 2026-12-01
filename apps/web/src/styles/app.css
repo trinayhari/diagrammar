@@ -499,6 +499,10 @@ select.input {
   border-radius: 4px;
   border: 1px solid;
 }
+/* Auto: light or dark, as the app is */
+.theme-chip-auto {
+  background: linear-gradient(135deg, #ffffff 50%, #0b1120 50%);
+}
 .theme-chip span {
   display: grid;
   place-items: center;

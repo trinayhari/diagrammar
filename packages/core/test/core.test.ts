@@ -4,6 +4,14 @@ import { applyEdit, applyEdits, EXAMPLES, parse, render, setNodePositions } from
 const errors = (src: string) => parse(src).diagram.diagnostics.filter((d) => d.severity === 'error');
 
 describe('parser', () => {
+  it('says whether a theme directive set the theme', () => {
+    expect(parse('a -> b').diagram).toMatchObject({ theme: 'default' });
+    expect(parse('a -> b').diagram.themeSet).toBeUndefined();
+    expect(parse('theme default\na -> b').diagram).toMatchObject({ theme: 'default', themeSet: true });
+    expect(parse('theme sketch\na').diagram).toMatchObject({ theme: 'sketch', themeSet: true });
+    expect(parse('theme neon\na').diagram.themeSet).toBeUndefined();
+  });
+
   it('parses nodes, edges, groups and directives', () => {
     const { diagram } = parse(`title "Shop"
 direction down

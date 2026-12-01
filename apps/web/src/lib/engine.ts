@@ -237,6 +237,14 @@ export function viewDiagnostics(d: Diagram, icons: IconCache): Diagnostic[] {
   return out.sort((a, b) => a.line - b.line || a.col - b.col);
 }
 
+/**
+ * The theme the editor draws a diagram in: the one its `theme` directive names, else the app's appearance
+ * (`dark` in dark mode, `default` in light). Exports don't use this: they keep the diagram's own theme.
+ */
+export function displayTheme(diagram: Pick<Diagram, 'theme' | 'themeSet'>, appDark: boolean): string {
+  return diagram.themeSet ? diagram.theme : appDark ? 'dark' : 'default';
+}
+
 /** SVG for the preview (no background: the canvas paints the theme's background) and exports. */
 export function svgFor(view: { diagram: Diagram; layout: Layout }, icons: IconCache, opts: { theme?: string; background?: boolean; padding?: number } = {}) {
   return renderSvg(view.diagram, view.layout, { icons: icons.resolver, theme: opts.theme, background: opts.background ?? true, padding: opts.padding });

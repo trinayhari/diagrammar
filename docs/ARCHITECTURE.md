@@ -153,6 +153,10 @@ renders on machines with no fonts installed.
   Right: live preview, re-rendered on every keystroke (layout runs in the browser via core).
 - Canvas editing: select (click), drag to move (pins position), double-click to rename, connect handle to
   draw an edge, Delete key to remove, toolbar to add shapes, auto-layout (unpin all), zoom/fit, themes.
+- Appearance: the canvas follows the app's light/dark mode. A diagram with no `theme` directive (core's
+  `diagram.themeSet` unset) is drawn in `dark` in dark mode and `default` in light mode — on the canvas, in history
+  previews, template thumbnails and the import preview. Exports (editor and server) use the diagram's own theme, so
+  `default` unless it names one. The theme menu's "Auto" removes the directive; "Light" writes `theme default`.
   Dragging nodes or groups onto another group (highlighted while dragging) or out of theirs writes
   `update_node {group}` / `update_group {parent}`; the drop position is pinned when the layout is hand-placed
   (every other node pinned), otherwise auto-layout places them in their new group.

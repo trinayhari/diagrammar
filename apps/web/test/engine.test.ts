@@ -1,6 +1,6 @@
 import { parse } from '@diagrammar/core';
 import { describe, expect, it } from 'vitest';
-import { IconCache, LayoutEngine, changedIds, dragLayout, layoutSignature, parseCached, svgFor, viewDiagnostics } from '../src/lib/engine';
+import { IconCache, LayoutEngine, changedIds, displayTheme, dragLayout, layoutSignature, parseCached, svgFor, viewDiagnostics } from '../src/lib/engine';
 
 const src = 'a: A\nb: B [color: red]\na -> b\n';
 
@@ -75,5 +75,15 @@ describe('welcome diagram', () => {
     const [, , w, h] = /viewBox="([-\d.]+) ([-\d.]+) ([\d.]+) ([\d.]+)"/.exec(svgFor(v, new IconCache(async () => ({}))))!.slice(1).map(Number);
     expect(w).toBeLessThan(720);
     expect(h).toBeLessThan(420);
+  });
+});
+
+describe('displayTheme', () => {
+  it('follows the app appearance only when the diagram sets no theme', () => {
+    expect(displayTheme(parse('a -> b').diagram, false)).toBe('default');
+    expect(displayTheme(parse('a -> b').diagram, true)).toBe('dark');
+    expect(displayTheme(parse('theme default\na -> b').diagram, true)).toBe('default');
+    expect(displayTheme(parse('theme sketch\na -> b').diagram, true)).toBe('sketch');
+    expect(displayTheme(parse('theme dark\na -> b').diagram, false)).toBe('dark');
   });
 });
