@@ -109,7 +109,12 @@ renders on machines with no fonts installed.
   the node under it (like SyncTeX in Overleaf).
 - Autosave (debounced) with `baseVersion`; agent changes arrive over SSE and are applied live when the
   local buffer is clean, or offered as a merge banner when it isn't.
-- Export menu: SVG, PNG, draw.io, Mermaid, copy source, copy MCP config.
+- Export menu: SVG, PNG, draw.io, Excalidraw, Mermaid (core's exporters, icons from the editor's icon cache),
+  copy source, copy SVG.
+- Import dialog (sidebar, top bar, or drop a file anywhere): Mermaid, draw.io (page picker), DOT, Kubernetes or
+  Compose YAML (detected by name and content), Terraform (several files or a dropped folder), `.fd`. Runs core's
+  importers in the browser, so it works with `flowdraft serve` and in browser-only mode; previews the result
+  live with the importer's warnings, then creates the diagram through the backend.
 - Built by `pnpm -r build` before the CLI (the CLI has a workspace devDependency on `@flowdraft/web`, so
   the order is core → web → cli); the CLI's build copies `apps/web/dist` to `dist/web`. In the monorepo
   the server serves whichever of the two is newer.

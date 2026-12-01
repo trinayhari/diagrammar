@@ -17,7 +17,7 @@ import { detectBackend, NotFoundError, type Backend, type DiagramMeta } from './
 import { addGroupOps, addNodeOps, commitMove, deleteOps, draggedNodes, duplicateOps, tryApply } from './lib/canvasOps';
 import { diffLines, merge3 } from './lib/diff';
 import { IconCache, LayoutEngine, parseCached, svgFor, viewDiagnostics, type View } from './lib/engine';
-import { download, exportFileName, hasDrawio, hasMermaid, runInterop, svgToPng } from './lib/exporters';
+import { INTEROP_EXPORTS, download, exportFileName, exportInterop, svgToPng } from './lib/exporters';
 import { changedElements, elementsAtPos, lineOf, parseRefKey, pruneSelection, refKey, sameSelection, type Selection } from './lib/model';
 import { dragHasFiles, filesFromDrop } from './lib/importers';
 import { DiagramSession, type SessionSnapshot } from './lib/session';
@@ -556,7 +556,7 @@ export function App() {
     applyOps([{ op: 'set', key, value: isDefault ? null : value }]);
   };
 
-  const doExport = async (f: 'svg' | 'png' | 'drawio' | 'mermaid' | 'copy-source' | 'copy-svg') => {
+  const doExport = async (f: 'svg' | 'png' | 'drawio' | 'excalidraw' | 'mermaid' | 'copy-source' | 'copy-svg') => {
     const v = viewRef.current;
     if (!v || !name) return;
     try {
@@ -566,8 +566,10 @@ export function App() {
       if (f === 'copy-svg') return void copy(full, 'SVG copied');
       if (f === 'svg') download(exportFileName(name, 'svg'), full, 'image/svg+xml');
       else if (f === 'png') download(exportFileName(name, 'png'), await svgToPng(full, 2));
-      else if (f === 'drawio') download(exportFileName(name, 'drawio'), await runInterop('exportDrawio', v), 'application/xml');
-      else if (f === 'mermaid') download(exportFileName(name, 'mmd'), await runInterop('exportMermaid', v), 'text/plain');
+      else {
+        const fmt = INTEROP_EXPORTS[f];
+        download(exportFileName(name, fmt.ext), exportInterop(f, v, icons.resolver), fmt.mime);
+      }
     } catch (e) {
       toast({ message: `Export failed: ${(e as Error).message}`, kind: 'error' });
     }
@@ -757,8 +759,6 @@ export function App() {
         theme={view?.diagram.theme ?? 'default'}
         onTheme={(t) => setDirective('theme', t)}
         onExport={doExport}
-        canDrawio={hasDrawio()}
-        canMermaid={hasMermaid()}
         historyOpen={historyOpen}
         onHistory={() => {
           setHistoryOpen((o) => !o);

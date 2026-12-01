@@ -21,7 +21,9 @@ import {
   Moon,
   PanelLeft,
   Palette,
+  PenTool,
   Plug,
+  Shapes,
   Sun,
   Workflow,
 } from 'lucide-react';
@@ -139,9 +141,7 @@ export interface TopBarProps {
   onMode: (m: LayoutMode) => void;
   theme: string;
   onTheme: (t: string) => void;
-  onExport: (f: 'svg' | 'png' | 'drawio' | 'mermaid' | 'copy-source' | 'copy-svg') => void;
-  canDrawio: boolean;
-  canMermaid: boolean;
+  onExport: (f: 'svg' | 'png' | 'drawio' | 'excalidraw' | 'mermaid' | 'copy-source' | 'copy-svg') => void;
   historyOpen: boolean;
   onHistory: () => void;
   onConnect: () => void;
@@ -245,17 +245,16 @@ export function TopBar(p: TopBarProps) {
                 <MenuItem icon={<ImageIcon size={15} />} onClick={run('png')} hint=".png 2×">
                   PNG image
                 </MenuItem>
-                {(p.canDrawio || p.canMermaid) && <MenuSeparator />}
-                {p.canDrawio && (
-                  <MenuItem icon={<FileCode2 size={15} />} onClick={run('drawio')} hint=".drawio">
-                    draw.io
-                  </MenuItem>
-                )}
-                {p.canMermaid && (
-                  <MenuItem icon={<FileCode2 size={15} />} onClick={run('mermaid')} hint=".mmd">
-                    Mermaid
-                  </MenuItem>
-                )}
+                <MenuSeparator />
+                <MenuItem icon={<Shapes size={15} />} onClick={run('drawio')} hint=".drawio">
+                  draw.io
+                </MenuItem>
+                <MenuItem icon={<PenTool size={15} />} onClick={run('excalidraw')} hint=".excalidraw">
+                  Excalidraw
+                </MenuItem>
+                <MenuItem icon={<FileCode2 size={15} />} onClick={run('mermaid')} hint=".mmd">
+                  Mermaid
+                </MenuItem>
                 <MenuSeparator />
                 <MenuItem icon={<Clipboard size={15} />} onClick={run('copy-source')}>
                   Copy source
