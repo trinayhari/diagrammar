@@ -209,7 +209,18 @@ describe('importMermaid corpus', () => {
     expect(label('C')).toBe('Entities # ♥ & <tag>');
     expect(edgeIds(d)).toEqual(expect.arrayContaining(['C->D', 'D->end_node', 'n1st->group_']));
     expect(label('n1st')).toBe('Starts with a digit');
-    expect(warnings.join(' ')).toMatch(/Click handlers/);
+    expect(d.nodes.find((x) => x.id === 'A')).toMatchObject({ link: 'https://example.com', note: 'tooltip' }); // click A "url" "tooltip"
+    expect(warnings).toEqual([]);
+  });
+
+  it('reads labels that run onto the next lines, and click callbacks warn', () => {
+    const src = 'flowchart TD\n  BPB(OpenSSF\n    Best Practices Badge)\n  X[unclosed\n  BPB --> Y\n  click Y callback "Tip"\n';
+    const { source, warnings } = importMermaid(src);
+    const d = parseClean(source);
+    expect(d.nodes.find((n) => n.id === 'BPB')!.label).toBe('OpenSSF\nBest Practices Badge');
+    expect(edgeIds(d)).toEqual(['BPB->Y']);
+    expect(warnings.join(' ')).toMatch(/missing "\]"/);
+    expect(warnings.join(' ')).toMatch(/callbacks/);
   });
 
   it('declares bare nodes only when needed and prints directives, groups, then edges', () => {

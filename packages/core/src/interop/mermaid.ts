@@ -153,6 +153,8 @@ const DIRS: Record<string, Direction> = { TB: 'down', TD: 'down', BT: 'up', RL: 
 
 interface MNode {
   mid: string;
+  link?: string;
+  note?: string;
   label?: string;
   shape?: Shape;
   icon?: string;
@@ -227,6 +229,7 @@ function cleanLabel(raw: string): string {
       .replace(/(^|\W)[*_](.+?)[*_](?=\W|$)/g, '$1$2');
   }
   s = s.replace(/<br\s*\/?>/gi, '\n').replace(/<\/?[a-z][^>]*>/gi, '');
+  if (s.includes('\n')) s = s.split('\n').map((l) => l.trim()).join('\n');
   s = s.replace(/#(\d+);/g, (m, d) => codePoint(Number(d)) ?? m).replace(/#([a-z]+);/gi, (m, name) => decodeEntities(`&${name};`).replace(/^&.*;$/, m));
   s = s.replace(/\bfa[bsrl]?:fa-[a-z0-9-]+\s*/g, '');
   return decodeEntities(s).trim();
@@ -243,6 +246,9 @@ function parseCss(s: string): Record<string, string> {
   return out;
 }
 
+const NEW_STATEMENT = /^(subgraph|end|style|classDef|class|linkStyle|click|direction|%%)\b/;
+const LINK_IN_LINE = /--|==|-\.|~~~/;
+
 /** Split into statements at newlines and ";" outside quotes and brackets. */
 function statements(src: string): string[] {
   const out: string[] = [];
@@ -258,7 +264,17 @@ function statements(src: string): string[] {
       else if (ch === '}' && props) props--;
       else if (ch === '[' || ch === '(' || ch === '{') depth++;
       else if (ch === ']' || ch === ')' || ch === '}') depth = Math.max(0, depth - 1);
-      if (ch === '\n' && !props) depth = 0; // labels never span lines outside quotes
+      // Mermaid lets an unquoted label run onto the next lines ("A(First line\n  second line)"); a line
+      // that starts a new statement means the bracket was never closed.
+      if (ch === '\n' && !props && depth > 0) {
+        const next = src.slice(i + 1, src.indexOf('\n', i + 1) < 0 ? src.length : src.indexOf('\n', i + 1)).trim();
+        const rest = src.slice(i + 1, i + 2000);
+        if (!next || NEW_STATEMENT.test(next) || LINK_IN_LINE.test(next) || !/[\])}]/.test(rest)) depth = 0;
+        else {
+          cur += ch;
+          continue;
+        }
+      }
       if ((ch === '\n' && !props) || (ch === ';' && depth === 0 && !props)) {
         if (ch === ';' && /#[a-z0-9]+$/i.test(cur)) {
           cur += ch;
@@ -421,8 +437,17 @@ function importMermaidUnsafe(text: string): ImportResult {
         else for (const i of m[1].split(',')) linkStyles.push({ idx: Number(i), css });
         continue;
       }
+      // click A "https://…" ["tooltip"] [_blank], click A href "https://…": a link (callbacks can't be kept)
+      if ((m = /^click\s+(\S+)\s+(?:href\s+)?"([^"]+)"(?:\s+"([^"]*)")?/.exec(stmt)) && /^(https?:|mailto:|\/|#|\.)/i.test(m[2])) {
+        const n = nodes.get(m[1]);
+        if (n) {
+          n.link = m[2];
+          if (m[3]) n.note = m[3];
+        }
+        continue;
+      }
       if (/^(click|callback|href)\s/.test(stmt)) {
-        warn('Click handlers and links ("click ...") were ignored.');
+        warn('Click callbacks ("click A callback") were ignored; links (click A "https://…") are kept.');
         continue;
       }
       if ((m = /^accTitle\s*:\s*(.+)$/.exec(stmt))) {
@@ -478,6 +503,8 @@ function importMermaidUnsafe(text: string): ImportResult {
     const attrs: Attrs = {};
     if (n.icon) attrs.icon = n.icon;
     if (n.shape && !(n.icon && n.shape === 'icon')) attrs.shape = n.shape;
+    if (n.link) attrs.link = n.link;
+    if (n.note) attrs.note = n.note;
     Object.assign(attrs, colorAttrs({ fill: css.fill, stroke: css.stroke, text: css.color }));
     if (css['stroke-dasharray']) warn('Dashed node borders (stroke-dasharray) were dropped.');
     b.node(fd.get('n:' + id)!, n.label ?? id, attrs, n.parent ? fd.get('g:' + n.parent)! : null);
