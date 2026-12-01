@@ -25,9 +25,17 @@ export const ACCEPT = '.mmd,.mermaid,.dot,.gv,.drawio,.xml,.yaml,.yml,.tf,.fd,.t
 const isYaml = (p: string) => /\.ya?ml$/i.test(p);
 const isComposeName = (p: string) => /(^|\/)(docker-)?compose(\.[\w-]+)?\.ya?ml$/i.test(p);
 
+/**
+ * Mermaid diagram types other than flowcharts. They're detected as Mermaid so the importer can say only
+ * flowcharts import, rather than the dialog saying it can't tell the format.
+ */
+const MERMAID_OTHER =
+  /^(sequenceDiagram|classDiagram(-v2)?|stateDiagram(-v2)?|erDiagram|journey|gantt|pie|quadrantChart|requirementDiagram|gitGraph|mindmap|timeline|sankey(-beta)?|xychart(-beta)?|block(-beta)?|packet(-beta)?|kanban|architecture(-beta)?|radar(-beta)?|C4(Context|Container|Component|Dynamic|Deployment))\b/;
+
 /** Detect a format from text alone (pasted content, or a file whose extension says nothing). */
 export function sniffFormat(text: string): ImportFormat | null {
-  const t = text.replace(/^\uFEFF/, '');
+  // Windows line endings (a README copied on Windows, a .mmd saved with CRLF) must not defeat the line regexes.
+  const t = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const head = t.slice(0, 4000);
   if (/<mxfile\b|<mxGraphModel\b/.test(head)) return 'drawio';
   // Mermaid: the first non-comment, non-front-matter line.
@@ -38,6 +46,7 @@ export function sniffFormat(text: string): ImportFormat | null {
       .map((l) => l.trim())
       .find((l) => l && !l.startsWith('%%')) ?? '';
   if (/^(flowchart|graph)(\s+(LR|RL|TB|TD|BT))?\s*;?$/i.test(firstLine) || /^(flowchart|graph)\s+(LR|RL|TB|TD|BT)\b/i.test(firstLine)) return 'mermaid';
+  if (MERMAID_OTHER.test(firstLine)) return 'mermaid';
   if (/^\s*(strict\s+)?(di)?graph\b[^{\n]*\{/im.test(head) && !/^\s*(flowchart|graph)\s+(LR|RL|TB|TD|BT)/im.test(head)) return 'dot';
   if (/^\s*(resource|module|data|provider|variable|terraform)\s+("[^"]*"\s*)*\{/m.test(head)) return 'terraform';
   if (/^\s*apiVersion\s*:/m.test(head) && /^\s*kind\s*:/m.test(head)) return 'kubernetes';

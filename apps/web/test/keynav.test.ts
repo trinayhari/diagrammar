@@ -1,6 +1,6 @@
 import { parse } from '@flowdraft/core';
 import { describe, expect, it } from 'vitest';
-import { currentNode, cycleNode, nearestInDirection, nearestTo } from '../src/lib/keynav';
+import { currentNode, cycleNode, focusedControlOwnsKey, nearestInDirection, nearestTo } from '../src/lib/keynav';
 
 const d = parse('a: A\nb: B\nc: C\na -> b\n').diagram;
 //   a(0,0)   b(200,0)
@@ -36,5 +36,33 @@ describe('keyboard navigation', () => {
   });
   it('starts from the node nearest a point', () => {
     expect(nearestTo(boxes, { x: 260, y: 170 })).toBe('e');
+  });
+});
+
+/** A stand-in for a focused element: the selectors its closest() matches, and whether it's :focus-visible. */
+const el = (matches: string[], focusVisible = false) => ({
+  closest: (sel: string) => (sel.split(',').some((s) => matches.includes(s.trim())) ? {} : null),
+  matches: (sel: string) => sel === ':focus-visible' && focusVisible,
+});
+
+describe('global shortcuts leave focused controls alone', () => {
+  it('Enter and Space press a focused button instead of renaming the selection', () => {
+    expect(focusedControlOwnsKey(el(['button']), 'Enter')).toBe(true);
+    expect(focusedControlOwnsKey(el(['[role="menuitem"]']), ' ')).toBe(true);
+    // The canvas (role=application) and the page itself keep Enter for renaming.
+    expect(focusedControlOwnsKey(el([]), 'Enter')).toBe(false);
+    expect(focusedControlOwnsKey(null, 'Enter')).toBe(false);
+  });
+  it('arrows belong to menus and radio groups, and to keyboard-focused buttons only', () => {
+    expect(focusedControlOwnsKey(el(['[role="menu"]', 'button']), 'ArrowDown')).toBe(true);
+    expect(focusedControlOwnsKey(el(['[role="radiogroup"]']), 'ArrowLeft')).toBe(true);
+    expect(focusedControlOwnsKey(el(['button'], true), 'ArrowUp')).toBe(true);
+    // Clicked with the mouse (not focus-visible): arrows still nudge the selected nodes.
+    expect(focusedControlOwnsKey(el(['button'], false), 'ArrowUp')).toBe(false);
+    expect(focusedControlOwnsKey(el([]), 'ArrowUp')).toBe(false);
+  });
+  it('other keys are never claimed', () => {
+    expect(focusedControlOwnsKey(el(['button'], true), 'Delete')).toBe(false);
+    expect(focusedControlOwnsKey(el(['button'], true), 'Escape')).toBe(false);
   });
 });

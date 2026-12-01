@@ -3,7 +3,7 @@ import { Check, Copy, FileText, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { BackendInfo } from '../lib/backend/types';
 import { diffLines } from '../lib/diff';
-import { normalizeDiagramName } from '../lib/util';
+import { isMac, normalizeDiagramName } from '../lib/util';
 import { WELCOME_SOURCE } from '../lib/welcome';
 import { Button, Dialog, cx, useCopy } from './ui';
 
@@ -310,7 +310,7 @@ export function ShortcutsDialog(props: { onClose: () => void; mod: string }) {
     ['Drag a node handle', 'Connect · drop on empty canvas: new connected node'],
     ['⌫  /  Delete', 'Delete selection'],
     ['Tab  /  ⇧ Tab (canvas focused)', 'Select the next / previous node'],
-    ['⌥ Arrow keys', 'Select the nearest node in that direction'],
+    [`${isMac ? '⌥' : 'Alt'} Arrow keys`, 'Select the nearest node in that direction'],
     ['Enter', 'Rename the selected element'],
     ['Arrow keys (⇧ = 10px)', 'Nudge selected nodes'],
     [`${m} D`, 'Duplicate selected nodes'],

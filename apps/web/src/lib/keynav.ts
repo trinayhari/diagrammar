@@ -71,3 +71,32 @@ export function nearestTo(boxes: Record<string, Box>, p: { x: number; y: number 
   }
   return best;
 }
+
+/** Focusable controls that act on Enter / Space themselves (a button's click, a link, a details toggle). */
+const ACTIVATES = 'button, a[href], summary, [role="button"], [role="menuitem"], [role="radio"], [role="option"], [role="tab"], [role="switch"], [role="checkbox"]';
+/** Widgets that move focus or change value with the arrow keys. */
+const ARROW_WIDGETS = '[role="menu"], [role="radiogroup"], [role="listbox"], [role="tablist"], [role="slider"]';
+
+interface KeyTarget {
+  closest?(selector: string): unknown;
+  matches?(selector: string): boolean;
+}
+
+/**
+ * Does the focused element handle this key itself, so the editor's global shortcuts must leave it alone?
+ * Enter and Space belong to a focused button (Tab to "Zoom in", Enter: it zooms rather than renaming the
+ * selected node). Arrows belong to menus and radio groups, and to any control reached by keyboard
+ * (`:focus-visible`); a button that only has focus because it was clicked still lets arrows nudge the selection.
+ */
+export function focusedControlOwnsKey(target: KeyTarget | null, key: string): boolean {
+  if (!target?.closest) return false;
+  if (key === 'Enter' || key === ' ') return !!target.closest(ACTIVATES);
+  if (!key.startsWith('Arrow')) return false;
+  if (target.closest(ARROW_WIDGETS)) return true;
+  if (!target.closest(ACTIVATES)) return false;
+  try {
+    return !!target.matches?.(':focus-visible');
+  } catch {
+    return false;
+  }
+}

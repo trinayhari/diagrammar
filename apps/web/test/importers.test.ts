@@ -36,6 +36,17 @@ describe('format detection', () => {
     expect(sniffFormat('title "x"\nweb -> api\n')).toBe('flowdraft');
     expect(sniffFormat('hello there')).toBeNull();
   });
+  it('sniffs Mermaid with Windows line endings and front matter', () => {
+    expect(sniffFormat('---\r\ntitle: Flow\r\n---\r\nflowchart LR\r\n  A --> B\r\n')).toBe('mermaid');
+  });
+  it('detects other Mermaid diagram types as Mermaid, so the importer says only flowcharts import', async () => {
+    for (const head of ['sequenceDiagram', 'classDiagram', 'stateDiagram-v2', 'erDiagram', 'gantt', 'C4Context', 'mindmap']) {
+      expect(sniffFormat(`${head}\n  x\n`), head).toBe('mermaid');
+    }
+    const r = await runImport('mermaid', [{ path: 'pasted', content: 'sequenceDiagram\n  Alice->>John: Hi\n' }]);
+    expect(r.source).toBe('');
+    expect(r.warnings.join(' ')).toMatch(/only flowcharts/);
+  });
   it('picks the most common format across files', () => {
     expect(detectFormat([fixture('terraform-modules/main.tf'), { path: 'README.md', content: 'hi' }, { path: 'vars.tf', content: '' }])).toBe('terraform');
   });

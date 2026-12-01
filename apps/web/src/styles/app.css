@@ -283,6 +283,10 @@ code {
   animation: tip-in 0.12s 0.45s both;
   box-shadow: var(--shadow-md);
 }
+/* An open menu wins: a neighbour's tooltip (Import's, next to Export) must not cover its first items. */
+body:has([role='menu']) [data-tip]:hover::after {
+  display: none;
+}
 .zoom [data-tip]:hover::after {
   top: auto;
   bottom: calc(100% + 8px);

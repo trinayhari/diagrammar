@@ -116,3 +116,53 @@ test('import: paste Mermaid, upload draw.io, preview live, create diagrams', asy
 
   expect(problems).toEqual([]);
 });
+
+test('drag into a group, undo; keyboard-only selection leaves buttons and menus their keys', async ({ page }) => {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => m.type() === 'error' && problems.push(`console: ${m.text()}`));
+  const source = 'web: Web app\napi: API\ngroup data "Data" {\n  db: Postgres [shape: cylinder]\n  cache: Redis\n}\nweb -> api\napi -> db\napi -> cache\n';
+  expect((await page.request.post('/api/diagrams', { data: { name: 'groups', source } })).status()).toBe(201);
+  await page.goto('/d/groups');
+  await expect(node(page, 'api')).toBeVisible();
+
+  // Drag "api" onto the Data group: the hint names it, and the drop moves the declaration into the group.
+  const a = (await node(page, 'api').boundingBox())!;
+  const g = (await page.locator('.diagram-svg [data-fd-kind="group"][data-fd-id="data"]').boundingBox())!;
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(g.x + g.width / 2, g.y + g.height - 8, { steps: 12 });
+  await expect(page.getByTestId('drop-hint')).toContainText('Move into Data');
+  await page.mouse.up();
+  await expect.poll(() => serverSource(page, 'groups')).toMatch(/group data "Data" \{[^}]*\bapi: API[^}]*\}/);
+  // One undo step puts it back (auto-layout diagram: nothing gets pinned).
+  await page.getByTestId('canvas').click({ position: { x: 300, y: 30 } });
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => serverSource(page, 'groups')).toBe(source);
+
+  // Tab on the focused canvas selects nodes in source order.
+  await page.getByTestId('canvas').focus();
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('canvas').locator('.sr-only[aria-live]')).toHaveText('Node Web app');
+  // Enter on a focused toolbar button presses it; it doesn't rename the selected node.
+  const zoom = page.getByRole('button', { name: 'Zoom in' });
+  const zoomBefore = await page.getByTestId('canvas').getByRole('button', { name: /%$/ }).textContent();
+  await zoom.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.label-editor')).toHaveCount(0);
+  await expect(page.getByTestId('canvas').getByRole('button', { name: /%$/ })).not.toHaveText(zoomBefore!);
+  // Arrows in an open menu move through its items instead of nudging the selected node.
+  await page.getByTestId('export-menu').focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('menuitem', { name: /SVG image/ })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('menuitem', { name: /PNG image/ })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(page.getByTestId('export-menu')).toBeFocused();
+  await page.waitForTimeout(800);
+  expect(await serverSource(page, 'groups')).toBe(source);
+
+  expect(problems).toEqual([]);
+});

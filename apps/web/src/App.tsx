@@ -20,6 +20,7 @@ import { IconCache, LayoutEngine, parseCached, svgFor, viewDiagnostics, type Vie
 import { INTEROP_EXPORTS, download, exportFileName, exportInterop, svgToPng } from './lib/exporters';
 import { changedElements, elementsAtPos, lineOf, parseRefKey, pruneSelection, refKey, sameSelection, type Selection } from './lib/model';
 import { dragHasFiles, filesFromDrop } from './lib/importers';
+import { focusedControlOwnsKey } from './lib/keynav';
 import { DiagramSession, type SessionSnapshot } from './lib/session';
 import { UndoStack } from './lib/undo';
 import { clamp, kbd, modKey, sleep, timeAgo } from './lib/util';
@@ -633,6 +634,8 @@ export function App() {
         return;
       }
       if (inText || dialog) return;
+      // A focused button, menu or radio group handles Enter, Space and arrows itself (keyboard-only use).
+      if (focusedControlOwnsKey(t, e.key)) return;
       if (mod && k === 'z') {
         e.preventDefault();
         if (e.shiftKey) doRedo();

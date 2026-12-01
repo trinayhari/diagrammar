@@ -113,6 +113,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
   const [space, setSpace] = useState(false);
   const [editing, setEditing] = useState<{ key: string; value: string; box: Box } | null>(null);
   const raf = useRef(0);
+  /** Puts the original SVG back if a group drop's edit never re-renders (refused); cleared by the next drag. */
+  const restoreTimer = useRef(0);
+  useEffect(() => () => clearTimeout(restoreTimer.current), []);
   const fitted = useRef<string | null>(null);
   const pendingFit = useRef(true);
   const autoFit = useRef(true);
@@ -482,6 +485,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
           if (b) starts[id] = { x: b.x, y: b.y };
         }
         el.current!.setPointerCapture(e.pointerId);
+        // A pending restore from the last group drop must not wipe this drag's frame halfway through.
+        clearTimeout(restoreTimer.current);
         const roots = dragRoots(view.diagram, next.includes(key) ? next : [key]);
         const parent = dragParent(view.diagram, roots, parseRefKey(key));
         setGestureBoth({ kind: 'drag', startClient: { x: e.clientX, y: e.clientY }, starts, moved: false, key, additive, roots, parent });
@@ -563,7 +568,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
         if (g.target && view) {
           props.onApply(reparentOps(view.diagram, g.roots, g.target.group, positions), { select: propsRef.current.selection });
           // If the edit was refused (a toast says why), nothing re-renders: put the original back. A no-op once the new SVG is in.
-          setTimeout(restoreSvg, 2000);
+          clearTimeout(restoreTimer.current);
+          restoreTimer.current = window.setTimeout(restoreSvg, 2000);
         } else {
           props.onMove(positions);
           // The move re-renders synchronously; if it changed nothing (dropped where it was), undo the patches.

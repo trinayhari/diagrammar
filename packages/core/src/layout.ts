@@ -111,13 +111,17 @@ let elkLoading: Promise<Elk> | null = null;
  * whose layout runs in a Web Worker) never downloads it.
  */
 function loadElk(): Promise<Elk> {
-  elkLoading ??= import('elkjs/lib/elk.bundled.js').then((m) => {
+  if (elkLoading) return elkLoading;
+  const loading = import('elkjs/lib/elk.bundled.js').then((m) => {
     const Ctor = ((m as { default?: typeof ELKConstructor }).default ?? m) as typeof ELKConstructor;
     return new Ctor();
   });
-  // A failed load (a network blip in the browser) can be retried by the next layout.
-  elkLoading.catch(() => (elkLoading = null));
-  return elkLoading;
+  // A failed load (a network blip in the browser) can be retried by the next layout. Attached once, not per call.
+  loading.catch(() => {
+    if (elkLoading === loading) elkLoading = null;
+  });
+  elkLoading = loading;
+  return loading;
 }
 
 export async function layoutDiagram(d: Diagram): Promise<Layout> {
