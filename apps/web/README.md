@@ -38,14 +38,11 @@ re-run ELK: `applyPinned` moves the pinned nodes and re-routes their edges, whic
 every frame of a drag.
 
 ## Screenshots
-Current ones are in `docs/images/`: `editor.png` (light), `editor-dark.png` (dark mode: dark canvas, and a diagram
-with no `theme` drawn dark), `connect-agent.png` (MCP config snippets). Older ones here, from before the rename
-(they still say FlowDraft in the top bar):
-- `screenshots/selection-sync.png`: a node selected in the canvas, its line highlighted in the code, the inspector
+Also see `docs/images/`: `editor.png` (light), `editor-dark.png` (dark mode: dark canvas, and a diagram with no `theme`
+drawn dark), `connect-agent.png` (MCP config snippets). Here:
+- `screenshots/selection-sync.png`: a node selected on the canvas, its line highlighted in the code, the inspector
 - `screenshots/new-diagram.png`: new diagram from a template
-- `screenshots/import-mermaid.png`, `import-drawio.png`, `import-kubernetes.png`: the import dialog (paste or files, detected format, live preview, warnings)
-- `screenshots/drag-into-group.png`: dragging a group onto another group (drop target highlight)
-- `screenshots/keyboard-selection.png`: a node selected with Alt+arrow keys
-- `screenshots/conflict-banner.png`: an agent's change while you had unsaved edits, with the new history panel
+- `screenshots/import-mermaid.png`: the import dialog (paste or files, detected format, live preview, warnings)
+- `screenshots/conflict-banner.png`: an agent's change while you had unsaved edits, ready to merge
 - `screenshots/history.png`: history with one line per change and author chips
 - `screenshots/export-menu.png`: SVG, PNG, draw.io, Excalidraw, Mermaid
