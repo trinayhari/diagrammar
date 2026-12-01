@@ -8,3 +8,4 @@
 - Every user-visible error carries a `hint` that tells an agent how to fix it.
 - Before a PR: `pnpm -r typecheck && pnpm -r test && pnpm -r build`.
 - Keep commits focused; one feature per PR, with tests.
+- Never use `git stash`: stashes are shared by every worktree of the repo, and agents work in parallel worktrees.
