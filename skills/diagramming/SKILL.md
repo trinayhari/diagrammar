@@ -15,10 +15,11 @@ drag, rename and restyle what you made. Write diagrams so a person can keep edit
 | `diagram_syntax` | Read the language (do this once per session before your first diagram). `example: "aws-serverless"` returns a full example. |
 | `search_icons` | Find icon names (`logos:aws-lambda`, `logos:postgresql`, `lucide:user`). Never guess icon names. |
 | `create_diagram` | Make a new diagram. Returns diagnostics, a summary, the editor link and a PNG to check. |
+| `import_diagram` | Start from what exists: Terraform, Kubernetes manifests, Helm charts, Docker Compose, Mermaid, DOT or draw.io (`source` text or a `path` to a file or folder). Saves and renders it like `create_diagram`, with notes on what was approximated. |
 | `edit_diagram` | Change an existing diagram with operations (`add_node`, `update_node`, `add_edge`, `remove_node`, `add_group`, …). **Prefer this for changes**: it keeps the human's layout, comments and formatting. |
 | `read_diagram` | Read a diagram's current source before editing it — a person may have changed it. |
 | `update_diagram` | Replace the whole source (only for rewrites; pass `baseVersion` from `read_diagram`). |
-| `render_diagram`, `export_diagram` | Look at a diagram, or write SVG/PNG/draw.io/Mermaid files into the repo. |
+| `render_diagram`, `export_diagram` | Look at a diagram, or write SVG/PNG/draw.io/Mermaid/Excalidraw files into the repo. |
 
 ## Workflow
 1. Plan the diagram first: the audience, the 5–25 things that matter, the boundaries (groups), and the
@@ -30,6 +31,19 @@ drag, rename and restyle what you made. Write diagrams so a person can keep edit
    missing edges, wrong direction, too many colors. Iterate with `edit_diagram`.
 5. Give the user the editor link so they can tweak it by hand, and export files they asked for
    (`export_diagram` to `docs/diagrams/x.svg`, etc.).
+
+## Diagramming what already exists
+When the system is already described in code — Terraform, Kubernetes YAML, a Helm chart, a compose file — or in
+another diagram tool, import it instead of retyping it, then edit the result into a diagram for people:
+1. `import_diagram` with `from` and `path`, e.g. `{"from": "terraform", "path": "./infra"}`,
+   `{"from": "kubernetes", "path": "deploy/k8s"}`, `{"from": "helm", "path": "charts/web", "values": ["charts/web/values-prod.yaml"]}`
+   (needs `helm` installed; otherwise run `helm template` yourself and import the YAML as `kubernetes`),
+   `{"from": "compose", "path": "."}`, or `{"from": "mermaid", "source": "flowchart LR ..."}`.
+2. Read the importer's notes (what it approximated or left out) and look at the image.
+3. Tidy with `edit_diagram`: shorter labels, remove noise (config maps, volumes, glue), regroup, label the
+   main edges, set `direction`. A big import (40+ nodes) usually wants splitting: import a sub-folder or one
+   file per diagram.
+4. To hand the diagram to another tool, `export_diagram` to `.drawio`, `.mmd` or `.excalidraw`.
 
 ## Writing good FlowDraft
 ```
