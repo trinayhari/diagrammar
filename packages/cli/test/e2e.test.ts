@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -204,12 +204,96 @@ describe('flowdraft render / check / init / --help', () => {
   });
 
   it('prints help for each command', async () => {
-    for (const cmd of ['serve', 'mcp', 'render', 'check', 'init']) {
+    for (const cmd of ['serve', 'mcp', 'render', 'check', 'init', 'import']) {
       const { stdout, stderr } = await run(process.execPath, [cli, cmd, '--help']);
       expect(stdout + stderr).toContain(`Usage: flowdraft ${cmd}`);
     }
     const bad = await run(process.execPath, [cli, 'nope']).catch((e) => e);
     expect(bad.code).toBe(1);
     expect(bad.stderr).toContain('unknown command');
+  });
+});
+
+const FIXTURES = resolve(pkg, '..', 'core', 'test', 'interop', 'fixtures');
+
+describe('flowdraft import / export', () => {
+  it('imports a Terraform folder to a .fd file and renders it', async () => {
+    const out = join(dir, 'imp', 'infra.fd');
+    const { stderr } = await run(process.execPath, [cli, 'import', 'terraform', join(FIXTURES, 'terraform-modules'), '-o', out, '--render', join(dir, 'imp', 'infra.png')]);
+    expect(stderr).toMatch(/Read 2 files from/);
+    expect(stderr).toMatch(/Wrote .*infra\.fd \(\d+ nodes, \d+ edges, \d+ groups\)/);
+    const source = await readFile(out, 'utf8');
+    expect(source).toContain('group module.network');
+    expect((await readFile(join(dir, 'imp', 'infra.png'))).subarray(1, 4).toString()).toBe('PNG');
+    // refuses to replace without --force
+    const again = await run(process.execPath, [cli, 'import', 'terraform', join(FIXTURES, 'terraform-modules'), '-o', out]).catch((e) => e);
+    expect(again.code).toBe(1);
+    expect(again.stderr).toMatch(/exists; pass --force/);
+    await run(process.execPath, [cli, 'import', 'tf', join(FIXTURES, 'terraform', 'main.tf'), '-o', out, '--force', '--keep-glue']);
+    expect(await readFile(out, 'utf8')).not.toBe(source);
+  });
+
+  it('reads stdin and prints to stdout, with notes on stderr', () => {
+    const yaml = execFileSync('cat', [join(FIXTURES, 'k8s', 'deployment.yaml')]);
+    const res = spawnSync(process.execPath, [cli, 'import', 'k8s', '-'], { input: yaml, encoding: 'utf8' });
+    expect(res.status).toBe(0);
+    expect(res.stdout).toMatch(/^title /);
+    expect(res.stdout).toContain('deploy.');
+    const mmd = spawnSync(process.execPath, [cli, 'import', 'mermaid', '-', '--direction', 'down'], { input: 'flowchart LR\n  a --> b\n', encoding: 'utf8' });
+    expect(mmd.stdout).toContain('direction down');
+    expect(mmd.stdout).toContain('a -> b');
+  });
+
+  it('saves into a workspace with --name, and explains mistakes', async () => {
+    const ws = join(dir, 'ws-import');
+    const { stderr } = await run(process.execPath, [cli, 'import', 'compose', join(FIXTURES, 'compose'), '--name', 'shop/compose', '--dir', ws]);
+    expect(stderr).toMatch(/Saved "shop\/compose" in/);
+    expect(existsSync(join(ws, 'shop', 'compose.fd'))).toBe(true);
+    expect(readdirSync(join(ws, '.flowdraft', 'history', 'shop', 'compose'))[0]).toMatch(/-user\.fd$/);
+    const dup = await run(process.execPath, [cli, 'import', 'compose', join(FIXTURES, 'compose'), '--name', 'shop/compose', '--dir', ws]).catch((e) => e);
+    expect(dup.stderr).toMatch(/already exists.*--force/);
+
+    const bad = await run(process.execPath, [cli, 'import', 'visio', 'x']).catch((e) => e);
+    expect(bad.stderr).toMatch(/unknown import format "visio"; use one of: mermaid, dot/);
+    const wrong = await run(process.execPath, [cli, 'import', 'mermaid', join(FIXTURES, 'dot', 'pipeline.dot')]).catch((e) => e);
+    expect(wrong.stderr).toMatch(/isn't a Mermaid file/);
+    const png = await run(process.execPath, [cli, 'import', 'mermaid', join(FIXTURES, 'mermaid', 'links.mmd'), '-o', 'x.png']).catch((e) => e);
+    expect(png.stderr).toMatch(/use a \.fd file .*--render/);
+    const nohelm = await run(process.execPath, [cli, 'import', 'helm', dir], { env: { ...process.env, FLOWDRAFT_HELM: join(dir, 'no-helm') } }).catch((e) => e);
+    expect(nohelm.code).toBe(1);
+    expect(nohelm.stderr).toMatch(/isn't installed[\s\S]*"flowdraft import kubernetes -"/);
+  });
+
+  it('exports to every format by extension', async () => {
+    const file = join(dir, 'x.fd');
+    await writeFile(file, 'title "X"\ngroup g "G" {\n  a: API [icon: logos:aws-lambda]\n  b: DB [shape: cylinder]\n}\na -> b: SQL\n');
+    for (const [ext, check] of [
+      ['svg', (s: string) => s.startsWith('<svg')],
+      ['drawio', (s: string) => s.startsWith('<mxfile') && s.includes('data:image/svg+xml')],
+      ['mmd', (s: string) => /flowchart/.test(s) && s.includes('SQL')],
+      ['excalidraw', (s: string) => JSON.parse(s).type === 'excalidraw'],
+    ] as const) {
+      const out = join(dir, 'exp', `x.${ext}`);
+      await run(process.execPath, [cli, 'export', file, '-o', out]);
+      expect(check(await readFile(out, 'utf8')), ext).toBe(true);
+    }
+    await run(process.execPath, [cli, 'export', file, '-o', join(dir, 'exp', 'x.png')]);
+    expect((await readFile(join(dir, 'exp', 'x.png'))).subarray(1, 4).toString()).toBe('PNG');
+    const { stdout } = await run(process.execPath, [cli, 'export', file, '-o', '-', '--format', 'excalidraw']);
+    expect(JSON.parse(stdout).elements.length).toBeGreaterThan(2);
+    const bad = await run(process.execPath, [cli, 'export', file, '-o', join(dir, 'x.pdf')]).catch((e) => e);
+    expect(bad.stderr).toMatch(/\.excalidraw/);
+  });
+
+  it('import_diagram works through the built server over stdio', async () => {
+    const { client } = await connect(['mcp', '--dir', 'mcp-import', '--no-editor'], dir);
+    clients.push(client);
+    const res = (await client.callTool({ name: 'import_diagram', arguments: { from: 'kubernetes', path: join(FIXTURES, 'k8s-multi'), name: 'cluster' } })) as CallToolResult;
+    expect(res.isError).toBeFalsy();
+    expect((res.content[0] as { text: string }).text).toMatch(/^Imported "cluster" from the Kubernetes folder/);
+    expect(res.content.some((c) => c.type === 'image')).toBe(true);
+    const exp = (await client.callTool({ name: 'export_diagram', arguments: { name: 'cluster', path: 'out/' , format: 'excalidraw' } })) as CallToolResult;
+    expect((exp.content[0] as { text: string }).text).toMatch(/Wrote EXCALIDRAW of "cluster" to out\/cluster\.excalidraw/);
+    expect(JSON.parse(await readFile(join(dir, 'out', 'cluster.excalidraw'), 'utf8')).type).toBe('excalidraw');
   });
 });
