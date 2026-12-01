@@ -603,10 +603,16 @@ function setPositions(doc: Doc, positions: Record<string, Point>) {
   }
 }
 
-/** Set many pinned positions at once (used by the editor after a drag). */
+/**
+ * Set many pinned positions at once (used by the editor after a drag). Ids that aren't nodes (one an agent
+ * removed mid-drag, or a group) and non-finite positions are skipped, never thrown on; with nothing left to
+ * pin, the source comes back unchanged.
+ */
 export function setNodePositions(source: string, positions: Record<string, Point>): string {
   const doc = new Doc(source);
-  for (const id of Object.keys(positions)) requireNode(doc, id);
-  setPositions(doc, positions);
+  const known: Record<string, Point> = {};
+  for (const [id, p] of Object.entries(positions)) if (doc.hasNode(id) && Number.isFinite(p?.x) && Number.isFinite(p?.y)) known[id] = p;
+  if (!Object.keys(known).length) return source;
+  setPositions(doc, known);
   return trimTrailingBlank(doc.text());
 }

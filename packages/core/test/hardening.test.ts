@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyEdit, applyPinned, EditError, layoutBounds, layoutDiagram, parse } from '../src/index.js';
+import { applyEdit, applyPinned, setNodePositions, EditError, layoutBounds, layoutDiagram, parse } from '../src/index.js';
 import { closest, editDistance } from '../src/suggest.js';
 
 const diags = (src: string) => parse(src).diagram.diagnostics;
@@ -95,5 +95,17 @@ describe('layout size after pins', () => {
     const b2 = layoutBounds(layout);
     expect([layout.width, layout.height]).toEqual([b2.w + 24, b2.h + 24]);
     expect(layout.width).toBeLessThan(600);
+  });
+});
+
+describe('setNodePositions', () => {
+  const src = 'group g {\n  a\n}\na -> b\n';
+  it('skips ids that are not nodes instead of throwing', () => {
+    const out = setNodePositions(src, { a: { x: 10, y: 20 }, gone: { x: 1, y: 2 }, g: { x: 3, y: 4 } });
+    expect(out).toBe('group g {\n  a\n}\na -> b\n\nlayout {\n  a: 10, 20\n}\n');
+    expect(parse(out).diagram.diagnostics).toEqual([]);
+  });
+  it('returns the source unchanged when nothing is left to pin', () => {
+    expect(setNodePositions(src, { gone: { x: 1, y: 2 }, a: { x: NaN, y: 0 } })).toBe(src);
   });
 });

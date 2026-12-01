@@ -17,7 +17,8 @@ apps/web        @flowdraft/web    the editor (Vite + React + CodeMirror 6), serv
 - `applyEdit(source, op)` / `applyEdits(source, ops)` — structured, comment- and format-preserving edits
   (`add_node`, `update_node`, `remove_node`, `rename_node`, `add_edge`, `update_edge`, `remove_edge`,
   `add_group`, `update_group`, `remove_group`, `set`, `move`, `unpin`). Throw `EditError(message, hint)`.
-- `setNodePositions(source, {id: {x, y}})` — pins positions in the `layout { }` block (used on drag).
+- `setNodePositions(source, {id: {x, y}})` — pins positions in the `layout { }` block (used on drag). Ids that
+  aren't nodes (say one an agent just removed) are skipped, never thrown on.
 - `layoutDiagram(diagram)` (async, ELK layered) → `Layout` with absolute boxes for nodes and groups and
   polyline routes for edges; pinned nodes override ELK and their edges are re-routed. `width`/`height` cover what
   is drawn, pins included (`applyPinned` updates them); take the origin from `layoutBounds(layout)`.
