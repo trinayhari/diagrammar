@@ -90,16 +90,22 @@ export function merge3(baseText: string, mineText: string, theirsText: string): 
     (x, y) => x.start - y.start || x.end - y.end,
   );
   // Cluster hunks whose base ranges overlap (or start at the same line); a cluster with changes from both
-  // sides is a conflict unless both sides made the identical change.
+  // sides is a conflict unless both sides made the identical change. One exception: a pure insertion
+  // right where the other side's change starts (an agent adds lines just above the layout block a drag
+  // rewrote) is not a conflict; the inserted lines go first.
   const out: string[] = [];
   let pos = 0;
   let conflicts = 0;
   let k = 0;
+  const isInsert = (h: Hunk) => h.start === h.end;
   while (k < all.length) {
     const cluster = [all[k]];
     let end = all[k].end;
     k++;
-    while (k < all.length && (all[k].start < end || all[k].start === cluster[cluster.length - 1].start)) {
+    while (
+      k < all.length &&
+      (all[k].start < end || (all[k].start === cluster[cluster.length - 1].start && !(isInsert(cluster[cluster.length - 1]) && !isInsert(all[k]))))
+    ) {
       cluster.push(all[k]);
       end = Math.max(end, all[k].end);
       k++;

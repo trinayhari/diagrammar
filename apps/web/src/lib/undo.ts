@@ -56,9 +56,33 @@ export class UndoStack {
     this.lastAt = now;
   }
 
-  /** Replace the current state without making an undo step (e.g. a remote change applied in place keeps history). */
+  /** Replace the current state without making an undo step. */
   replacePresent(source: string) {
     this.present = { ...this.present, source };
+    this.lastKey = null;
+  }
+
+  /**
+   * Someone else changed the document from `before` to `after` (an agent, another tab). That change is not
+   * an undo step of ours, and undoing our own earlier steps must not revert it: every state in the history
+   * is rebased onto it with a three-way merge. Where a state can't be rebased (it overlaps their change),
+   * history stops there, so undo never resurrects what they replaced.
+   */
+  rebase(before: string, after: string, merge: (base: string, mine: string, theirs: string) => string | null) {
+    const map = (list: UndoEntry[], newestFirst: boolean) => {
+      const ordered = newestFirst ? [...list].reverse() : list;
+      const out: UndoEntry[] = [];
+      for (const e of ordered) {
+        const s = merge(before, e.source, after);
+        if (s === null) break;
+        out.push({ ...e, source: s });
+      }
+      return newestFirst ? out.reverse() : out;
+    };
+    // past is oldest → newest, so walk it from the newest end; future's last entry is the next redo.
+    this.past = map(this.past, true);
+    this.future = map(this.future, true);
+    this.present = { ...this.present, source: after };
     this.lastKey = null;
   }
 

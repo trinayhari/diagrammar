@@ -32,6 +32,15 @@ describe('merge3', () => {
   it('treats two insertions at the same place as a conflict', () => {
     expect(merge3('a\nb\n', 'a\nx\nb\n', 'a\ny\nb\n').ok).toBe(false);
   });
+  it('merges an insertion right where the other side starts a change (insertion first)', () => {
+    const base = 'a: A\nz: Z\n\nlayout {\n  z: 1, 2\n}\n';
+    const mine = 'a: A\nz: Z\n'; // undoing a drag drops the layout block
+    const theirs = 'a: A\nz: Z\nn: New\n\nlayout {\n  z: 1, 2\n}\n'; // the agent adds a node above it
+    expect(merge3(base, mine, theirs)).toEqual({ ok: true, source: 'a: A\nz: Z\nn: New\n' });
+    expect(merge3(base, theirs, mine)).toEqual({ ok: true, source: 'a: A\nz: Z\nn: New\n' });
+    // two different insertions at one spot still conflict
+    expect(merge3('a\nb\n', 'a\nx\nb\n', 'a\ny\nb\n').ok).toBe(false);
+  });
   it('short-circuits when one side is unchanged', () => {
     expect(merge3(base, base, 'theirs')).toEqual({ ok: true, source: 'theirs' });
     expect(merge3(base, 'mine', base)).toEqual({ ok: true, source: 'mine' });

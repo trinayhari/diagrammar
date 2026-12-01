@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { merge3 } from '../src/lib/diff';
 import { UndoStack } from '../src/lib/undo';
+
+const m3 = (b: string, m: string, t: string) => {
+  const r = merge3(b, m, t);
+  return r.ok ? r.source : null;
+};
 
 describe('UndoStack', () => {
   it('undoes and redoes whole sources', () => {
@@ -38,5 +44,25 @@ describe('UndoStack', () => {
     u.reset('z');
     expect(u.canUndo).toBe(false);
     expect(u.current.source).toBe('z');
+  });
+  it('rebases history onto a remote change, so undo keeps their work', () => {
+    const u = new UndoStack({ source: 'a: A\nb: B\n\na -> b\n' });
+    u.push({ source: 'a: A\nb: B\nc: C\n\na -> b\n' }); // ours
+    // an agent relabels b
+    u.rebase('a: A\nb: B\nc: C\n\na -> b\n', 'a: A\nb: Agent\nc: C\n\na -> b\n', m3);
+    expect(u.current.source).toBe('a: A\nb: Agent\nc: C\n\na -> b\n');
+    // undo removes our node, not their label
+    expect(u.undo()!.source).toBe('a: A\nb: Agent\n\na -> b\n');
+    expect(u.canUndo).toBe(false);
+    expect(u.redo()!.source).toBe('a: A\nb: Agent\nc: C\n\na -> b\n');
+  });
+  it('drops history that overlaps a remote change instead of reverting it', () => {
+    const u = new UndoStack({ source: 'x: 0\ny: 0\n' });
+    u.push({ source: 'x: 1\ny: 0\n' });
+    u.push({ source: 'x: 1\ny: 1\n' });
+    // the agent rewrites x: undoing to "x: 0" would revert them, so that step goes; "y" can still be undone
+    u.rebase('x: 1\ny: 1\n', 'x: agent\ny: 1\n', m3);
+    expect(u.undo()!.source).toBe('x: agent\ny: 0\n');
+    expect(u.canUndo).toBe(false);
   });
 });

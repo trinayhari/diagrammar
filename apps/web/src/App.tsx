@@ -14,7 +14,7 @@ import { TopBar, type Appearance, type LayoutMode } from './components/TopBar';
 import { Button, cx, useCopy, useToast } from './components/ui';
 import { detectBackend, NotFoundError, type Backend, type DiagramMeta } from './lib/backend';
 import { addGroupOps, addNodeOps, commitMove, deleteOps, draggedNodes, duplicateOps, tryApply } from './lib/canvasOps';
-import { diffLines } from './lib/diff';
+import { diffLines, merge3 } from './lib/diff';
 import { IconCache, LayoutEngine, svgFor, viewDiagnostics, type View } from './lib/engine';
 import { download, exportFileName, hasDrawio, hasMermaid, runInterop, svgToPng } from './lib/exporters';
 import { changedElements, elementsAtPos, lineOf, parseRefKey, pruneSelection, refKey, sameSelection, type Selection } from './lib/model';
@@ -22,6 +22,11 @@ import { DiagramSession, type SessionSnapshot } from './lib/session';
 import { UndoStack } from './lib/undo';
 import { clamp, kbd, modKey, sleep } from './lib/util';
 import { WELCOME_SOURCE } from './lib/welcome';
+
+const rebaseMerge = (base: string, mine: string, theirs: string) => {
+  const m = merge3(base, mine, theirs);
+  return m.ok ? m.source : null;
+};
 
 type DialogState = null | { kind: 'new' } | { kind: 'connect' } | { kind: 'delete'; name: string } | { kind: 'diff' } | { kind: 'shortcuts' };
 type Origin = 'code' | 'canvas' | 'undo' | 'remote' | 'load' | 'restore';
@@ -99,6 +104,7 @@ export function App() {
   const canvas = useRef<CanvasHandle>(null);
   const mainRef = useRef<HTMLElement>(null);
   const renderSeq = useRef(0);
+  const openSeq = useRef(0);
   const renderTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pendingEdit = useRef<string | null>(null);
   const revealOnRender = useRef<string | null>(null);
@@ -179,12 +185,15 @@ export function App() {
   const applySource = useCallback(
     (next: string, origin: Origin, opts: { coalesce?: string; selection?: Selection } = {}) => {
       if (next === sourceRef.current && origin !== 'load') return;
+      const prev = sourceRef.current;
       sourceRef.current = next;
       setSource(next);
       if (origin === 'load') code.current?.load(next);
       else if (origin !== 'code') code.current?.setDoc(next);
       if (origin === 'code') undo.current.push({ source: next }, { coalesce: 'typing' });
       else if (origin === 'load') undo.current.reset(next);
+      // Someone else's change isn't an undo step: rebase our history onto it so Cmd+Z never reverts their work.
+      else if (origin === 'remote') undo.current.rebase(prev, next, rebaseMerge);
       else if (origin !== 'undo') undo.current.push({ source: next, selection: opts.selection }, { coalesce: opts.coalesce });
       refreshUndo();
       if (origin !== 'remote' && origin !== 'load') sessionRef.current?.edit(next);
@@ -286,18 +295,32 @@ export function App() {
   const openDiagram = useCallback(
     async (target: string, opts: { replace?: boolean; push?: boolean } = {}) => {
       const b = backendRef.current;
-      if (!b) return;
+      if (!b) return false;
+      // Only the latest open wins: clicking through the file tree quickly must never pair one diagram's
+      // buffer with another's session (which would save it under the wrong name).
+      const seq = ++openSeq.current;
       let doc;
       try {
         doc = await b.get(target);
       } catch (e) {
-        toast({ message: e instanceof NotFoundError ? `No diagram named “${target}”` : (e as Error).message, kind: 'error' });
+        if (seq === openSeq.current) toast({ message: e instanceof NotFoundError ? `No diagram named “${target}”` : (e as Error).message, kind: 'error' });
         return false;
       }
+      if (seq !== openSeq.current) return false;
+      // Fetch icons first so the first paint has them (bounded, so a slow network doesn't block).
+      await Promise.race([icons.ensure(icons.needed(parse(doc.source).diagram)), sleep(1200)]);
+      if (seq !== openSeq.current) return false;
+      // From here on everything is synchronous: the old session stops receiving edits in the same tick the
+      // new buffer is loaded, and saves what it had in the background.
       const prev = sessionRef.current;
       if (prev) {
-        await prev.flush().catch(() => {});
-        prev.dispose();
+        void prev
+          .flush()
+          .catch(() => {})
+          .then(() => {
+            if (prev.dirty) toast({ message: `Unsaved changes in ${prev.name} could not be saved`, hint: prev.error ?? 'Someone else changed it meanwhile; open it again to compare.', kind: 'error' });
+            prev.dispose();
+          });
       }
       const s = new DiagramSession(b, doc);
       sessionRef.current = s;
@@ -335,10 +358,10 @@ export function App() {
         const url = pathFor(doc.name);
         if (location.pathname + location.search !== url) (opts.replace ? history.replaceState : history.pushState).call(history, null, '', url);
       }
-      // Fetch icons first so the first paint has them (bounded, so a slow network doesn't block).
-      await Promise.race([icons.ensure(icons.needed(parse(doc.source).diagram)), sleep(1200)]);
       applySource(doc.source, 'load');
       document.title = `${doc.name} · FlowDraft`;
+      // Changes made while the icons loaded went to no session; catch up on them.
+      void s.resync();
       return true;
     },
     [applySource, icons, refreshList, toast],
@@ -368,8 +391,18 @@ export function App() {
       backendRef.current = b;
       setBackend(b);
       let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+      let wasConnected = true;
       unsub = b.subscribe((ev) => {
-        if (ev.type === 'status') return setConnected(ev.connected);
+        if (ev.type === 'status') {
+          setConnected(ev.connected);
+          // Back after a drop: events sent meanwhile are lost, so catch up on the list and the open diagram.
+          if (ev.connected && !wasConnected) {
+            void refreshList();
+            void sessionRef.current?.resync();
+          }
+          wasConnected = ev.connected;
+          return;
+        }
         clearTimeout(refreshTimer);
         refreshTimer = setTimeout(() => void refreshList(), 150);
         void sessionRef.current?.handleEvent(ev);
@@ -389,7 +422,7 @@ export function App() {
     const beforeUnload = (e: BeforeUnloadEvent) => {
       const s = sessionRef.current;
       if (s?.dirty) {
-        void s.save();
+        void s.save({ keepalive: true });
         e.preventDefault();
       }
     };
@@ -432,13 +465,19 @@ export function App() {
 
   const deleteDiagram = async (target: string) => {
     const b = backendRef.current!;
-    const isCurrent = sessionRef.current?.name === target;
+    const current = sessionRef.current?.name === target ? sessionRef.current : null;
+    const isCurrent = !!current;
+    // Detach first so its own delete event doesn't raise the "deleted elsewhere" banner; reattach on failure.
+    if (current) sessionRef.current = null;
     try {
-      if (isCurrent) {
-        sessionRef.current!.dispose();
-        sessionRef.current = null;
-      }
       await b.remove(target);
+    } catch (e) {
+      if (current && !sessionRef.current) sessionRef.current = current;
+      toast({ message: (e as Error).message, hint: (e as { hint?: string }).hint, kind: 'error' });
+      return;
+    }
+    current?.dispose();
+    try {
       const list = await b.list();
       setDiagrams(list);
       if (isCurrent) await openFallback(list);
