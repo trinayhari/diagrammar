@@ -305,6 +305,7 @@ export function ShortcutsDialog(props: { onClose: () => void; mod: string }) {
     [`${m} Z  /  ${m} ⇧ Z`, 'Undo / redo (code and canvas share one history)'],
     ['Click, ⇧ click, drag on empty', 'Select, add to selection, box select'],
     ['Drag', 'Move nodes (pins their position)'],
+    ['Drag onto / out of a group', 'Move nodes and groups into or out of it'],
     ['Double-click', 'Edit a label · on empty canvas: new node'],
     ['Drag a node handle', 'Connect · drop on empty canvas: new connected node'],
     ['⌫  /  Delete', 'Delete selection'],

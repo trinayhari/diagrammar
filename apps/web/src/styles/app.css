@@ -2381,3 +2381,23 @@ body.resizing .splitter {
   color: var(--text-muted);
   font-size: 12.5px;
 }
+
+/* Dragging into / out of a group */
+.ov-drop {
+  fill: var(--accent-softer);
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+.drop-hint {
+  position: absolute;
+  z-index: 50;
+  pointer-events: none;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 12px;
+  white-space: nowrap;
+  box-shadow: var(--shadow-md);
+}

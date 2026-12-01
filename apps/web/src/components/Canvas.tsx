@@ -1,6 +1,6 @@
 import type { Box, EditOp, Layout, Point } from '@flowdraft/core';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { addNodeOps, connectOps, connectToNewNodeOps, draggedNodes, labelOp, movedPositions } from '../lib/canvasOps';
+import { addNodeOps, connectOps, connectToNewNodeOps, dragParent, dragRoots, draggedNodes, dropTargetGroup, labelOp, movedPositions, reparentOps, withParent } from '../lib/canvasOps';
 import { changedIds, dragLayout, type LayoutPart, type View } from '../lib/engine';
 
 const KINDS: Array<[LayoutPart, string]> = [
@@ -56,7 +56,19 @@ export interface CanvasProps {
 
 type Gesture =
   | { kind: 'pan'; start: Point; vp: Viewport }
-  | { kind: 'drag'; startClient: Point; starts: Record<string, Point>; moved: boolean; key: string; additive: boolean }
+  | {
+      kind: 'drag';
+      startClient: Point;
+      starts: Record<string, Point>;
+      moved: boolean;
+      key: string;
+      additive: boolean;
+      /** The selected nodes and groups moved as units, and the group they're in now. */
+      roots: Array<{ kind: 'node' | 'group'; id: string }>;
+      parent: string | null;
+      /** The group a drop puts them in (when it differs from `parent`), with where to show the hint. */
+      target?: { group: string | null; at: Point };
+    }
   | { kind: 'connect'; from: string; start: Point; cur: Point; target: string | null; overUi?: boolean }
   | { kind: 'marquee'; start: Point; cur: Point; additive: boolean; base: Selection }
   | null;
@@ -420,12 +432,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
   }, [props.svg]);
 
   const renderDrag = useCallback(
-    (positions: Record<string, Point>) => {
+    (positions: Record<string, Point>, intoGroup?: string | null, roots: Array<{ kind: string; id: string }> = []) => {
       cancelAnimationFrame(raf.current);
       raf.current = requestAnimationFrame(() => {
         const v = propsRef.current.view;
         if (!v) return;
-        const l = dragLayout(v, positions);
+        const l = dragLayout(v, positions, intoGroup === undefined ? v.diagram : withParent(v.diagram, roots, intoGroup));
         patchDrag(l);
         setDrag({ layout: l });
       });
@@ -469,7 +481,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
           if (b) starts[id] = { x: b.x, y: b.y };
         }
         el.current!.setPointerCapture(e.pointerId);
-        setGestureBoth({ kind: 'drag', startClient: { x: e.clientX, y: e.clientY }, starts, moved: false, key, additive });
+        const roots = dragRoots(view.diagram, next.includes(key) ? next : [key]);
+        const parent = dragParent(view.diagram, roots, parseRefKey(key));
+        setGestureBoth({ kind: 'drag', startClient: { x: e.clientX, y: e.clientY }, starts, moved: false, key, additive, roots, parent });
       }
       return;
     }
@@ -491,6 +505,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       autoFit.current = false;
       applyVp({ ...g.vp, x: g.vp.x + e.clientX - g.start.x, y: g.vp.y + e.clientY - g.start.y });
     } else if (g.kind === 'drag') {
+      // A mouse move without the button down isn't part of this drag (a second pointer device, synthetic input).
+      if (e.pointerType === 'mouse' && e.buttons === 0) return;
       // Deltas in screen space, so a viewport change mid-gesture can't turn a click into a move.
       const dx = (e.clientX - g.startClient.x) / vpRef.current.s;
       const dy = (e.clientY - g.startClient.y) / vpRef.current.s;
@@ -499,7 +515,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
         g.moved = true;
         setHover(null);
       }
-      renderDrag(movedPositions(g.starts, dx, dy, e.altKey ? 0 : 1));
+      // Over another group (or out of this one), the drop changes membership: preview it and say so.
+      const v = propsRef.current.view;
+      const over = v ? dropTargetGroup(v.diagram, v.layout.groups, world, g.roots) : g.parent;
+      const r = el.current!.getBoundingClientRect();
+      const target = over !== g.parent ? { group: over, at: { x: e.clientX - r.left, y: e.clientY - r.top } } : undefined;
+      if (target || g.target) setGestureBoth({ ...g, target });
+      renderDrag(movedPositions(g.starts, dx, dy, e.altKey ? 0 : 1), target ? target.group : undefined, g.roots);
     } else if (g.kind === 'connect') {
       const under = document.elementFromPoint(e.clientX, e.clientY);
       // Over the inspector or the toolbars, a drop means nothing (it must not add a node hidden under them).
@@ -535,9 +557,17 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       if (g.moved) {
         const dx = (e.clientX - g.startClient.x) / vpRef.current.s;
         const dy = (e.clientY - g.startClient.y) / vpRef.current.s;
-        props.onMove(movedPositions(g.starts, dx, dy, e.altKey ? 0 : 1));
-        // The move re-renders synchronously; if it changed nothing (dropped where it was), undo the patches.
-        requestAnimationFrame(restoreSvg);
+        const positions = movedPositions(g.starts, dx, dy, e.altKey ? 0 : 1);
+        // A membership change re-runs ELK (async): keep the drag frame on screen until its SVG replaces it.
+        if (g.target && view) {
+          props.onApply(reparentOps(view.diagram, g.roots, g.target.group, positions), { select: propsRef.current.selection });
+          // If the edit was refused (a toast says why), nothing re-renders: put the original back. A no-op once the new SVG is in.
+          setTimeout(restoreSvg, 2000);
+        } else {
+          props.onMove(positions);
+          // The move re-renders synchronously; if it changed nothing (dropped where it was), undo the patches.
+          requestAnimationFrame(restoreSvg);
+        }
       } else {
         if (!g.additive && propsRef.current.selection.length > 1) props.onSelect([g.key]);
         // A click: once the inspector is up, keep the element out from under it.
@@ -622,6 +652,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       overlay.push(<line key="connect" className="ov-connect" x1={gesture.start.x} y1={gesture.start.y} x2={gesture.cur.x} y2={gesture.cur.y} />);
       overlay.push(<circle key="connect-end" className="ov-connect-end" cx={gesture.cur.x} cy={gesture.cur.y} r={4 / s} />);
     }
+    if (gesture?.kind === 'drag' && gesture.target?.group) overlay.push(outline(`group:${gesture.target.group}`, 'ov-drop'));
     if (gesture?.kind === 'marquee') {
       const r = rectFrom(gesture.start, gesture.cur);
       overlay.push(<rect key="marquee" className="ov-marquee" x={r.x} y={r.y} width={r.w} height={r.h} />);
@@ -698,6 +729,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
           />
         )}
       </div>
+      {gesture?.kind === 'drag' && gesture.target && view && (
+        <div className="drop-hint" style={{ left: gesture.target.at.x + 14, top: gesture.target.at.y + 18 }} data-testid="drop-hint">
+          {gesture.target.group
+            ? <>Move into <strong>{view.diagram.groups.find((x) => x.id === gesture.target!.group)?.label ?? gesture.target.group}</strong></>
+            : <>Move out of <strong>{view.diagram.groups.find((x) => x.id === gesture.parent)?.label ?? gesture.parent}</strong></>}
+        </div>
+      )}
       {props.emptyHint}
       {props.children}
     </div>

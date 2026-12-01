@@ -104,6 +104,9 @@ renders on machines with no fonts installed.
   Right: live preview, re-rendered on every keystroke (layout runs in the browser via core).
 - Canvas editing: select (click), drag to move (pins position), double-click to rename, connect handle to
   draw an edge, Delete key to remove, toolbar to add shapes, auto-layout (unpin all), zoom/fit, themes.
+  Dragging nodes or groups onto another group (highlighted while dragging) or out of theirs writes
+  `update_node {group}` / `update_group {parent}`; the drop position is pinned when the layout is hand-placed
+  (every other node pinned), otherwise auto-layout places them in their new group.
   Every canvas action is a core edit op applied to the source, so the code view stays the truth.
 - Two-way sync: clicking a node highlights and scrolls to its line; moving the cursor in the code selects
   the node under it (like SyncTeX in Overleaf).
