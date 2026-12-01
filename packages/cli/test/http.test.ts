@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { EXAMPLES } from '@flowdraft/core';
-import { createApp } from '../src/http.js';
+import { API_BODY_MAX, IMPORT_BODY_MAX, createApp } from '../src/http.js';
 
 import { DiagramStore } from '../src/store.js';
 import { SAMPLE, tempDir } from './helpers.js';
@@ -278,6 +278,57 @@ describe('info, security and static files', () => {
     for (const p of ['/..%2F..%2Fetc%2Fpasswd', '/../../etc/passwd', '/assets/..%2F..%2F..%2Fetc%2Fhosts']) {
       expect(await (await web.request(p)).text()).not.toMatch(/root:|localhost/);
     }
+  });
+});
+
+describe('body limits', () => {
+  const big = (n: number) => 'a -> b\n' + '#'.repeat(n);
+  const streamed = (text: string) =>
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        const bytes = new TextEncoder().encode(text);
+        for (let i = 0; i < bytes.length; i += 1 << 16) c.enqueue(bytes.subarray(i, i + (1 << 16)));
+        c.close();
+      },
+    });
+
+  it('refuses oversized bodies on every /api route that reads one with 413 and a hint', async () => {
+    const source = big(API_BODY_MAX);
+    for (const [method, path] of [
+      ['PUT', '/api/diagrams/huge'],
+      ['POST', '/api/diagrams'],
+      ['POST', '/api/diagrams/huge/rename'],
+      ['POST', '/api/render.svg'],
+      ['POST', '/api/render.png'],
+    ] as const) {
+      const res = await req(path, { method, json: { name: 'huge', newName: 'x', source } });
+      expect(res.status, `${method} ${path}`).toBe(413);
+      expect(await res.json()).toMatchObject({ code: 'too_large', error: 'Request body is over 2 MB', hint: expect.stringMatching(/1 MB/) });
+    }
+    expect(await store.exists('huge')).toBe(false);
+  });
+
+  it('counts bodies sent without a Content-Length too', async () => {
+    const res = await app.request('/api/diagrams/huge', {
+      method: 'PUT',
+      body: streamed(JSON.stringify({ source: big(API_BODY_MAX) })),
+      headers: { 'Content-Type': 'application/json', 'Transfer-Encoding': 'chunked' },
+      duplex: 'half',
+    } as RequestInit);
+    expect(res.status).toBe(413);
+    expect(await store.exists('huge')).toBe(false);
+  });
+
+  it('lets normal sizes through, and import and /mcp take more', async () => {
+    let res = await req('/api/diagrams/fits', { method: 'PUT', json: { source: big(API_BODY_MAX - 1024) } });
+    expect(res.status).toBe(200);
+    await store.delete('fits');
+    // 3 MB is over the diagram limit but within import's
+    res = await req('/api/import', { method: 'POST', json: { from: 'mermaid', source: 'flowchart LR\n  a --> b\n%%' + 'x'.repeat(3 << 20) } });
+    expect(res.status).not.toBe(413);
+    res = await req('/mcp', { method: 'POST', json: { jsonrpc: '2.0', id: 1, method: 'ping', params: { pad: 'x'.repeat(IMPORT_BODY_MAX) } }, headers: { Accept: 'application/json, text/event-stream' } });
+    expect(res.status).toBe(413);
+    expect(await res.json()).toMatchObject({ code: 'too_large', hint: expect.stringMatching(/import_diagram/) });
   });
 });
 

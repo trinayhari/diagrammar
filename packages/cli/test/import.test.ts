@@ -507,4 +507,38 @@ describe('POST /api/import', () => {
     res = await post({ from: 'mermaid' });
     expect(res.status).toBe(400);
   });
+
+  it('takes rbac, foldServices and keepGlue like import_diagram', async () => {
+    const app = createApp({ store, webDir: join(dir, 'noweb') });
+    const post = (json: unknown) => app.request('/api/import', { method: 'POST', body: JSON.stringify(json), headers: { 'Content-Type': 'application/json' } });
+    const nodes = async (res: Response) => {
+      expect(res.status).toBe(201);
+      return parse((await store.read((await res.json()).name)).source).diagram.nodes.length;
+    };
+    const rbac =
+      'apiVersion: v1\nkind: ServiceAccount\nmetadata: {name: app}\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata: {name: reader}\nrules: []\n---\n' +
+      'apiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata: {name: app-reader}\nroleRef: {kind: Role, name: reader, apiGroup: rbac.authorization.k8s.io}\nsubjects: [{kind: ServiceAccount, name: app}]\n---\n' +
+      'apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}\nspec: {template: {metadata: {labels: {app: web}}, spec: {serviceAccountName: app, containers: [{name: c, image: x}]}}}\n';
+    expect(await nodes(await post({ from: 'kubernetes', source: rbac, name: 'flags/rbac-off' }))).toBe(1);
+    expect(await nodes(await post({ from: 'kubernetes', source: rbac, name: 'flags/rbac-on', rbac: true }))).toBe(4);
+
+    const svc = (n: string) => `---\napiVersion: v1\nkind: Service\nmetadata: {name: ${n}}\nspec: {selector: {app: ${n}}, ports: [{port: 80}]}\n`;
+    const dep = (n: string) => `---\napiVersion: apps/v1\nkind: Deployment\nmetadata: {name: ${n}}\nspec: {template: {metadata: {labels: {app: ${n}}}, spec: {containers: [{name: c, image: x}]}}}\n`;
+    const k8s = svc('web') + svc('api') + dep('web') + dep('api');
+    expect(await nodes(await post({ from: 'k8s', source: k8s, name: 'flags/fold-off' }))).toBe(4);
+    expect(await nodes(await post({ from: 'k8s', source: k8s, name: 'flags/fold-on', foldServices: true }))).toBe(2);
+
+    const tf = 'resource "aws_iam_role" "r" { name = "r" }\nresource "aws_lambda_function" "f" { role = aws_iam_role.r.arn }\nresource "aws_iam_role_policy_attachment" "a" {\n  role = aws_iam_role.r.name\n  policy_arn = "arn:aws:iam::aws:policy/x"\n}\n';
+    expect(await nodes(await post({ from: 'terraform', source: tf, name: 'flags/glue-off' }))).toBe(2);
+    expect(await nodes(await post({ from: 'tf', source: tf, name: 'flags/glue-on', keepGlue: true }))).toBe(3);
+
+    let res = await post({ from: 'terraform', source: tf, rbac: true });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/rbac is for from: "kubernetes"; from is "terraform"/);
+    res = await post({ from: 'kubernetes', source: k8s, keepGlue: true });
+    expect(res.status).toBe(400);
+    res = await post({ from: 'kubernetes', source: k8s, foldServices: 'yes' });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/"foldServices" must be true or false/);
+  });
 });

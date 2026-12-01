@@ -70,7 +70,7 @@ route, so the editor should encode names with `encodeURIComponent`.
 | `GET /api/diagrams/:name/history` | | `{ entries: [{ id, at, author, summary }] }` |
 | `GET /api/diagrams/:name/history/:id` | | `{ source }` |
 | `GET /api/diagrams/:name/export.(svg\|png\|drawio\|mermaid\|excalidraw)` | `?theme=` `?scale=` `?download=0` | file download (`download=0` drops `Content-Disposition`, for `<img>`); files are named `<name>.svg`, `.png`, `.drawio`, `.mmd`, `.excalidraw` |
-| `POST /api/import` | `{ from, source, name?, title?, direction?, overwrite?, author? }` | 201 `{ name, version, updatedAt, warnings, errors }` — converts `source` (text) with core's importer and creates the diagram (author default `user`). `from`: `mermaid`, `dot`, `drawio`, `kubernetes` (`k8s`), `terraform` (`tf`), `compose`; `helm` is refused (send `helm template` output as `kubernetes`). No name: `imported-<from>`, `-2`…; 409 if it exists unless `overwrite`; 400 `empty_import` (with `warnings`) when nothing could be drawn; `source` ≤ 5 MB. `warnings` are the importer's notes, `errors` counts parse errors in the result (normally 0) |
+| `POST /api/import` | `{ from, source, name?, title?, direction?, overwrite?, author?, rbac?, foldServices?, keepGlue? }` | 201 `{ name, version, updatedAt, warnings, errors }` — converts `source` (text) with core's importer and creates the diagram (author default `user`). `from`: `mermaid`, `dot`, `drawio`, `kubernetes` (`k8s`), `terraform` (`tf`), `compose`; `helm` is refused (send `helm template` output as `kubernetes`). No name: `imported-<from>`, `-2`…; 409 if it exists unless `overwrite`; 400 `empty_import` (with `warnings`) when nothing could be drawn; `source` ≤ 5 MB. `warnings` are the importer's notes, `errors` counts parse errors in the result (normally 0). `rbac` and `foldServices` (kubernetes) and `keepGlue` (terraform) are booleans that work as in `import_diagram`; given for another format, 400 |
 | `POST /api/render.(svg\|png)` | `{ source, theme?, scale? }` | image (for previews of unsaved source); `X-Flowdraft-Errors` header counts errors |
 | `GET /api/icons/search?q=&limit=` | | `{ icons: [{ name, set }] }`, `name` being the full `prefix:name` (`logos:aws-lambda`), `set` its prefix |
 | `GET /api/icons/sets` | | `{ sets: [{ prefix, name, total, license, description }] }` |
@@ -81,7 +81,9 @@ route, so the editor should encode names with `encodeURIComponent`.
 
 `author` is `"user"`, `"agent"` or `"external"` (a change seen on disk; when another FlowDraft process
 on the same folder made it, its snapshot's author is used instead). The editor shows who changed what.
-Errors are `{ error, hint, code }` with a 4xx/5xx status (`invalid_name`, `not_found`, `exists`, `conflict`,
+Request bodies are capped before they're buffered: 2 MB on every `/api/*` route that reads one (diagram writes, create,
+rename, render previews; a diagram's source is at most about 1 MB), 10 MB on `POST /api/import` and `POST /mcp`; over the cap
+is 413 `too_large` with a hint. Errors are `{ error, hint, code }` with a 4xx/5xx status (`invalid_name`, `not_found`, `exists`, `conflict`,
 `not_implemented`, …). The server only answers loopback host names (DNS-rebinding protection; `--host`
 adds one) and refuses writes whose `Origin` isn't on localhost; CORS allows any localhost origin, so a
 Vite dev server can call the API directly. Other `GET`s serve the built editor, with `index.html` for `/`
