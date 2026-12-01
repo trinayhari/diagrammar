@@ -723,18 +723,20 @@ export function App() {
       e.preventDefault();
       // The import dialog handles drops on itself; elsewhere (or with another dialog up) start an import.
       if (dialogRef.current?.kind === 'import') return;
+      // Captured before it reaches the code editor, which would otherwise paste the file's text into the source.
+      e.stopPropagation();
       const files = await filesFromDrop(e.dataTransfer);
       if (files.length) setDialog({ kind: 'import', files });
     };
     window.addEventListener('dragover', over);
     window.addEventListener('dragenter', enter);
     window.addEventListener('dragleave', leave);
-    window.addEventListener('drop', drop);
+    window.addEventListener('drop', drop, true);
     return () => {
       window.removeEventListener('dragover', over);
       window.removeEventListener('dragenter', enter);
       window.removeEventListener('dragleave', leave);
-      window.removeEventListener('drop', drop);
+      window.removeEventListener('drop', drop, true);
     };
   }, []);
 

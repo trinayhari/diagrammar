@@ -63,3 +63,56 @@ test('editor + agent loop against the real server', async ({ page, baseURL }) =>
   await agent.close();
   expect(problems).toEqual([]);
 });
+
+test('import: paste Mermaid, upload draw.io, preview live, create diagrams', async ({ page }) => {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => m.type() === 'error' && problems.push(`console: ${m.text()}`));
+  await page.goto('/');
+  await expect(page.getByTestId('canvas')).toBeVisible();
+
+  // Paste a Mermaid flowchart: detected, converted and previewed in the browser.
+  await page.getByTestId('import-button').click();
+  await page.getByTestId('import-text').fill('flowchart LR\n  subgraph backend [Backend]\n    api(API) --> db[(Orders DB)]\n  end\n  web[Web app] -->|HTTPS| api\n');
+  await expect(page.getByTestId('import-format')).toContainText('Auto: Mermaid flowchart');
+  await expect(page.getByTestId('import-counts')).toHaveText('3 nodes · 2 edges · 1 group');
+  await expect(page.getByTestId('import-preview').locator('svg [data-fd-kind="node"][data-fd-id="db"]')).toBeVisible();
+  await page.getByTestId('import-name').fill('from-mermaid');
+  await page.getByRole('button', { name: 'Create diagram' }).click();
+  await expect(page).toHaveURL(/\/d\/from-mermaid$/);
+  await expect(node(page, 'api')).toBeVisible();
+  const src = await serverSource(page, 'from-mermaid');
+  expect(src).toMatch(/group backend "Backend" \{/);
+  expect(src).toContain('db: Orders DB [shape: cylinder]');
+
+  // Upload a two-page draw.io file: the page picker switches what's imported; warnings are shown.
+  await page.getByTestId('import-button').click();
+  const fixture = new URL('../../../packages/core/test/interop/fixtures/drawio/handmade.drawio', import.meta.url).pathname;
+  await page.getByTestId('import-file').setInputFiles(fixture);
+  await expect(page.getByTestId('import-format')).toContainText('Auto: draw.io');
+  await expect(page.getByLabel('draw.io page')).toBeVisible();
+  await expect(page.getByTestId('import-warnings')).toContainText('not connected at both ends');
+  await expect(page.getByTestId('import-name')).toHaveValue('handmade');
+  await page.getByRole('button', { name: 'Create diagram' }).click();
+  await expect(page).toHaveURL(/\/d\/handmade$/);
+  await expect(node(page, 'customer')).toBeVisible();
+  expect(await serverSource(page, 'handmade')).toMatch(/^title "Order flow"/);
+
+  // Dropping a file on the code pane opens the import dialog with it (and doesn't paste it into the source).
+  const before = await serverSource(page, 'handmade');
+  const dt = await page.evaluateHandle(() => {
+    const d = new DataTransfer();
+    d.items.add(new File(['services:\n  web:\n    image: nginx\n    depends_on: [api]\n  api:\n    image: node:22\n'], 'docker-compose.yml'));
+    return d;
+  });
+  for (const type of ['dragenter', 'dragover', 'drop']) await page.locator('.cm-content').dispatchEvent(type, { dataTransfer: dt });
+  await expect(page.getByTestId('import-format')).toContainText('Auto: Docker Compose');
+  await expect(page.getByTestId('import-counts')).toContainText('2 nodes');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('import-dialog')).toHaveCount(0);
+  await page.waitForTimeout(800);
+  expect(await serverSource(page, 'handmade')).toBe(before);
+  await expect(page.locator('.cm-content')).not.toContainText('services:');
+
+  expect(problems).toEqual([]);
+});
