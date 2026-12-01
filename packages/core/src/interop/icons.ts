@@ -80,7 +80,7 @@ const AWS_ICONS: [RegExp, string][] = [
   [/sns/, 'logos:aws-sns'],
   [/cloudfront/, 'logos:aws-cloudfront'],
   [/route_?53/, 'logos:aws-route53'],
-  [/(^|_)(lb|alb|elb|nlb)(_|$)|load_?balancer/, 'logos:aws-elb'],
+  [/(^|_)(lb|alb|elb|nlb)(_|$)|load_?balanc/, 'logos:aws-elb'],
   [/eks/, 'logos:aws-eks'],
   [/ecs/, 'logos:aws-ecs'],
   [/fargate/, 'logos:aws-fargate'],

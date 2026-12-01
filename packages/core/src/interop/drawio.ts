@@ -28,6 +28,7 @@ import {
   type ImportResult,
 } from './common.js';
 import { iconForAwsShape } from './icons.js';
+import { tint } from '../colors.js';
 import { findAll, parseXml, type XmlElement } from './xml.js';
 
 export interface DrawioExportOptions {
@@ -147,6 +148,7 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
       strokeColor: opaque(c.stroke),
       fontColor: opaque(c.text),
       dashed: c.dashed ? 1 : undefined,
+      fdGroup: 1, // stays a group on re-import even when empty
     });
     cells.push(
       `<mxCell id="${escapeXml(g.id)}" value="${escapeXml(escapeHtml(g.label))}" style="${style}" vertex="1" parent="${escapeXml(g.parent && layout.groups[g.parent] ? g.parent : '1')}"><mxGeometry x="${fmt(a.x - p.x)}" y="${fmt(a.y - p.y)}" width="${fmt(box.w)}" height="${fmt(box.h)}" as="geometry"/></mxCell>`,
@@ -316,6 +318,8 @@ interface Cell {
   geo?: { x: number; y: number; w: number; h: number; relative: boolean };
   tooltip?: string;
   link?: string;
+  /** Attributes of the UserObject/object wrapping the cell (placeholder values). */
+  vars?: Record<string, string>;
 }
 
 export function parseDrawioStyle(style: string): { style: Record<string, string>; base: string } {
@@ -421,9 +425,11 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     let id = el.attrs.id;
     let tooltip: string | undefined;
     let link: string | undefined;
+    let vars: Record<string, string> | undefined;
     if (el.name === 'UserObject' || el.name === 'object') {
       cellEl = el.children.find((c) => c.name === 'mxCell') ?? el;
       label = el.attrs.label ?? '';
+      vars = el.attrs;
       tooltip = el.attrs.tooltip;
       link = el.attrs.link;
     } else if (el.name !== 'mxCell') continue;
@@ -446,6 +452,7 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
         : undefined,
       tooltip,
       link,
+      vars,
     });
   }
   const byId = new Map(cells.map((c) => [c.id, c]));
@@ -470,6 +477,17 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     }
   }
   if (cycles) warnings.push(`Broke ${cycles} cycle${cycles > 1 ? 's' : ''} in the cells' parent links.`);
+
+  // placeholders="1": "%c4Name%" in a label is the c4Name attribute of the cell's object, or of an ancestor's
+  // (C4 shapes, network templates with "%subnet%.1").
+  for (const c of cells) {
+    if (c.vars?.placeholders !== '1') continue;
+    c.value = c.value.replace(/%([A-Za-z_][\w.-]*)%/g, (m, k: string) => {
+      if (k === 'label' || k === 'placeholders') return m;
+      for (let p: Cell | undefined = c, n = 0; p && n < 100; p = byId.get(p.parent), n++) if (p.vars && k in p.vars) return escapeHtml(p.vars[k]);
+      return m;
+    });
+  }
   const isLayer = (c: Cell | undefined) => !!c && !c.vertex && !c.edge && (!c.parent || !byId.get(c.parent)?.vertex);
   const text = (c: Cell) => (c.style.html === '1' || /<[a-z][^>]*>|&[a-z#0-9]+;/i.test(c.value) ? htmlToText(c.value) : c.value).trim();
 
@@ -493,9 +511,12 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
   for (const v of vertices) childCount.set(v.parent, (childCount.get(v.parent) ?? 0) + 1);
   // Invisible draw.io "group" cells (selection groups) are flattened; containers become groups.
   const invisibleGroup = (c: Cell) => c.base === 'group' && !text(c);
+  /** Containers inferred from geometry (see below): cell id → the shape it sits inside. */
+  const visualParent = new Map<string, Cell>();
+  const parentOf = (c: Cell) => visualParent.get(c.id) ?? byId.get(c.parent);
   const effectiveParent = (c: Cell): Cell | undefined => {
-    let p = byId.get(c.parent);
-    while (p && p.vertex && invisibleGroup(p)) p = byId.get(p.parent);
+    let p = parentOf(c);
+    while (p && p.vertex && invisibleGroup(p)) p = parentOf(p);
     return p && p.vertex ? p : undefined;
   };
   const depthCache = new Map<string, number>();
@@ -519,7 +540,9 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
   const isContainer = (c: Cell) =>
     !invisibleGroup(c) &&
     depthOf(c) < MAX_NEST &&
-    ((childCount.get(c.id) ?? 0) > 0 || c.style.container === '1' || c.base === 'swimlane' || c.style.shape === 'swimlane' || /mxgraph\.aws4\.group/.test(c.style.shape ?? ''));
+    // Only a box with something in it is a group: an empty swimlane or AWS group box drawn as a group would
+    // be laid out apart from everything (groups have no pinned position); as a node it stays where it was.
+    ((childCount.get(c.id) ?? 0) > 0 || c.style.fdGroup === '1');
 
   // Absolute geometry (iterative: nesting can be thousands deep)
   const absCache = new Map<string, Point>();
@@ -544,17 +567,55 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     return base;
   };
 
+  // Containment drawn but not declared: AWS/Azure diagrams and most hand-drawn ones put the VPC, subnet or
+  // "Databases" box behind its members as a sibling, not as their parent. A member is a shape that lies inside
+  // an earlier (painted below it), larger, box-like sibling; it goes into the smallest such box.
+  if (vertices.length <= 3000) {
+    const order = new Map(cells.map((c, i) => [c.id, i]));
+    const boxOf = (c: Cell) => {
+      const p = absPos(c);
+      return { x: p.x, y: p.y, w: c.geo?.w ?? 0, h: c.geo?.h ?? 0 };
+    };
+    const real = vertices.filter((v) => !invisibleGroup(v) && v.geo && v.geo.w > 0 && v.geo.h > 0 && !v.geo.relative);
+    const areas = real.filter(boxLike);
+    const scope = new Map(real.map((v) => [v.id, effectiveParent(v)?.id ?? '']));
+    const boxes = new Map(real.map((v) => [v.id, boxOf(v)]));
+    const inside = (a: Box, o: Box) => a.x >= o.x - 1 && a.y >= o.y - 1 && a.x + a.w <= o.x + o.w + 1 && a.y + a.h <= o.y + o.h + 1;
+    const crosses = (a: Box, o: Box) => a.x < o.x + o.w && o.x < a.x + a.w && a.y < o.y + o.h && o.y < a.y + a.h && !inside(a, o) && !inside(o, a);
+    // An outline-only box (fillColor=none) can be drawn over its members, and is the weaker claim when boxes
+    // cross: rows ("Databases") drawn across columns ("Private subnet 1", "Private subnet 2").
+    const weak = (c: Cell) => c.style.fillColor === 'none';
+    const found = new Map<string, Cell>();
+    for (const v of real) {
+      const vb = boxes.get(v.id)!;
+      const holders = areas
+        .filter((a) => {
+          if (a === v || scope.get(a.id) !== scope.get(v.id)) return false;
+          if (order.get(a.id)! > order.get(v.id)! && !weak(a)) return false; // painted over v: covers it, doesn't hold it
+          const ab = boxes.get(a.id)!;
+          return ab.w * ab.h > vb.w * vb.h * 1.2 && inside(vb, ab);
+        })
+        .sort((a, c) => boxes.get(a.id)!.w * boxes.get(a.id)!.h - boxes.get(c.id)!.w * boxes.get(c.id)!.h);
+      const best = holders.find((a) => !weak(a) || !holders.some((o) => !weak(o) && crosses(boxes.get(a.id)!, boxes.get(o.id)!)));
+      if (best) found.set(v.id, best);
+    }
+    for (const [id, a] of found) {
+      visualParent.set(id, a);
+      childCount.set(a.id, (childCount.get(a.id) ?? 0) + 1);
+    }
+  }
+
   // Ids
   const fdId = new Map<string, string>();
   const unknownShapes = new Set<string>();
-  const shapes = new Map<string, { shape?: Shape; icon?: string }>();
+  const shapes = new Map<string, ShapeInfo>();
   for (const v of vertices) {
     if (invisibleGroup(v)) continue;
-    const info = isContainer(v) ? {} : guessShape(v, unknownShapes);
+    const info: ShapeInfo = isContainer(v) ? {} : guessShape(v, unknownShapes);
     shapes.set(v.id, info);
     const label = text(v);
     const nice = isValidId(v.id) && !AUTO_ID.test(v.id) && v.id.length <= 40 && !/^\d/.test(v.id);
-    const hint = nice ? v.id : label.split('\n')[0] || iconLabel(info.icon) || info.shape || (isContainer(v) ? 'group' : 'node');
+    const hint = nice ? v.id : label.split('\n')[0] || iconLabel(info.icon) || info.name || info.shape || (isContainer(v) ? 'group' : 'node');
     fdId.set(v.id, b.uniqueId(nice ? v.id : hint.toLowerCase(), isContainer(v) ? 'g' : 'n'));
   }
 
@@ -563,18 +624,31 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
   const depth = new Map(containers.map((g) => [g.id, depthOf(g)]));
   for (const g of [...containers].sort((a, c) => depth.get(a.id)! - depth.get(c.id)!)) {
     const p = effectiveParent(g);
-    const attrs = dropDefaultColors(colorAttrs({ fill: g.style.fillColor ?? g.style.swimlaneFillColor, stroke: g.style.strokeColor }), 'group');
+    const attrs = dropDefaultColors(colorAttrs({ fill: seeThrough(g.style.fillColor ?? g.style.swimlaneFillColor, g.style), stroke: g.style.strokeColor }), 'group');
     delete attrs.text;
-    b.group(fdId.get(g.id)!, text(g) || undefined, attrs, p ? fdId.get(p.id) ?? null : null);
+    b.group(fdId.get(g.id)!, text(g), attrs, p ? fdId.get(p.id) ?? null : null);
   }
-  const nodeCells = vertices.filter((v) => !invisibleGroup(v) && !isContainer(v));
+  // Unlabeled boxes with nothing in them and no edges are frames and backdrops that held nothing we kept.
+  const attached = new Set(cells.filter((c) => c.edge).flatMap((e) => [e.source, e.target]));
+  const blank = (v: Cell) => boxLike(v) && !text(v) && !attached.has(v.id) && !isContainer(v) && !shapes.get(v.id)?.shape && !shapes.get(v.id)?.icon;
+  const nodeCells = vertices.filter((v) => !invisibleGroup(v) && !isContainer(v) && !blank(v));
   for (const v of nodeCells) {
     const info = shapes.get(v.id) ?? {};
     const attrs: Attrs = {};
     if (info.icon) attrs.icon = info.icon;
     if (info.shape && info.shape !== 'rounded' && !(info.shape === 'icon' && info.icon)) attrs.shape = info.shape;
-    if (info.shape !== 'text' && info.shape !== 'icon') {
-      Object.assign(attrs, dropDefaultColors(colorAttrs({ fill: v.style.fillColor, stroke: v.style.strokeColor, text: v.style.fontColor }), 'node'));
+    if (info.stencil) {
+      // A cloud-vendor glyph we have no logo for: its fillColor paints the glyph (often the same as the label
+      // color), so a box filled with it is unreadable. Keep the color as the border only.
+      const accent = normalizeColor(v.style.fillColor) ?? normalizeColor(v.style.strokeColor);
+      if (accent && !info.icon && !/^#(fff|ffffff|000|000000)$/.test(accent)) Object.assign(attrs, colorAttrs({ stroke: accent }));
+    } else if (info.shape !== 'text' && info.shape !== 'icon') {
+      const colors = dropDefaultColors(colorAttrs({ fill: seeThrough(v.style.fillColor, v.style), stroke: v.style.strokeColor, text: v.style.fontColor }), 'node');
+      if (colors.text && colors.text === colors.fill) delete colors.text; // label below the shape in draw.io
+      // FlowDraft draws a person's or an icon's label below it, on the background: drop light text colors
+      // that were meant to sit on the shape's fill (C4 people have white labels).
+      if (colors.text && (info.shape === 'person' || info.icon) && light(colors.text)) delete colors.text;
+      Object.assign(attrs, colors);
     }
     if (v.style.fdWidth) attrs.width = v.style.fdWidth;
     if (v.style.fdHeight) attrs.height = v.style.fdHeight;
@@ -582,9 +656,12 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     if (v.link && !/^data:/.test(v.link)) attrs.link = v.link;
     const p = effectiveParent(v);
     const id = fdId.get(v.id)!;
-    b.node(id, text(v) || iconLabel(info.icon), attrs, p && fdId.has(p.id) ? fdId.get(p.id)! : null);
+    b.node(id, text(v) || iconLabel(info.icon) || info.name || '', attrs, p && fdId.has(p.id) ? fdId.get(p.id)! : null);
   }
-  if (unknownShapes.size) warnings.push(`Drawn as plain boxes (no FlowDraft equivalent): ${[...unknownShapes].slice(0, 12).join(', ')}${unknownShapes.size > 12 ? ', …' : ''}.`);
+  if (unknownShapes.size) {
+    const names = [...new Set([...unknownShapes].map((u) => (/^stencil\(/.test(u) ? 'custom stencils' : u.length > 60 ? u.slice(0, 57) + '…' : u)))];
+    warnings.push(`Drawn as plain boxes (no FlowDraft equivalent): ${names.slice(0, 12).join(', ')}${names.length > 12 ? ', …' : ''}.`);
+  }
 
   // Edges
   const resolveEnd = (id?: string): string | undefined => {
@@ -593,12 +670,17 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     return c ? fdId.get(c.id) : undefined;
   };
   let dangling = 0;
+  let inner = 0;
   const vectors: Point[] = [];
   for (const e of cells.filter((c) => c.edge)) {
     const from = resolveEnd(e.source);
     const to = resolveEnd(e.target);
     if (!from || !to) {
       dangling++;
+      continue;
+    }
+    if (from === to && e.source !== e.target) {
+      inner++; // between two parts of one shape (e.g. ports of a switch drawn as child cells)
       continue;
     }
     const s = e.style;
@@ -629,6 +711,7 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     }
   }
   if (dangling) warnings.push(`Skipped ${dangling} edge${dangling > 1 ? 's' : ''} not connected at both ends.`);
+  if (inner) warnings.push(`Skipped ${inner} edge${inner > 1 ? 's' : ''} between parts of the same shape.`);
   b.direction = guessDirection(vectors);
 
   // Positions: align FlowDraft's node box with draw.io's (by center; by top-center for icons and people,
@@ -636,6 +719,7 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
   if (opts.positions !== false && nodeCells.length) {
     const parsed = parse(b.toString()).diagram;
     const parsedNodes = new Map(parsed.nodes.map((n) => [n.id, n]));
+    const pinned: Pinned[] = [];
     for (const v of nodeCells) {
       if (!v.geo) continue;
       const id = fdId.get(v.id)!;
@@ -646,9 +730,67 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
       const cx = p.x + v.geo.w / 2;
       const y = n.shape === 'icon' || n.shape === 'person' ? p.y : p.y + v.geo.h / 2 - g.h / 2;
       b.positions[id] = { x: Math.round(cx - g.w / 2), y: Math.round(y) };
+      pinned.push({ id, d: { x: p.x, y: p.y, w: v.geo.w, h: v.geo.h }, w: g.w, h: g.h });
     }
+    spreadApart(pinned, b.positions);
   }
   return { source: b.toString(), warnings };
+}
+
+interface Pinned {
+  id: string;
+  /** The cell's box in draw.io. */
+  d: Box;
+  /** FlowDraft's size for the node. */
+  w: number;
+  h: number;
+}
+
+/**
+ * FlowDraft sizes nodes from their labels, so a draw.io icon (48 px, label below) becomes a box as wide as
+ * its label and neighbours that were apart in draw.io overlap. Scale all positions about the origin by the
+ * smallest factor (at most 3) that keeps every pair that was apart in draw.io apart here.
+ */
+function spreadApart(pins: Pinned[], positions: Record<string, Point>) {
+  if (pins.length < 2 || pins.length > 2000) return;
+  const gap = 10;
+  const center = (p: Pinned) => ({ x: positions[p.id].x + p.w / 2, y: positions[p.id].y + p.h / 2 });
+  const cs = pins.map(center);
+  let scale = 1;
+  for (let i = 0; i < pins.length; i++)
+    for (let j = i + 1; j < pins.length; j++) {
+      const a = pins[i].d;
+      const c = pins[j].d;
+      if (a.x < c.x + c.w && c.x < a.x + a.w && a.y < c.y + c.h && c.y < a.y + a.h) continue; // overlapped in draw.io too
+      const dx = Math.abs(cs[i].x - cs[j].x);
+      const dy = Math.abs(cs[i].y - cs[j].y);
+      const needX = (pins[i].w + pins[j].w) / 2 + gap;
+      const needY = (pins[i].h + pins[j].h) / 2 + gap;
+      if (dx * scale >= needX || dy * scale >= needY) continue;
+      scale = Math.max(scale, Math.min(dx ? needX / dx : Infinity, dy ? needY / dy : Infinity));
+    }
+  scale = Math.min(scale, 3);
+  if (scale <= 1.02) return;
+  pins.forEach((p, i) => {
+    positions[p.id] = { x: Math.round(cs[i].x * scale - p.w / 2), y: Math.round(cs[i].y * scale - p.h / 2) };
+  });
+}
+
+/** A fill drawn with opacity / fillOpacity below 100, as the solid color it looks like on white. */
+function seeThrough(fill: string | undefined, s: Record<string, string>): string | undefined {
+  const c = normalizeColor(fill);
+  const o = Math.min(finite(s.opacity ?? 100), finite(s.fillOpacity ?? 100));
+  if (!c || !/^#[0-9a-f]{6}$/.test(c) || o >= 100 || o <= 0) return fill;
+  return tint(c, 1 - o / 100);
+}
+
+/** A light color (relative luminance above 0.6), for #rgb / #rrggbb. */
+function light(c: string): boolean {
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c);
+  if (!m) return false;
+  const h = m[1].length === 3 ? [...m[1]].map((x) => x + x).join('') : m[1];
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6;
 }
 
 /** A number from the file, or 0 for missing / NaN / Infinity (which would print as "NaN" in the layout block). */
@@ -686,7 +828,7 @@ function guessDirection(vs: Point[]): Direction {
 const MXSHAPES: [RegExp, Shape][] = [
   [/^(cylinder\d?|datastore|mxgraph\.flowchart\.database|mxgraph\.flowchart\.stored_data|mxgraph\.basic\.cylinder.*)$/, 'cylinder'],
   [/^(mxgraph\.flowchart\.direct_data|mxgraph\.flowchart\.sequential_data)$/, 'queue'],
-  [/^(umlactor|actor|mxgraph\.basic\.person.*|mxgraph\.ios7\.icons\.user)$/, 'person'],
+  [/^(umlactor|actor|mxgraph\.basic\.person.*|mxgraph\.ios7\.icons\.user|mxgraph\.c4\.person\d?)$/, 'person'],
   [/^(cloud|mxgraph\.basic\.cloud.*|mxgraph\.cisco\.storage\.cloud)$/, 'cloud'],
   [/^(hexagon|mxgraph\.flowchart\.preparation|mxgraph\.basic\.hexagon)$/, 'hexagon'],
   [/^(document|mxgraph\.flowchart\.document|mxgraph\.flowchart\.multi-document|mxgraph\.basic\.document)$/, 'document'],
@@ -699,19 +841,69 @@ const MXSHAPES: [RegExp, Shape][] = [
   [/^text$/, 'text'],
 ];
 
-function guessShape(c: Cell, unknown: Set<string>): { shape?: Shape; icon?: string } {
+interface ShapeInfo {
+  shape?: Shape;
+  icon?: string;
+  /** A vendor glyph or picture (draw.io draws it as an icon with the label outside): its fill is the glyph's. */
+  stencil?: boolean;
+  /** Readable name from the stencil or image file, for cells without a label ("SQL Database"). */
+  name?: string;
+}
+
+/** Stencil libraries of glyphs (icons with the label outside), not of boxes with text inside. */
+const STENCIL = /^mxgraph\.(aws\d?|azure|mscae|gcp\d?|kubernetes|cisco\w*|networks\d?|office|ibm|alibaba_cloud|veeam\d?|citrix\d?|openstack|salesforce|sap|signs|webicons|android|ios\d*|rack|lean_mapping|eip)\./;
+
+/** Words in a glyph's name → the FlowDraft shape that says the same thing. */
+const GLYPH_SHAPES: [RegExp, Shape][] = [
+  [/(^|[^a-z])(users?|person|people|actor|customer|client|staff|employee|admin)([^a-z]|$)/, 'person'],
+  [/database|(^|[^a-z])(db|sql|rds)([^a-z]|$)|cosmos|dynamo|storage|disk|bucket|blob|datastore|data_store/, 'cylinder'],
+  [/internet|cloud|globe|world|(^|[^a-z])www([^a-z]|$)/, 'cloud'],
+  [/queue|topic|event_?hub|service_?bus/, 'queue'],
+  [/document|(^|[^a-z])(file|files|doc)([^a-z]|$)/, 'document'],
+];
+
+const VENDOR_ICONS: [RegExp, string][] = [
+  [/mxgraph\.aws|\/aws\d?\//, 'logos:aws'],
+  [/mxgraph\.(azure|mscae)|\/azure\d?\//, 'logos:microsoft-azure'],
+  [/mxgraph\.gcp|\/gcp\d?\//, 'logos:google-cloud'],
+  [/mxgraph\.kubernetes|\/kubernetes\//, 'logos:kubernetes'],
+];
+
+/** "mxgraph.aws4.elastic_ip_address" / "img/lib/azure2/databases/SQL_Database.svg" → "Elastic IP Address" / "SQL Database". */
+function glyphName(ref: string): string {
+  const last = ref.replace(/[?#].*$/, '').split(/[/.]/).filter((x) => x && !/^(svg|png|jpe?g|gif)$/i.test(x)).pop() ?? '';
+  return last
+    .replace(/[_-]+/g, ' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/\b(\d+)$/, '')
+    .trim()
+    .split(' ')
+    .map((w) => (w.length <= 3 && /^(ip|sql|db|vm|api|dns|cdn|vpc|nat|ec2|s3|sns|sqs|rds|iot|waf|aks|gke|vpn|lb|elb|alb)$/i.test(w) ? w.toUpperCase() : w[0] ? w[0].toUpperCase() + w.slice(1) : w))
+    .join(' ');
+}
+
+function guessShape(c: Cell, unknown: Set<string>): ShapeInfo {
   const s = c.style;
   if (s.fdShape && (SHAPES as string[]).includes(s.fdShape)) return { icon: s.fdIcon, shape: s.fdShape as Shape };
   const key = (s.shape ?? c.base ?? '').toLowerCase();
-  if (/mxgraph\.aws[34]\./.test(key) || s.resIcon) {
-    const icon = iconForAwsShape(s.resIcon ?? key) ?? iconForAwsShape(key);
-    if (icon) return { icon, shape: 'icon' };
-    unknown.add(s.resIcon ?? key);
-    return {};
-  }
-  if (key === 'image') {
-    unknown.add('image');
-    return {};
+  if (s.grIcon || /^mxgraph\.aws4\.group/.test(key)) return {}; // an AWS group box (VPC, AZ, subnet), not a glyph
+  const glyph =
+    s.resIcon ??
+    s.prIcon ??
+    (key === 'image' || c.base === 'image' ? (s.image && !/^data:/.test(s.image) ? s.image : 'image') : STENCIL.test(key) ? key : /^stencil\(/.test(key) ? 'stencil' : undefined);
+  if (glyph !== undefined) {
+    if (/mxgraph\.aws[34]\./.test(key) || s.resIcon || s.prIcon) {
+      const icon = iconForAwsShape(glyph) ?? iconForAwsShape(key);
+      if (icon) return { icon, shape: 'icon' };
+    }
+    const ref = glyph.toLowerCase();
+    const name = glyph === 'image' || glyph === 'stencil' ? undefined : glyphName(glyph).replace(/^(Icon|Image|Shape|Generic)$/, '') || undefined;
+    const words = (name ?? '').toLowerCase().replace(/ /g, '_');
+    const shape = GLYPH_SHAPES.find(([re]) => re.test(words))?.[1];
+    const vendor = VENDOR_ICONS.find(([re]) => re.test(ref))?.[1];
+    if (!shape && !vendor) unknown.add(glyph.startsWith('mxgraph.') ? glyph : glyph === 'stencil' ? 'custom stencils' : 'images');
+    // With a shape, an icon sits beside the label: the vendor logo keeps "this is an AWS/Azure thing".
+    return { shape, icon: shape ? undefined : vendor, stencil: true, name };
   }
   let shape: Shape | undefined;
   for (const [re, sh] of MXSHAPES) if (re.test(key)) shape = sh;
@@ -727,4 +919,13 @@ function guessShape(c: Cell, unknown: Set<string>): { shape?: Shape; icon?: stri
     else shape = undefined;
   }
   return { shape, icon: s.fdIcon };
+}
+
+/** Could this cell be a box drawn behind other shapes to contain them (a VPC, a subnet, a swimlane, a frame)? */
+function boxLike(c: Cell): boolean {
+  const s = c.style;
+  if (s.image || s.resIcon || s.prIcon || s.fdShape) return s.fdShape === undefined ? false : ['rounded', 'rect'].includes(s.fdShape);
+  if (!['', 'swimlane', 'group', 'rect', 'rectangle', 'rounded', 'whitespace', 'html'].includes(c.base.toLowerCase())) return false;
+  const key = (s.shape ?? '').toLowerCase();
+  return !key || /^(swimlane|rect|rectangle|process|partialrectangle|mxgraph\.basic\.rect|table|tablerow)$/.test(key) || /group/.test(key);
 }

@@ -473,10 +473,17 @@ export function codePoint(code: number): string | undefined {
 /** Convert an HTML label (draw.io, Graphviz) to plain text with newlines. */
 export function htmlToText(html: string): string {
   if (!/[<&]/.test(html)) return html;
+  // Block elements start and end lines (\u0001 marks a "soft" break that merges with its neighbours, so
+  // "<b>Name</b><div>[Type]</div>" is two lines and "</div><br><div>" one blank line, as draw.io shows them).
   const s = html
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(div|p|li|tr|h[1-6])>/gi, '\n')
-    .replace(/<[^>]*>/g, '');
+    .replace(/<\/?(div|p|li|tr|h[1-6]|ul|ol|table)\b[^>]*>/gi, '\u0001')
+    .replace(/<[^>]*>/g, '')
+    .replace(/^[\u0001\s]+|[\u0001\s]+$/g, (m) => m.replace(/\u0001/g, ''))
+    .replace(/[\u0001\n]*\u0001[\u0001\n]*/g, (run) => {
+      const k = run.split('\n').length - 1;
+      return '\n'.repeat(Math.max(1, k + (run[0] === '\u0001' && k ? 1 : 0)));
+    });
   return decodeEntities(s)
     .split('\n')
     .map((l) => l.replace(/[ \t\u00a0]+/g, ' ').trim())

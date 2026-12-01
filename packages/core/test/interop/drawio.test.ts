@@ -211,6 +211,46 @@ describe('importDrawio', () => {
     expect(warnings).toEqual(expect.arrayContaining([expect.stringMatching(/2 pages/), expect.stringMatching(/Skipped 1 edge/)]));
   });
 
+  it('reads architecture diagrams: boxes drawn behind members, vendor glyphs, placeholders, opacity', async () => {
+    const { source, warnings } = await importDrawio(fixture('drawio/siblings.drawio'));
+    expect(warnings).toEqual([]);
+    const d = parseClean(source);
+    // the VPC and subnet are siblings of their members in the file, but contain them on the page
+    expect(d.groups.map((g) => [g.id, g.parent])).toEqual([
+      ['vpc', null],
+      ['subnet', 'vpc'],
+    ]);
+    expect(parentOf(d, 'web')).toBe('subnet');
+    expect(parentOf(d, 'db')).toBe('subnet'); // not the dashed "Databases" row that crosses the subnet
+    expect(parentOf(d, 'queue')).toBe('vpc');
+    expect(parentOf(d, 'users')).toBe(null);
+    // the empty AWS availability-zone box and the empty unlabeled frame are dropped, not drawn as nodes
+    expect(d.nodes.map((n) => n.id)).not.toContain('empty_az');
+    expect(d.nodes.map((n) => n.id)).not.toContain('frame');
+    // glyphs: a known logo, else the shape their name says, labelled from the stencil name when unlabeled;
+    // their fillColor paints the glyph, so it's kept as the border only
+    const n = (id: string) => d.nodes.find((x) => x.id === id)!;
+    expect(n('web').icon).toBe('logos:aws-ec2');
+    expect(n('db')).toMatchObject({ shape: 'cylinder', stroke: '#3334b9', fill: undefined, textColor: undefined });
+    expect(n('users')).toMatchObject({ shape: 'person', label: 'Users' });
+    expect(n('queue').shape).toBe('queue');
+    // placeholders: %c4Name% comes from the object; unknown ones stay; <div> blocks are lines
+    expect(n('billing').label).toBe('Billing\n[Software System]\n\n%missing%');
+    // opacity=50 on #E6F2F8 is the lighter color it looks like
+    expect(d.groups.find((g) => g.id === 'subnet')!.fill).toBe('#f3f9fc');
+  });
+
+  it('spreads pinned icons apart when FlowDraft draws them wider than draw.io did', async () => {
+    const cells = ['Application Load Balancer', 'Amazon Elastic Container Service', 'Amazon Simple Queue Service']
+      .map((l, i) => `<mxCell id="c${i}" value="${l}" style="rounded=1;" vertex="1" parent="1"><mxGeometry x="${i * 90}" y="0" width="48" height="48" as="geometry"/></mxCell>`)
+      .join('');
+    const { source } = await importDrawio(`<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>${cells}</root></mxGraphModel>`);
+    const d = parseClean(source);
+    const layout = await layoutDiagram(d);
+    const boxes = d.nodes.map((x) => layout.nodes[x.id]);
+    for (let i = 1; i < boxes.length; i++) expect(boxes[i].x).toBeGreaterThanOrEqual(boxes[i - 1].x + boxes[i - 1].w);
+  });
+
   it('imports another page by index or name', async () => {
     const byIndex = await importDrawio(fixture('drawio/handmade.drawio'), { page: 1 });
     expect(byIndex.source).toContain('Only on page 2');
