@@ -355,4 +355,103 @@ describe('edge endpoints', () => {
     const [plain, withIcon] = p('a: Pull request opened [shape: stadium]\nb: Pull request opened [shape: stadium, icon: x:y]').diagram.nodes;
     expect(nodeGeometry(withIcon).w - nodeGeometry(plain).w).toBeGreaterThanOrEqual(26);
   });
+
+  const SHAPES = 'rect rounded circle ellipse diamond cylinder person cloud hexagon document queue note parallelogram stadium text icon'.split(' ');
+  /** Ends of every edge that are more than half a pixel off the outline drawn for their node. */
+  const offOutline = async (src: string) => {
+    const { nodeGeometry, textWidth } = await import('../src/index.js');
+    const { nodeOutline, distanceToOutline } = await import('../src/outline.js');
+    const r = await render(src, { icons });
+    const off: string[] = [];
+    for (const e of r.diagram.edges) {
+      const pts = r.layout.edges[e.id].points;
+      for (const [id, p] of [[e.to, pts[pts.length - 1]], [e.from, pts[0]]] as const) {
+        const n = r.diagram.nodes.find((x) => x.id === id);
+        const b = r.layout.nodes[id];
+        if (!n || !b) continue;
+        const lw = Math.max(0, ...nodeGeometry(n).lines.map((l) => textWidth(l, 14)));
+        const dist = distanceToOutline(nodeOutline(n, b.w, b.h, lw), { x: p.x - b.x, y: p.y - b.y });
+        if (dist > 0.5) off.push(`${e.id} at ${id} (${n.shape}): ${dist.toFixed(1)}px`);
+      }
+    }
+    return { r, off };
+  };
+
+  it('every shape, from every side and direction, self loops included, ends on its outline', async () => {
+    for (const dir of ['right', 'down', 'left', 'up']) {
+      let src = `direction ${dir}\n`;
+      for (const sh of SHAPES)
+        src += `s_${sh}: ${sh} [shape: ${sh}${sh === 'icon' ? ', icon: x:y' : ''}]\n${sh}1 -> s_${sh}\n${sh}2 -> s_${sh}\n${sh}3 -> s_${sh}\ns_${sh} -> ${sh}4\ns_${sh} -> ${sh}5\ns_${sh} -> s_${sh}\n${sh}5 -> s_${sh}\n`;
+      expect((await offOutline(src)).off, dir).toEqual([]);
+    }
+  }, 30000);
+
+  it('matches the drawn curves, not an approximation of them', async () => {
+    const { nodeOutline, rayToOutline } = await import('../src/outline.js');
+    const node = (shape: string) => parse(`a [shape: ${shape}]`).diagram.nodes[0];
+    const hit = (shape: string, w: number, h: number, p: { x: number; y: number }, u: { x: number; y: number }) =>
+      rayToOutline(nodeOutline(node(shape), w, h, 0), p, u, 1000)!;
+    // A parallelogram's left side is slanted: at mid height it is k/2 in.
+    expect(hit('parallelogram', 100, 44, { x: 0, y: 22 }, { x: 1, y: 0 })).toBeCloseTo(10, 1);
+    // A document's wavy bottom is 8px up in the middle.
+    expect(hit('document', 96, 52, { x: 48, y: 52 }, { x: 0, y: -1 })).toBeCloseTo(8, 1);
+    // A cloud dips between its two top bumps, at a quarter of its height.
+    expect(hit('cloud', 110, 64, { x: 55, y: 0 }, { x: 0, y: 1 })).toBeCloseTo(16, 0);
+    // A cylinder's top is an arc: off center, the outline starts lower.
+    expect(hit('cylinder', 88, 64, { x: 10, y: 0 }, { x: 0, y: 1 })).toBeGreaterThan(3);
+  });
+
+  it('straight lines between icons, and from shapes to icons, meet both figures', async () => {
+    for (const dir of ['right', 'down']) {
+      const src = `direction ${dir}\na: Lambda [icon: x:y]\nb: A much longer label under the icon\nwith two lines [icon: x:y]\nd: Ok? [shape: diamond]\nc: C [shape: circle]\np: User [shape: person]\na -> b\nd -> b\nc -> a\np -> a\nb -> p`;
+      const { r, off } = await offOutline(src);
+      expect(off, dir).toEqual([]);
+      for (const e of r.diagram.edges)
+        for (const [id, pt] of [[e.to, r.layout.edges[e.id].points.at(-1)!], [e.from, r.layout.edges[e.id].points[0]]] as const) {
+          const n = r.diagram.nodes.find((x) => x.id === id)!;
+          const b = r.layout.nodes[id];
+          // Lines from the side end on the figure, never in the empty space beside the label.
+          if (dir === 'right' && (n.shape === 'icon' || n.shape === 'person')) expect(pt.y - b.y, `${e.id} at ${id}`).toBeLessThanOrEqual(48);
+        }
+    }
+  });
+
+  it("lines from the side meet a person's body or head, not the gap at the neck", async () => {
+    const src = 'p: Somebody with a long name [shape: person]\na -> p\nb -> p\nc -> p\nd -> p';
+    const { r, off } = await offOutline(src);
+    expect(off).toEqual([]);
+    for (const id of ['a->p', 'b->p', 'c->p', 'd->p']) {
+      const y = r.layout.edges[id].points.at(-1)!.y - r.layout.nodes.p.y;
+      expect(y <= 18 || (y >= 26 && y <= 44), `${id} at y=${y}`).toBe(true);
+    }
+  });
+
+  it('moves a label with the segment it sits on', async () => {
+    const r = await render('a: A\nb: Bee with a much longer label [icon: x:y]\na -> b: calls', { icons });
+    const route = r.layout.edges['a->b'];
+    const lab = route.label!;
+    const y = route.points.at(-1)!.y;
+    expect(y - r.layout.nodes.b.y).toBeLessThanOrEqual(48);
+    expect(Math.abs(lab.y + lab.h / 2 - y)).toBeLessThan(1);
+  });
+
+  it('pinned nodes re-route onto drawn outlines too', async () => {
+    const src = 'a: Lambda with a label\nthat wraps on lines [icon: x:y]\nd: Decide [shape: diamond]\nc: Cloud [shape: cloud]\np: Person [shape: person]\nd -> a\na -> c\nc -> p\np -> d\na -> a\nlayout {\n  a: 300, 200\n  d: 40, 40\n  c: 560, 300\n  p: 20, 260\n}';
+    const { r, off } = await offOutline(src);
+    expect(off).toEqual([]);
+    // The line from the diamond aims at the icon, not at the middle of its label.
+    expect(r.layout.edges['d->a'].points.at(-1)!.y - r.layout.nodes.a.y).toBeLessThanOrEqual(48);
+  });
+});
+
+describe('text metrics', () => {
+  it("are Inter's, including common non-ASCII characters", async () => {
+    const { textWidth } = await import('../src/index.js');
+    // Advance widths read from the bundled Inter-Medium.ttf, in 1/1000 em.
+    expect(textWidth('API Gateway', 1000)).toBeCloseTo(6107, -1);
+    expect(textWidth('→', 1000)).toBe(954);
+    expect(textWidth('—', 1000)).toBe(1000);
+    expect(textWidth('é', 1000)).toBe(textWidth('e', 1000));
+    expect(textWidth('Zürich', 1000)).toBe(textWidth('Zurich', 1000));
+  });
 });

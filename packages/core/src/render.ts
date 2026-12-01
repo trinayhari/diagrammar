@@ -395,6 +395,8 @@ function renderNode(n: DiagramNode, box: Box, t: Theme, opts: RenderOptions): st
     let cy = h / 2;
     if (n.shape === 'cylinder') cy = h / 2 + Math.min(10, h / 6) / 2;
     if (n.shape === 'document') cy = h / 2 - 4;
+    // A cloud's body runs from the dip between its top bumps (a quarter down) to its flat bottom.
+    if (n.shape === 'cloud') cy = h * 0.55;
     // A queue's right end shows its back cap: center content in the body in front of it.
     const cx = n.shape === 'queue' ? (w - Math.min(12, w / 8)) / 2 : w / 2;
     const weight = n.shape === 'text' ? 400 : 500;
