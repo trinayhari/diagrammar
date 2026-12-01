@@ -13,7 +13,7 @@ import { ConflictError, DiagrammarError, NotFoundError } from './errors.js';
 import { defaultIcons, type IconRegistry } from './icons.js';
 import { IMPORT_FORMATS, IMPORT_LIMITS, convertImport, isEmptyImport, parseImportFormat } from './importing.js';
 import { createMcpServer } from './mcp.js';
-import { defaultWebDir, packageVersion } from './paths.js';
+import { defaultWebDir, launchCommand, packageVersion } from './paths.js';
 import { CONTENT_TYPES, EXPORT_FORMATS, exportSource, type ExportFormat } from './rendering.js';
 import { AUTHORS, normalizeName, type Author, type ChangeEvent, type DiagramStore } from './store.js';
 
@@ -166,7 +166,7 @@ export function createApp(opts: AppOptions): Hono {
   // --- info ------------------------------------------------------------------
   app.get('/api/info', (c) => {
     const base = baseUrlFor(c);
-    return c.json({ app: 'diagrammar', version: packageVersion(), dir: store.dir, mcpUrl: `${base}/mcp`, editorUrl: base });
+    return c.json({ app: 'diagrammar', version: packageVersion(), dir: store.dir, mcpUrl: `${base}/mcp`, editorUrl: base, launch: launchCommand() });
   });
 
   // --- diagrams ----------------------------------------------------------------

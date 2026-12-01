@@ -41,3 +41,25 @@ export function defaultWebDir(): string | undefined {
   built.sort((a, b) => b.at - a.at);
   return built[0]?.d;
 }
+
+/** A command line that starts this Diagrammar: what agent configs (`diagrammar init`, the editor's Connect dialog) show. */
+export interface LaunchCommand {
+  command: string;
+  args: string[];
+}
+
+/**
+ * How to start the Diagrammar that's running now. Installed from npm (under a `node_modules` folder, as `npx` and
+ * `npm install` put it), that's `npx -y diagrammar`; run from a source checkout, `npx diagrammar` would fetch another
+ * copy (or nothing, before it's published), so it's `node <checkout>/packages/cli/dist/cli.js`.
+ */
+export function launchCommand(root = packageRoot()): LaunchCommand {
+  const cli = join(root, 'dist', 'cli.js');
+  if (root.split(/[\\/]/).includes('node_modules') || !existsSync(cli)) return { command: 'npx', args: ['-y', 'diagrammar'] };
+  return { command: 'node', args: [cli] };
+}
+
+/** A launch command plus arguments as one shell line, quoting what needs it. */
+export function shellLine(cmd: LaunchCommand, ...args: string[]): string {
+  return [cmd.command, ...cmd.args, ...args].map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`)).join(' ');
+}

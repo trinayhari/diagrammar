@@ -11,7 +11,7 @@ import { DiagrammarError } from './errors.js';
 import { defaultIcons } from './icons.js';
 import { createApp, startServer, type RunningServer } from './http.js';
 import { createMcpServer } from './mcp.js';
-import { packageVersion } from './paths.js';
+import { launchCommand, packageVersion, shellLine } from './paths.js';
 import { EXPORT_FORMATS, EXTENSIONS, exportSource, formatFromPath, renderDiagram, type ExportFormat } from './rendering.js';
 import { FORMAT_LABEL, IMPORT_FORMATS, ImportError, convertImport, helmTemplate, isEmptyImport, parseImportFormat, phraseWarning, readImportPath } from './importing.js';
 import { DiagramStore, normalizeName } from './store.js';
@@ -74,7 +74,7 @@ Options:
                       By default it writes only in the current folder, the workspace and --allow-read folders.
   -h, --help          Show this help
 
-Example (Claude Code):  claude mcp add diagrammar -- npx -y diagrammar mcp --dir ./diagrams`,
+Example (Claude Code):  claude mcp add diagrammar -- ${shellLine(launchCommand(), 'mcp', '--dir', './diagrams')}`,
   render: `Usage: diagrammar render <file.dg> [options]   (also: diagrammar export)
 
 Render or export a diagram file. The format follows the output's extension: .png (default), .svg,
@@ -585,12 +585,14 @@ async function cmdInit(argv: string[]) {
   } else console.log(`${relative(process.cwd(), example)} already exists; left it alone.`);
   const rel = relative(process.cwd(), abs) || '.';
   const relArg = rel.startsWith('..') ? abs : `./${rel.replace(/^\.\//, '')}`;
-  const json = (d: string) => JSON.stringify({ mcpServers: { diagrammar: { command: 'npx', args: ['-y', 'diagrammar', 'mcp', '--dir', d] } } }, null, 2);
+  const launch = launchCommand();
+  const mcpArgs = (d: string) => [...launch.args, 'mcp', '--dir', d];
+  const json = (d: string) => JSON.stringify({ mcpServers: { diagrammar: { command: launch.command, args: mcpArgs(d) } } }, null, 2);
   console.log(`
 Connect your agent to Diagrammar's MCP server:
 
 Claude Code (run in this folder):
-  claude mcp add diagrammar -- npx -y diagrammar mcp --dir ${relArg}
+  claude mcp add diagrammar -- ${shellLine(launch, 'mcp', '--dir', relArg)}
   (or commit this as .mcp.json to share it with your team)
 ${indent(json(relArg))}
 
@@ -602,11 +604,11 @@ ${indent(json(relArg))}
 
 Codex (~/.codex/config.toml):
   [mcp_servers.diagrammar]
-  command = "npx"
-  args = ["-y", "diagrammar", "mcp", "--dir", ${JSON.stringify(abs)}]
+  command = ${JSON.stringify(launch.command)}
+  args = [${mcpArgs(abs).map((a) => JSON.stringify(a)).join(', ')}]
 
 Or run "diagrammar serve" and point any MCP client at http://127.0.0.1:${DEFAULT_PORT}/mcp (Streamable HTTP).
-Open the editor with: npx diagrammar serve --dir ${relArg} --open
+Open the editor with: ${shellLine(launch.command === 'npx' ? { command: 'npx', args: ['diagrammar'] } : launch, 'serve', '--dir', relArg, '--open')}
 `);
 }
 

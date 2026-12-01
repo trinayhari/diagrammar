@@ -212,6 +212,13 @@ describe('diagrammar render / check / init / --help', () => {
     const { stdout } = await run(process.execPath, [cli, 'init', '--dir', 'fresh'], { cwd: dir });
     expect(existsSync(join(dir, 'fresh', 'example.dg'))).toBe(true);
     for (const s of ['claude mcp add diagrammar', 'Claude Desktop', 'Cursor', '[mcp_servers.diagrammar]', '"mcpServers"']) expect(stdout).toContain(s);
+    // Run from this checkout, the snippets start this checkout's CLI: `npx diagrammar` would fetch another copy (or
+    // nothing, before it's on npm).
+    expect(stdout).toContain(`claude mcp add diagrammar -- node ${cli} mcp --dir ./fresh`);
+    expect(stdout).toContain(`command = "node"`);
+    expect(stdout).not.toContain('npx');
+    const config = JSON.parse(stdout.slice(stdout.indexOf('{'), stdout.indexOf('\n  }\n', stdout.indexOf('{')) + 4));
+    expect(config.mcpServers.diagrammar).toEqual({ command: 'node', args: [cli, 'mcp', '--dir', './fresh'] });
   });
 
   it('prints help for each command', async () => {

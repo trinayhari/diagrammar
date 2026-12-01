@@ -43,6 +43,8 @@ export interface BackendInfo {
   version?: string;
   dir?: string;
   mcpUrl?: string;
+  /** The command line that starts this server's Diagrammar (`npx -y diagrammar`, or `node …/cli.js` from a source checkout). */
+  launch?: { command: string; args: string[] };
 }
 
 export interface IconSource {

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { EXAMPLES } from '@diagrammar/core';
 import { API_BODY_MAX, IMPORT_BODY_MAX, createApp } from '../src/http.js';
+import { launchCommand } from '../src/paths.js';
 
 import { DiagramStore } from '../src/store.js';
 import { SAMPLE, tempDir } from './helpers.js';
@@ -238,6 +239,7 @@ describe('info, security and static files', () => {
   it('reports info', async () => {
     const info = await (await req('/api/info')).json();
     expect(info).toMatchObject({ app: 'diagrammar', version: expect.any(String), dir: store.dir, mcpUrl: 'http://localhost/mcp' });
+    expect(info.launch).toEqual(launchCommand());
   });
 
   it('rejects foreign hosts and cross-site writes', async () => {

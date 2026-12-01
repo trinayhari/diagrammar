@@ -1,6 +1,6 @@
 import { ApiBackend } from './api';
 import { LocalBackend } from './local';
-import type { Backend } from './types';
+import type { Backend, BackendInfo } from './types';
 
 export * from './types';
 export { ApiBackend } from './api';
@@ -19,7 +19,7 @@ export async function detectBackend(opts: { base?: string; timeoutMs?: number; f
   try {
     const res = await f(`${opts.base ?? ''}/api/info`, { signal: ctrl.signal, headers: { accept: 'application/json' } });
     if (res.ok && (res.headers.get('content-type') ?? '').includes('json')) {
-      const info = (await res.json()) as { version?: string; dir?: string; mcpUrl?: string };
+      const info = (await res.json()) as Omit<BackendInfo, 'kind'>;
       if (info && typeof info === 'object') return new ApiBackend({ base: opts.base, fetch: opts.fetch, info });
     }
   } catch {

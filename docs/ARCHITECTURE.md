@@ -99,7 +99,7 @@ route, so the editor should encode names with `encodeURIComponent`.
 | `GET /api/icons/sets` | | `{ sets: [{ prefix, name, total, license, description }] }` |
 | `GET /api/icons/:prefix/:name` | | `{ body, width, height }` (cached, immutable); 404 with `suggestions` |
 | `GET /api/events` | | Server-Sent Events: `change` `{ name, version, author }`, `delete` `{ name }`, `rename` `{ from, to }` |
-| `GET /api/info` | | `{ app: "diagrammar", version, dir, mcpUrl, editorUrl }` |
+| `GET /api/info` | | `{ app: "diagrammar", version, dir, mcpUrl, editorUrl, launch: { command, args } }`; `launch` starts this same Diagrammar (`npx -y diagrammar`, or `node <checkout>/packages/cli/dist/cli.js` from a source checkout), for agent configs |
 | `POST /mcp` | | MCP Streamable HTTP endpoint (stateless: no session id) |
 
 `author` is `"user"`, `"agent"` or `"external"` (a change seen on disk; when another Diagrammar process
