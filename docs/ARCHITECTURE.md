@@ -62,7 +62,8 @@ route, so the editor should encode names with `encodeURIComponent`.
 | `GET /api/info` | | `{ app: "flowdraft", version, dir, mcpUrl, editorUrl }` |
 | `POST /mcp` | | MCP Streamable HTTP endpoint (stateless: no session id) |
 
-`author` is `"user"`, `"agent"` or `"external"` (a change seen on disk). The editor shows who changed what.
+`author` is `"user"`, `"agent"` or `"external"` (a change seen on disk; when another FlowDraft process
+on the same folder made it, its snapshot's author is used instead). The editor shows who changed what.
 Errors are `{ error, hint, code }` with a 4xx/5xx status (`invalid_name`, `not_found`, `exists`, `conflict`,
 `not_implemented`, …). The server only answers loopback host names (DNS-rebinding protection; `--host`
 adds one) and refuses writes whose `Origin` isn't on localhost; CORS allows any localhost origin, so a

@@ -438,8 +438,14 @@ export class DiagramStore extends EventEmitter<StoreEvents> {
       if (this.known.get(name) === version) return;
       this.known.set(name, version);
       this.selfDeleted.delete(name);
-      await this.snapshot(name, source, 'external');
-      this.emit('change', { name, version, author: 'external' });
+      // Another FlowDraft process on this folder (an agent's "flowdraft mcp" next to "flowdraft serve")
+      // records its own snapshot with the real author; when the file matches it, pass that author on
+      // instead of calling it "external".
+      const last = (await this.snapshots(name)).at(-1);
+      const lastSource = last ? await readFile(last.file, 'utf8').catch(() => null) : null;
+      const author: Author = last && lastSource === source ? last.author : 'external';
+      if (author === 'external') await this.snapshot(name, source, 'external');
+      this.emit('change', { name, version, author });
     }).catch(() => {});
   }
 

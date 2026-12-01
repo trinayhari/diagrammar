@@ -241,4 +241,18 @@ describe('watcher', () => {
     await until(() => events.length, 5000, 'atomic save');
     expect(events[0]).toMatchObject({ name: 'd', author: 'external', version: contentVersion('two') });
   });
+
+  it('credits writes by another FlowDraft process on the same folder to their real author', async () => {
+    await store.write('shared', 'a');
+    await store.watch();
+    const events: ChangeEvent[] = [];
+    store.on('change', (e) => events.push(e));
+    // "flowdraft mcp" in another process, next to this "flowdraft serve".
+    const other = new DiagramStore(dir);
+    await other.write('shared', 'a -> b', { author: 'agent' });
+    await until(() => events.length, 5000, 'change from the other process');
+    expect(events[0]).toMatchObject({ name: 'shared', author: 'agent' });
+    const history = await store.history('shared');
+    expect(history.map((h) => h.author)).toEqual(['agent', 'user']); // no extra "external" snapshot
+  });
 });
