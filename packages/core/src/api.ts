@@ -1,0 +1,66 @@
+import { parse } from './parser.js';
+import { layoutDiagram } from './layout.js';
+import { renderSvg, type RenderOptions } from './render.js';
+import type { Diagnostic, Diagram, Layout } from './types.js';
+
+export interface RenderResult {
+  svg: string;
+  diagram: Diagram;
+  layout: Layout;
+  diagnostics: Diagnostic[];
+  missingIcons: string[];
+}
+
+/** Parse, lay out and render FlowDraft source to SVG. Never throws on bad source: errors are in diagnostics. */
+export async function render(source: string, opts: RenderOptions = {}): Promise<RenderResult> {
+  const { diagram } = parse(source);
+  const layout = await layoutDiagram(diagram);
+  const missing = new Set<string>();
+  const svg = renderSvg(diagram, layout, {
+    ...opts,
+    onMissingIcon: (name, nodeId) => {
+      missing.add(name);
+      opts.onMissingIcon?.(name, nodeId);
+    },
+  });
+  const diagnostics = [...diagram.diagnostics];
+  for (const name of missing) {
+    const node = diagram.nodes.find((n) => n.icon === name);
+    diagnostics.push({
+      severity: 'warning',
+      line: node?.line ?? 1,
+      col: 1,
+      message: name ? `Unknown icon "${name}"` : 'Icon node without an icon name',
+      hint: 'Find icon names with the search_icons tool, e.g. logos:aws-lambda or lucide:database.',
+    });
+  }
+  return { svg, diagram, layout, diagnostics, missingIcons: [...missing] };
+}
+
+export function formatDiagnostics(diags: Diagnostic[]): string {
+  return diags
+    .map((d) => `${d.severity === 'error' ? 'Error' : 'Warning'} on line ${d.line}${d.col > 1 ? `:${d.col}` : ''}: ${d.message}${d.hint ? ` (${d.hint})` : ''}`)
+    .join('\n');
+}
+
+/** Compact, agent-friendly summary of a diagram's structure. */
+export function describe(d: Diagram): string {
+  const lines: string[] = [];
+  if (d.title) lines.push(`Title: ${d.title}`);
+  lines.push(`Direction: ${d.direction}, theme: ${d.theme}`);
+  const inGroup = (parent: string | null, depth: number) => {
+    for (const g of d.groups.filter((x) => x.parent === parent)) {
+      lines.push(`${'  '.repeat(depth)}group ${g.id} "${g.label}"`);
+      inGroup(g.id, depth + 1);
+    }
+    for (const n of d.nodes.filter((x) => x.parent === parent)) {
+      const extra = [n.shape !== 'rounded' ? n.shape : '', n.icon ? `icon ${n.icon}` : '', d.positions[n.id] ? 'pinned' : ''].filter(Boolean).join(', ');
+      lines.push(`${'  '.repeat(depth)}node ${n.id} "${n.label}"${extra ? ` (${extra})` : ''}`);
+    }
+  };
+  lines.push(`Nodes (${d.nodes.length}) and groups (${d.groups.length}):`);
+  inGroup(null, 1);
+  lines.push(`Edges (${d.edges.length}):`);
+  for (const e of d.edges) lines.push(`  ${e.id}${e.label ? ` "${e.label}"` : ''}${e.style !== 'solid' ? ` (${e.style})` : ''}`);
+  return lines.join('\n');
+}
