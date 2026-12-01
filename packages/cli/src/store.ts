@@ -471,10 +471,10 @@ export function summarizeChange(prev: string | undefined, next: string): string 
   if (prev === undefined) return `created: ${count(b.nodes.length, 'node')}, ${count(b.edges.length, 'edge')}`;
   const a = parse(prev).diagram;
   const parts: string[] = [];
+  const list = (l: string[]) => (l.length > 3 ? `${l.slice(0, 3).join(', ')} +${l.length - 3} more` : l.join(', '));
   const diff = (kind: string, xs: string[], ys: string[]) => {
     const added = ys.filter((y) => !xs.includes(y));
     const removed = xs.filter((x) => !ys.includes(x));
-    const list = (l: string[]) => (l.length > 3 ? `${l.slice(0, 3).join(', ')} +${l.length - 3} more` : l.join(', '));
     if (added.length) parts.push(`added ${kind}${added.length > 1 ? 's' : ''} ${list(added)}`);
     if (removed.length) parts.push(`removed ${kind}${removed.length > 1 ? 's' : ''} ${list(removed)}`);
   };
@@ -485,17 +485,17 @@ export function summarizeChange(prev: string | undefined, next: string): string 
     const o = a.nodes.find((x) => x.id === n.id);
     return o && o.label !== n.label;
   });
-  if (relabeled.length) parts.push(`relabeled ${relabeled.map((n) => n.id).slice(0, 3).join(', ')}`);
+  if (relabeled.length) parts.push(`relabeled ${list(relabeled.map((n) => n.id))}`);
   const relabeledEdges = b.edges.filter((e) => {
     const o = a.edges.find((x) => x.id === e.id);
     return o && (o.label ?? '') !== (e.label ?? '');
   });
-  if (relabeledEdges.length) parts.push(`relabeled edge${relabeledEdges.length > 1 ? 's' : ''} ${relabeledEdges.map((e) => e.id).slice(0, 3).join(', ')}`);
+  if (relabeledEdges.length) parts.push(`relabeled edge${relabeledEdges.length > 1 ? 's' : ''} ${list(relabeledEdges.map((e) => e.id))}`);
   const relabeledGroups = b.groups.filter((g) => {
     const o = a.groups.find((x) => x.id === g.id);
     return o && o.label !== g.label;
   });
-  if (relabeledGroups.length) parts.push(`relabeled group${relabeledGroups.length > 1 ? 's' : ''} ${relabeledGroups.map((g) => g.id).slice(0, 3).join(', ')}`);
+  if (relabeledGroups.length) parts.push(`relabeled group${relabeledGroups.length > 1 ? 's' : ''} ${list(relabeledGroups.map((g) => g.id))}`);
   // Moves between groups ("moved docs into ingest", "moved api to top level").
   const regrouped = [...b.nodes, ...b.groups].flatMap((y) => {
     const x = [...a.nodes, ...a.groups].find((o) => o.id === y.id && ('shape' in o) === ('shape' in y));
@@ -507,7 +507,7 @@ export function summarizeChange(prev: string | undefined, next: string): string 
     const o = a.edges.find((x) => x.id === e.id);
     return o && (o.style !== e.style || o.arrowStart !== e.arrowStart || o.arrowEnd !== e.arrowEnd || o.thickness !== e.thickness) && !Object.keys({ ...o.attrs, ...e.attrs }).some((k) => o.attrs[k] !== e.attrs[k]);
   });
-  if (restyled.length) parts.push(`changed arrow${restyled.length > 1 ? 's' : ''} ${restyled.map((e) => e.id).slice(0, 3).join(', ')}`);
+  if (restyled.length) parts.push(`changed arrow${restyled.length > 1 ? 's' : ''} ${list(restyled.map((e) => e.id))}`);
   const attrChanges = (kind: string, xs: Array<{ id: string; attrs: Record<string, string> }>, ys: typeof xs) => {
     const changed: string[] = [];
     for (const y of ys) {
