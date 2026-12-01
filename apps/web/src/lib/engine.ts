@@ -151,9 +151,12 @@ export class LayoutEngine {
   }
 }
 
-/** Layout during a drag: pins plus the in-progress positions, with edges re-routed, no ELK. */
-export function dragLayout(view: View, extra: Record<string, Point>): Layout {
-  return applyPinned(view.diagram, cloneLayout(view.base), extra);
+/**
+ * Layout during a drag: pins plus the in-progress positions, with edges re-routed, no ELK. `diagram` overrides
+ * the view's (a drag over another group previews the new membership: that group grows around the nodes).
+ */
+export function dragLayout(view: View, extra: Record<string, Point>, diagram: Diagram = view.diagram): Layout {
+  return applyPinned(diagram, cloneLayout(view.base), extra);
 }
 
 export type LayoutPart = 'nodes' | 'groups' | 'edges';

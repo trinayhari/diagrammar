@@ -1,7 +1,7 @@
 import { Bot, Clock, FileClock, HardDrive, RotateCcw, User, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Backend, HistoryEntry } from '../lib/backend/types';
-import { timeAgo } from '../lib/util';
+import { summaryLines, timeAgo } from '../lib/util';
 import { IconButton, cx } from './ui';
 
 export interface HistoryPreview {
@@ -13,6 +13,26 @@ export interface HistoryPreview {
 
 export function authorLabel(a: string) {
   return a === 'agent' ? 'Agent' : a === 'external' ? 'File on disk' : a === 'user' ? 'You' : a;
+}
+
+/** A small "who" chip: icon + name, colored by kind of author. */
+export function AuthorChip({ author }: { author: string }) {
+  const label = author === 'external' ? 'Disk' : authorLabel(author);
+  return (
+    <span className={cx('author-chip', author)} title={authorLabel(author)}>
+      <AuthorIcon author={author} size={11} />
+      {label}
+    </span>
+  );
+}
+
+/** Re-render every `ms` so relative times ("2 min ago") stay current. */
+function useTick(ms: number) {
+  const [, set] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => set((n) => n + 1), ms);
+    return () => clearInterval(t);
+  }, [ms]);
 }
 
 export function AuthorIcon({ author, size = 13 }: { author: string; size?: number }) {
@@ -32,6 +52,7 @@ export function HistoryPanel(props: {
   onClose: () => void;
 }) {
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
+  useTick(30_000);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
@@ -72,27 +93,33 @@ export function HistoryPanel(props: {
         {error && <div className="history-empty">{error}</div>}
         {!error && entries && !entries.length && <div className="history-empty">No saved versions yet. Every save records one.</div>}
         {!entries && !error && <div className="history-empty">Loading…</div>}
-        {entries?.map((e, i) => (
-          <div key={e.id} className={cx('history-item', props.preview?.id === e.id && 'on')}>
-            <button type="button" className="history-open" onClick={() => open(e)}>
-              <span className={cx('author-badge', String(e.author))}>
-                <AuthorIcon author={String(e.author)} />
-              </span>
-              <span className="history-text">
-                <span className="history-summary">{e.summary || 'Saved'}</span>
-                <span className="history-meta">
-                  {authorLabel(String(e.author))} · <span title={new Date(e.at).toLocaleString()}>{timeAgo(e.at)}</span>
+        {entries?.map((e, i) => {
+          const { lines, more } = summaryLines(e.summary);
+          return (
+            <div key={e.id} className={cx('history-item', props.preview?.id === e.id && 'on')}>
+              <button type="button" className="history-open" onClick={() => open(e)} title={e.summary}>
+                <span className="history-head">
+                  <AuthorChip author={String(e.author)} />
+                  <time className="history-time" dateTime={new Date(e.at).toISOString()} title={new Date(e.at).toLocaleString()}>
+                    {timeAgo(e.at)}
+                  </time>
                   {i === 0 && <span className="pill">current</span>}
                 </span>
-              </span>
-            </button>
-            {props.preview?.id === e.id && i > 0 && (
-              <button type="button" className="btn sm primary" onClick={() => props.onRestore(props.preview!)}>
-                <RotateCcw size={13} /> Restore
+                <ul className="history-lines">
+                  {lines.map((l, k) => (
+                    <li key={k}>{l}</li>
+                  ))}
+                  {more > 0 && <li className="history-more">+{more} more</li>}
+                </ul>
               </button>
-            )}
-          </div>
-        ))}
+              {props.preview?.id === e.id && i > 0 && (
+                <button type="button" className="btn sm primary" onClick={() => props.onRestore(props.preview!)}>
+                  <RotateCcw size={13} /> Restore
+                </button>
+              )}
+            </div>
+          );
+        })}
       </div>
       <div className="panel-foot">
         <Clock size={12} /> {props.backend.info.kind === 'local' ? 'Last 50 versions, kept in this browser' : 'Snapshots from .flowdraft/history'}

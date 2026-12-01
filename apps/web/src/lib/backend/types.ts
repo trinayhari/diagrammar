@@ -15,6 +15,8 @@ export interface DiagramDoc {
   source: string;
   version: string;
   updatedAt: string | number;
+  /** Who wrote this version, when the backend knows (`flowdraft serve` reads it from the history). */
+  lastAuthor?: Author | string;
 }
 
 export interface SaveResult {

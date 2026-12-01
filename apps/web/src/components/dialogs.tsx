@@ -3,7 +3,7 @@ import { Check, Copy, FileText, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { BackendInfo } from '../lib/backend/types';
 import { diffLines } from '../lib/diff';
-import { normalizeDiagramName } from '../lib/util';
+import { isMac, normalizeDiagramName } from '../lib/util';
 import { WELCOME_SOURCE } from '../lib/welcome';
 import { Button, Dialog, cx, useCopy } from './ui';
 
@@ -61,6 +61,7 @@ export function NewDiagramDialog(props: {
   folder?: string;
   renderPreview: (source: string) => Promise<string>;
   onCreate: (name: string, source: string) => Promise<void>;
+  onImport?: () => void;
   onClose: () => void;
 }) {
   const [template, setTemplate] = useState('blank');
@@ -112,6 +113,14 @@ export function NewDiagramDialog(props: {
         <>
           <span className="foot-note">
             Saved as <code>{finalName}.fd</code>
+            {props.onImport && (
+              <>
+                {' · '}
+                <button type="button" className="link-btn inline" onClick={props.onImport}>
+                  Import Mermaid, draw.io, Terraform…
+                </button>
+              </>
+            )}
           </span>
           <Button variant="ghost" onClick={props.onClose}>
             Cancel
@@ -296,9 +305,13 @@ export function ShortcutsDialog(props: { onClose: () => void; mod: string }) {
     [`${m} Z  /  ${m} ⇧ Z`, 'Undo / redo (code and canvas share one history)'],
     ['Click, ⇧ click, drag on empty', 'Select, add to selection, box select'],
     ['Drag', 'Move nodes (pins their position)'],
+    ['Drag onto / out of a group', 'Move nodes and groups into or out of it'],
     ['Double-click', 'Edit a label · on empty canvas: new node'],
     ['Drag a node handle', 'Connect · drop on empty canvas: new connected node'],
     ['⌫  /  Delete', 'Delete selection'],
+    ['Tab  /  ⇧ Tab (canvas focused)', 'Select the next / previous node'],
+    [`${isMac ? '⌥' : 'Alt'} Arrow keys`, 'Select the nearest node in that direction'],
+    ['Enter', 'Rename the selected element'],
     ['Arrow keys (⇧ = 10px)', 'Nudge selected nodes'],
     [`${m} D`, 'Duplicate selected nodes'],
     [`${m} G`, 'Group selected nodes'],

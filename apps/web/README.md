@@ -24,6 +24,8 @@ dev proxy elsewhere.
 |---|---|
 | Render pipeline: parse → ELK (Web Worker, cached by structure) → pins → `renderSvg` | `src/lib/engine.ts`, `src/lib/layout.worker.ts` |
 | Canvas gestures → core edit ops | `src/lib/canvasOps.ts` |
+| Import: format detection, core importers, file and folder drops | `src/lib/importers.ts`, `src/components/ImportDialog.tsx` |
+| Keyboard selection on the canvas | `src/lib/keynav.ts` |
 | Autosave, `baseVersion`, 409s, live remote changes, three-way merge | `src/lib/session.ts`, `src/lib/diff.ts` |
 | Selection ↔ source lines (two-way sync) | `src/lib/model.ts` |
 | One undo history for both panes | `src/lib/undo.ts` |
@@ -41,3 +43,9 @@ every frame of a drag.
 - `screenshots/dark.png`: app dark mode with the diagram's `dark` theme
 - `screenshots/new-diagram.png`: new diagram from a template
 - `screenshots/connect-agent.png`: MCP config snippets
+- `screenshots/import-mermaid.png`, `import-drawio.png`, `import-kubernetes.png`: the import dialog (paste or files, detected format, live preview, warnings)
+- `screenshots/drag-into-group.png`: dragging a group onto another group (drop target highlight)
+- `screenshots/keyboard-selection.png`: a node selected with Alt+arrow keys
+- `screenshots/conflict-banner.png`: an agent's change while you had unsaved edits, with the new history panel
+- `screenshots/history.png`: history with one line per change and author chips
+- `screenshots/export-menu.png`: SVG, PNG, draw.io, Excalidraw, Mermaid

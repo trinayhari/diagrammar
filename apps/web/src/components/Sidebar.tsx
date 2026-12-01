@@ -1,4 +1,4 @@
-import { ChevronRight, FilePlus2, FileText, Folder, FolderOpen, HardDrive, MoreHorizontal, Pencil, Search, Server, Trash2 } from 'lucide-react';
+import { ChevronRight, FilePlus2, FileText, Folder, FolderOpen, HardDrive, Import, MoreHorizontal, Pencil, Search, Server, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { BackendInfo, DiagramMeta } from '../lib/backend/types';
 import { timeAgo } from '../lib/util';
@@ -42,6 +42,7 @@ export interface SidebarProps {
   connected: boolean;
   onOpen: (name: string) => void;
   onNew: () => void;
+  onImport: () => void;
   onRename: (name: string, newName: string) => void;
   onDelete: (name: string) => void;
 }
@@ -168,6 +169,9 @@ export function Sidebar(props: SidebarProps) {
         </label>
         <IconButton label="New diagram" shortcut="Alt+N" onClick={props.onNew}>
           <FilePlus2 size={16} />
+        </IconButton>
+        <IconButton label="Import…" onClick={props.onImport}>
+          <Import size={16} />
         </IconButton>
       </div>
       <nav className="tree">

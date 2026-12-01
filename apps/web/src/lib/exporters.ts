@@ -1,41 +1,23 @@
-/** Client-side exports. SVG comes from core's renderer (the same one as the preview); PNG rasterizes that SVG. */
-import * as core from '@flowdraft/core';
-import type { Diagram, Layout } from '@flowdraft/core';
+/**
+ * Client-side exports. SVG comes from core's renderer (the same one as the preview); PNG rasterizes that SVG;
+ * draw.io, Excalidraw and Mermaid come from core's interop module, with icons from the editor's icon cache.
+ */
+import { exportDrawio, exportExcalidraw, exportMermaid, type Diagram, type IconResolver, type Layout } from '@flowdraft/core';
 import { baseName } from './util';
 
-type InteropFn = (...args: unknown[]) => unknown;
+export type InteropFormat = 'drawio' | 'excalidraw' | 'mermaid';
 
-/** draw.io / Mermaid exporters from core's interop module, when this build of core has them. */
-function interop(name: 'exportDrawio' | 'exportMermaid'): InteropFn | undefined {
-  const fn = (core as unknown as Record<string, unknown>)[name];
-  return typeof fn === 'function' ? (fn as InteropFn) : undefined;
-}
+export const INTEROP_EXPORTS: Record<InteropFormat, { ext: string; mime: string; label: string }> = {
+  drawio: { ext: 'drawio', mime: 'application/xml', label: 'draw.io' },
+  excalidraw: { ext: 'excalidraw', mime: 'application/json', label: 'Excalidraw' },
+  mermaid: { ext: 'mmd', mime: 'text/plain', label: 'Mermaid' },
+};
 
-export const hasDrawio = () => !!interop('exportDrawio');
-export const hasMermaid = () => !!interop('exportMermaid');
-
-function asText(out: unknown): string {
-  if (typeof out === 'string') return out;
-  if (out && typeof out === 'object') {
-    const o = out as Record<string, unknown>;
-    for (const k of ['xml', 'source', 'text', 'code', 'content']) if (typeof o[k] === 'string') return o[k] as string;
-  }
-  throw new Error('Unexpected exporter output');
-}
-
-/** Call an interop exporter defensively: it may take (diagram, layout) or (source). */
-export async function runInterop(name: 'exportDrawio' | 'exportMermaid', view: { source: string; diagram: Diagram; layout: Layout }): Promise<string> {
-  const fn = interop(name);
-  if (!fn) throw new Error(`${name} is not available in this build`);
-  try {
-    return asText(await fn(view.diagram, view.layout));
-  } catch (e) {
-    try {
-      return asText(await fn(view.source));
-    } catch {
-      throw e;
-    }
-  }
+/** Export a laid-out diagram to draw.io XML, an Excalidraw scene or Mermaid text. Icons are embedded where the format can hold them. */
+export function exportInterop(format: InteropFormat, view: { diagram: Diagram; layout: Layout }, icons?: IconResolver): string {
+  if (format === 'drawio') return exportDrawio(view.diagram, view.layout, { icons });
+  if (format === 'excalidraw') return exportExcalidraw(view.diagram, view.layout, { icons });
+  return exportMermaid(view.diagram);
 }
 
 export function download(filename: string, data: Blob | string, type = 'text/plain') {
