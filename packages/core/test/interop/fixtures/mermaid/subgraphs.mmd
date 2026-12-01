@@ -1,0 +1,22 @@
+---
+title: Platform overview
+---
+flowchart RL
+    %% comments are ignored
+    subgraph cloud [AWS cloud]
+        direction TB
+        subgraph vpc["VPC"]
+            api[API] --> db[(DB)]
+        end
+        cdn[CDN]
+    end
+    subgraph "Third parties"
+        stripe[Stripe]
+    end
+    subgraph one
+        x1
+    end
+    user((User)) --> cdn --> api
+    api --> stripe
+    user --> cloud
+    one --> vpc

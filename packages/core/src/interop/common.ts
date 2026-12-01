@@ -1,0 +1,487 @@
+/**
+ * Shared helpers for importers and exporters: a FlowDraft source builder that prints nicely
+ * formatted `.fd` text, id sanitizing, color normalization and small encoding utilities.
+ * Everything here is isomorphic (no Node or DOM APIs beyond TextEncoder/btoa/atob, which both have).
+ */
+import { isValidId, printAttrs, printEdge, printLabel } from '../edits.js';
+import type { ArrowOp } from '../parser.js';
+import { PALETTE, paletteEntry, tint } from '../colors.js';
+import { THEME_DEFS, type Theme } from '../render.js';
+import type { ArrowHead, Attrs, DiagramGroup, DiagramNode, Direction, EdgeStyle, Point } from '../types.js';
+
+/** What every importer returns: FlowDraft source plus human/agent-readable notes on what was approximated or skipped. */
+export interface ImportResult {
+  source: string;
+  warnings: string[];
+}
+
+/** A file handed to the infrastructure-as-code importers. */
+export interface SourceFile {
+  path: string;
+  content: string;
+}
+
+// ---------------------------------------------------------------------------
+// Ids
+// ---------------------------------------------------------------------------
+
+const RESERVED = new Set(['group', 'layout', 'title', 'direction', 'theme', 'spacing']);
+
+/** Turn arbitrary text into a valid FlowDraft id (not yet unique). */
+export function slugId(raw: string, fallback = 'n'): string {
+  let s = raw
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z0-9_.-]+/g, '_')
+    .replace(/[-.]{2,}/g, '_')
+    .replace(/([-.])_|_([-.])/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^[-._]+|[-._]+$/g, '');
+  if (!s) s = fallback;
+  if (!/^[A-Za-z_]/.test(s)) s = `${fallback}${/^[0-9]/.test(s) ? '' : '_'}${s}`;
+  if (s.length > 48) s = s.slice(0, 48).replace(/[-._]+$/, '');
+  if (!isValidId(s)) s = RESERVED.has(s) ? `${s}_` : s.replace(/[-.]/g, '_');
+  return s;
+}
+
+// ---------------------------------------------------------------------------
+// Colors
+// ---------------------------------------------------------------------------
+
+/** A few CSS / X11 color names that show up in Mermaid, DOT and draw.io files. */
+const CSS_COLORS: Record<string, string> = {
+  aqua: '#00ffff',
+  aquamarine: '#7fffd4',
+  beige: '#f5f5dc',
+  brown: '#a52a2a',
+  coral: '#ff7f50',
+  crimson: '#dc143c',
+  darkblue: '#00008b',
+  darkgreen: '#006400',
+  darkgray: '#a9a9a9',
+  darkgrey: '#a9a9a9',
+  darkorange: '#ff8c00',
+  darkred: '#8b0000',
+  dodgerblue: '#1e90ff',
+  firebrick: '#b22222',
+  fuchsia: '#ff00ff',
+  gold: '#ffd700',
+  goldenrod: '#daa520',
+  grey: '#808080',
+  khaki: '#f0e68c',
+  lavender: '#e6e6fa',
+  lightblue: '#add8e6',
+  lightcyan: '#e0ffff',
+  lightgray: '#d3d3d3',
+  lightgrey: '#d3d3d3',
+  lightgreen: '#90ee90',
+  lightpink: '#ffb6c1',
+  lightsalmon: '#ffa07a',
+  lightyellow: '#ffffe0',
+  magenta: '#ff00ff',
+  maroon: '#800000',
+  navy: '#000080',
+  olive: '#808000',
+  orchid: '#da70d6',
+  palegreen: '#98fb98',
+  peachpuff: '#ffdab9',
+  plum: '#dda0dd',
+  salmon: '#fa8072',
+  silver: '#c0c0c0',
+  skyblue: '#87ceeb',
+  steelblue: '#4682b4',
+  tan: '#d2b48c',
+  tomato: '#ff6347',
+  turquoise: '#40e0d0',
+  violet: '#ee82ee',
+  wheat: '#f5deb3',
+  whitesmoke: '#f5f5f5',
+  yellowgreen: '#9acd32',
+};
+
+/** Normalize a color from another tool to something FlowDraft accepts (palette name, #hex, rgb()/hsl()), or undefined. */
+export function normalizeColor(v: string | undefined): string | undefined {
+  if (!v) return undefined;
+  const s = v.trim().replace(/^["']|["']$/g, '');
+  if (!s || /^(none|default|transparent|inherit|currentcolor)$/i.test(s)) return undefined;
+  const low = s.toLowerCase();
+  if (/^#[0-9a-f]{3}$/.test(low) || /^#[0-9a-f]{6}$/.test(low) || /^#[0-9a-f]{8}$/.test(low)) return low;
+  if (/^#[0-9a-f]{4}$/.test(low)) return '#' + [...low.slice(1, 4)].map((c) => c + c).join('');
+  if (/^(rgb|hsl)a?\(/.test(low)) return low.replace(/\s+/g, '');
+  if (low in PALETTE) return low;
+  if (low in CSS_COLORS) return CSS_COLORS[low];
+  return undefined;
+}
+
+/** Colors to FlowDraft attributes, collapsing an exact palette match into `color: name`. */
+export function colorAttrs(c: { fill?: string; stroke?: string; text?: string }): Attrs {
+  const fill = normalizeColor(c.fill);
+  const stroke = normalizeColor(c.stroke);
+  const text = normalizeColor(c.text);
+  const out: Attrs = {};
+  const hex = (x?: string) => (x && /^#[0-9a-f]{3}$/.test(x) ? '#' + [...x.slice(1)].map((ch) => ch + ch).join('') : x);
+  const match = Object.entries(PALETTE).find(
+    ([, p]) => hex(stroke) === p.accent && (!fill || hex(fill) === p.light),
+  );
+  if (match) out.color = match[0];
+  else if (stroke && stroke in PALETTE && (!fill || fill === stroke)) out.color = stroke;
+  else {
+    if (fill) out.fill = fill;
+    if (stroke) out.stroke = stroke;
+  }
+  if (text && text !== '#0f172a') out.text = text; // FlowDraft's default label color
+  return out;
+}
+
+/** A hex that is exactly a palette accent → its name (edges and strokes read better as `red` than `#dc2626`). */
+export function paletteName(c: string | undefined): string | undefined {
+  if (!c) return c;
+  const hit = Object.entries(PALETTE).find(([, p]) => p.accent === c.toLowerCase());
+  return hit ? hit[0] : c;
+}
+
+/** Drop colors that are just the defaults of draw.io or FlowDraft's own export, so imports stay terse. */
+export function dropDefaultColors(a: Attrs, kind: 'node' | 'group'): Attrs {
+  const fills = kind === 'node' ? ['#fff', '#ffffff'] : ['#fff', '#ffffff', '#f8fafc'];
+  const strokes = kind === 'node' ? ['#000', '#000000', '#334155'] : ['#000', '#000000', '#cbd5e1'];
+  const texts = ['#000', '#000000', '#0f172a', '#334155'];
+  if (a.fill && fills.includes(a.fill)) delete a.fill;
+  if (a.stroke && strokes.includes(a.stroke)) delete a.stroke;
+  if (a.text && texts.includes(a.text)) delete a.text;
+  return a;
+}
+
+/** Put a lone start head at the end by swapping the ends, so `a <- b` style edges read as `b -> a`. */
+export function orient<T extends { start: ArrowHead; end: ArrowHead }>(from: string, to: string, sem: T): { from: string; to: string; sem: T } {
+  if (sem.start !== 'none' && sem.end === 'none') return { from: to, to: from, sem: { ...sem, start: 'none', end: sem.start } };
+  return { from, to, sem };
+}
+
+/** Fill, stroke and text color of a node as the default renderer draws it. Mirrors render.ts. */
+export function nodeColors(n: DiagramNode, themeName = 'default') {
+  const t = THEME_DEFS[themeName] ?? THEME_DEFS.default;
+  const pal = paletteEntry(n.color);
+  let fill = t.nodeFill;
+  let stroke = t.nodeStroke;
+  let text = t.text;
+  if (pal) {
+    stroke = pal.accent;
+    fill = t.dark ? pal.dark : pal.light;
+    text = t.dark ? tint(pal.accent, 0.75) : t.text;
+  } else if (n.color) {
+    stroke = cssOr(n.color, stroke);
+    if (/^#[0-9a-f]{6}$/i.test(n.color)) fill = t.dark ? n.color + '33' : tint(n.color, 0.9);
+  }
+  if (n.fill) fill = paletteEntry(n.fill) ? (t.dark ? paletteEntry(n.fill)!.dark : paletteEntry(n.fill)!.light) : cssOr(n.fill, fill);
+  if (n.stroke) stroke = cssOr(n.stroke, stroke);
+  if (n.textColor) text = cssOr(n.textColor, text);
+  return { fill, stroke, text, theme: t };
+}
+
+/** Fill, stroke and label color of a group as the default renderer draws it. Mirrors render.ts. */
+export function groupColors(g: DiagramGroup, depth: number, themeName = 'default') {
+  const t: Theme = THEME_DEFS[themeName] ?? THEME_DEFS.default;
+  const pal = paletteEntry(g.color);
+  const stroke = cssOr(g.stroke ?? (pal ? undefined : g.color), pal ? pal.accent : t.groupStroke);
+  let fill = g.fill ? cssOr(g.fill, t.groupFill) : pal ? (t.dark ? pal.dark : pal.light) : depth % 2 ? (t.dark ? '#0f172a' : '#ffffff') : t.groupFill;
+  if (g.color && !pal && !g.fill && /^#[0-9a-f]{6}$/i.test(g.color)) fill = t.dark ? g.color + '22' : tint(g.color, 0.92);
+  const text = pal ? (t.dark ? tint(pal.accent, 0.4) : pal.accent) : t.groupText;
+  return { fill, stroke, text, dashed: !pal && !g.stroke, theme: t };
+}
+
+/** Like colors.cssColor, but palette names resolve to their accent and rgb()/hex pass through. */
+export function cssOr(v: string | undefined, fallback: string): string {
+  if (!v) return fallback;
+  const p = paletteEntry(v);
+  if (p) return p.accent;
+  return /^#|^(rgb|hsl)a?\(/i.test(v) ? v : fallback;
+}
+
+/** Drop an 8-digit hex's alpha (draw.io and Excalidraw want #rrggbb). */
+export function opaque(c: string): string {
+  return /^#[0-9a-f]{8}$/i.test(c) ? c.slice(0, 7) : c;
+}
+
+// ---------------------------------------------------------------------------
+// Edge kinds
+// ---------------------------------------------------------------------------
+
+/** Pick the FlowDraft arrow operator (plus any attributes it can't express) for an edge's semantics. */
+export function edgeOperator(e: { style?: EdgeStyle; start?: ArrowHead; end?: ArrowHead; thick?: boolean }): { op: ArrowOp; attrs: Attrs } {
+  const style = e.style ?? 'solid';
+  const start = e.start ?? 'none';
+  const end = e.end ?? 'arrow';
+  const attrs: Attrs = {};
+  const head = (h: ArrowHead) => h !== 'none';
+  const both = head(start) && head(end);
+  const dashedLike = style !== 'solid';
+  let op: ArrowOp;
+  if (e.thick && !dashedLike) op = both ? '<=>' : head(end) ? '=>' : head(start) ? '<=>' : '==';
+  else if (dashedLike) op = both ? '<..>' : head(end) ? '..>' : head(start) ? '<..>' : '..';
+  else op = both ? '<->' : head(end) ? '->' : head(start) ? '<->' : '--';
+  if (style === 'dotted') attrs.style = 'dotted';
+  if (e.thick && dashedLike) attrs.thickness = '2.5';
+  // Operators only draw plain arrows; other heads (and a lone start head) become attributes.
+  if (head(start) && !head(end)) {
+    attrs.arrow = 'none';
+    if (start !== 'arrow') attrs.start = start;
+  } else {
+    if (head(end) && end !== 'arrow') attrs.arrow = end;
+    if (head(start) && start !== 'arrow') attrs.start = start;
+  }
+  return { op, attrs };
+}
+
+// ---------------------------------------------------------------------------
+// Source builder
+// ---------------------------------------------------------------------------
+
+interface BNode {
+  id: string;
+  label?: string;
+  attrs: Attrs;
+  parent: string | null;
+}
+interface BGroup {
+  id: string;
+  label?: string;
+  attrs: Attrs;
+  parent: string | null;
+}
+interface BEdge {
+  from: string;
+  to: string;
+  op: ArrowOp;
+  label?: string;
+  attrs: Attrs;
+}
+
+/** Builds FlowDraft source: directives, then top-level nodes, then groups with their members, then edges, then layout. */
+export class SourceBuilder {
+  title?: string;
+  direction?: Direction;
+  theme?: string;
+  spacing?: number;
+  /** Leave out top-level nodes without label or attributes that edges already mention (default true). */
+  omitBareNodes = true;
+  /** Comment lines printed under the directives (without the leading "#"). */
+  comments: string[] = [];
+  readonly nodes = new Map<string, BNode>();
+  readonly groups = new Map<string, BGroup>();
+  readonly edges: BEdge[] = [];
+  readonly positions: Record<string, Point> = {};
+  private taken = new Set<string>();
+  private edgeKeys = new Set<string>();
+
+  /** A fresh, valid, unused id derived from `raw`; it is reserved immediately. */
+  uniqueId(raw: string, fallback = 'n'): string {
+    const base = slugId(raw, fallback);
+    let id = base;
+    for (let i = 2; this.taken.has(id.toLowerCase()); i++) id = `${base}_${i}`;
+    this.taken.add(id.toLowerCase());
+    return id;
+  }
+
+  /** Mark an id as used without declaring anything (e.g. ids picked by the caller). */
+  reserve(id: string) {
+    this.taken.add(id.toLowerCase());
+  }
+
+  has(id: string) {
+    return this.nodes.has(id) || this.groups.has(id);
+  }
+
+  node(id: string, label?: string, attrs: Attrs = {}, parent: string | null = null): BNode {
+    this.reserve(id);
+    const n: BNode = { id, label: label === id ? undefined : label, attrs: clean(attrs), parent };
+    this.nodes.set(id, n);
+    return n;
+  }
+
+  group(id: string, label?: string, attrs: Attrs = {}, parent: string | null = null): BGroup {
+    this.reserve(id);
+    const g: BGroup = { id, label: label === id ? undefined : label, attrs: clean(attrs), parent };
+    this.groups.set(id, g);
+    return g;
+  }
+
+  /** Add an edge. With `dedupe`, an identical from/to/op/label edge is added only once. */
+  edge(from: string, to: string, opts: { op?: ArrowOp; label?: string; attrs?: Attrs; dedupe?: boolean } = {}) {
+    const op = opts.op ?? '->';
+    const key = `${from}\u0000${to}\u0000${op}\u0000${opts.label ?? ''}`;
+    if (opts.dedupe && this.edgeKeys.has(key)) return;
+    this.edgeKeys.add(key);
+    this.edges.push({ from, to, op, label: opts.label || undefined, attrs: clean(opts.attrs ?? {}) });
+  }
+
+  hasEdge(from: string, to: string) {
+    return this.edges.some((e) => (e.from === from && e.to === to) || (e.from === to && e.to === from));
+  }
+
+  /** Ancestor chain of a node or group, innermost first. */
+  ancestors(id: string): string[] {
+    const out: string[] = [];
+    let p = (this.nodes.get(id) ?? this.groups.get(id))?.parent ?? null;
+    while (p && !out.includes(p)) {
+      out.push(p);
+      p = this.groups.get(p)?.parent ?? null;
+    }
+    return out;
+  }
+
+  /** Remove groups that contain nothing (optionally keeping some). */
+  pruneEmptyGroups(keep: Set<string> = new Set()) {
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (const g of [...this.groups.values()]) {
+        if (keep.has(g.id)) continue;
+        const used =
+          [...this.nodes.values()].some((n) => n.parent === g.id) ||
+          [...this.groups.values()].some((x) => x.parent === g.id) ||
+          this.edges.some((e) => e.from === g.id || e.to === g.id);
+        if (!used) {
+          this.groups.delete(g.id);
+          changed = true;
+        }
+      }
+    }
+  }
+
+  /** The formatted FlowDraft source. */
+  toString(): string {
+    const out: string[] = [];
+    if (this.title) out.push(`title ${quoteAlways(this.title)}`);
+    if (this.direction && this.direction !== 'right') out.push(`direction ${this.direction}`);
+    else if (this.direction) out.push(`direction right`);
+    if (this.theme && this.theme !== 'default') out.push(`theme ${this.theme}`);
+    if (this.spacing && this.spacing !== 1) out.push(`spacing ${this.spacing}`);
+    for (const c of this.comments) out.push(`# ${c}`);
+    const blocks: string[][] = [];
+    // Top-level nodes with nothing to say (no label, no attributes) that an edge mentions are created by the edge.
+    const inEdge = new Set(this.edges.flatMap((e) => [e.from, e.to]));
+    const topNodes = [...this.nodes.values()].filter(
+      (n) => (!n.parent || !this.groups.has(n.parent)) && !(this.omitBareNodes && n.label === undefined && !Object.keys(n.attrs).length && inEdge.has(n.id)),
+    );
+    if (topNodes.length) blocks.push(topNodes.map((n) => printNodeLine(n)));
+    const printGroup = (g: BGroup, indent: string): string[] => {
+      const lines: string[] = [];
+      let head = `group ${g.id}`;
+      if (g.label !== undefined) head += ' ' + quoteAlways(g.label);
+      const a = printAttrs(g.attrs);
+      if (a) head += ' ' + a;
+      const members = [...this.nodes.values()].filter((n) => n.parent === g.id);
+      const subgroups = [...this.groups.values()].filter((x) => x.parent === g.id);
+      if (!members.length && !subgroups.length) return [`${indent}${head} {}`];
+      lines.push(`${indent}${head} {`);
+      for (const n of members) lines.push(indent + '  ' + printNodeLine(n));
+      for (const sg of subgroups) lines.push(...printGroup(sg, indent + '  '));
+      lines.push(`${indent}}`);
+      return lines;
+    };
+    for (const g of this.groups.values()) if (!g.parent || !this.groups.has(g.parent)) blocks.push(printGroup(g, ''));
+    if (this.edges.length) blocks.push(this.edges.map((e) => printEdge([[e.from], [e.to]], [e.op], e.label, e.attrs)));
+    const pins = Object.entries(this.positions).filter(([id]) => this.nodes.has(id));
+    if (pins.length) blocks.push(['layout {', ...pins.map(([id, p]) => `  ${id}: ${Math.round(p.x)}, ${Math.round(p.y)}`), '}']);
+    const head = out.length ? [out.join('\n')] : [];
+    return [...head, ...blocks.map((b) => b.join('\n'))].join('\n\n') + '\n';
+  }
+}
+
+function printNodeLine(n: BNode): string {
+  let s = n.id;
+  if (n.label !== undefined && n.label !== n.id) s += ': ' + printLabel(n.label);
+  const a = printAttrs(n.attrs);
+  if (a) s += ' ' + a;
+  return s;
+}
+
+function clean(attrs: Attrs): Attrs {
+  const out: Attrs = {};
+  for (const [k, v] of Object.entries(attrs)) if (v !== undefined && v !== null && String(v) !== '') out[k] = String(v).replace(/\n/g, ' ');
+  return out;
+}
+
+export function quoteAlways(s: string) {
+  return '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n') + '"';
+}
+
+// ---------------------------------------------------------------------------
+// Text, XML and encoding helpers
+// ---------------------------------------------------------------------------
+
+export function escapeXml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '&#xa;');
+}
+
+export function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', hellip: '…', laquo: '«', raquo: '»', copy: '©', reg: '®', rarr: '→', larr: '←', harr: '↔', bull: '•', middot: '·', times: '×' };
+
+export function decodeEntities(s: string): string {
+  return s.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (m, e: string) => {
+    if (e[0] === '#') {
+      const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+    }
+    return NAMED_ENTITIES[e.toLowerCase()] ?? m;
+  });
+}
+
+/** Convert an HTML label (draw.io, Graphviz) to plain text with newlines. */
+export function htmlToText(html: string): string {
+  if (!/[<&]/.test(html)) return html;
+  const s = html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(div|p|li|tr|h[1-6])>/gi, '\n')
+    .replace(/<[^>]*>/g, '');
+  return decodeEntities(s)
+    .split('\n')
+    .map((l) => l.replace(/[ \t\u00a0]+/g, ' ').trim())
+    .filter((l, i, a) => l || (i > 0 && i < a.length - 1 && a[i - 1]))
+    .join('\n')
+    .trim();
+}
+
+/** UTF-8 safe base64 (btoa is Latin-1 only). */
+export function base64Encode(s: string): string {
+  const bytes = new TextEncoder().encode(s);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+export function base64DecodeBytes(s: string): Uint8Array {
+  const bin = atob(s.replace(/\s+/g, ''));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** Make an icon's inner SVG body into a standalone SVG document. */
+export function iconSvgDocument(icon: { body: string; width: number; height: number }, color = '#334155'): string {
+  const body = icon.body.replace(/currentColor/g, color);
+  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${icon.width}" height="${icon.height}" viewBox="0 0 ${icon.width} ${icon.height}">${body}</svg>`;
+}
+
+/** Group depth: 0 for top-level groups. */
+export function groupDepth(groups: { id: string; parent: string | null }[], id: string): number {
+  let k = 0;
+  let p = groups.find((g) => g.id === id)?.parent ?? null;
+  while (p && k < 50) {
+    k++;
+    p = groups.find((g) => g.id === p)?.parent ?? null;
+  }
+  return k;
+}
+
+/** Short, deterministic 32-bit hash (for seeds and ids). */
+export function hash32(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}

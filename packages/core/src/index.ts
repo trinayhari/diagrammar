@@ -11,3 +11,4 @@ export { textWidth, wrapText } from './measure.js';
 export { render, describe, formatDiagnostics } from './api.js';
 export type { RenderResult } from './api.js';
 export { SYNTAX_GUIDE, EXAMPLES } from './guide.js';
+export * from './interop/index.js';
