@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { tempDir, until } from './helpers.js';
@@ -95,6 +96,21 @@ describe('flowdraft mcp (built dist/cli.js over stdio)', () => {
     const list = await (await fetch(`http://127.0.0.1:${port}/api/diagrams`)).json();
     expect(list.diagrams.map((d: { name: string }) => d.name)).toEqual(['e2e/pipeline']);
     expect(stderr()).toContain('FlowDraft MCP server');
+  });
+
+  it('serves the same tools over Streamable HTTP at /mcp', async () => {
+    const http = new Client({ name: 'e2e-http', version: '1.0.0' });
+    await http.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
+    clients.push(http);
+    expect(http.getInstructions()).toContain('diagram_syntax');
+    const res = (await http.callTool({ name: 'render_diagram', arguments: { name: 'e2e/pipeline' } })) as CallToolResult;
+    expect(res.content.some((c) => c.type === 'image')).toBe(true);
+    const edit = (await http.callTool({
+      name: 'edit_diagram',
+      arguments: { name: 'e2e/pipeline', operations: [{ op: 'add_node', id: 'deploy', label: 'Deploy' }, { op: 'add_edge', from: 'build', to: 'deploy' }] },
+    })) as CallToolResult;
+    expect(edit.isError).toBeFalsy();
+    expect((edit.content[0] as { text: string }).text).toContain(`http://127.0.0.1:${port}/d/e2e/pipeline`);
   });
 
   it('reuses an editor already serving the same folder instead of failing', async () => {

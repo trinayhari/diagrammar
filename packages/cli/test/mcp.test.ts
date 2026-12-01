@@ -291,6 +291,8 @@ describe('render, export, list, search, history, delete', () => {
     expect((await readFile(join(dir, 'docs', 'checkout.svg'), 'utf8')).startsWith('<svg')).toBe(true);
     r = await call('export_diagram', { name: 'shop/checkout', path: join(dir, 'out') + '/', format: 'png' });
     expect(existsSync(join(dir, 'out', 'checkout.png'))).toBe(true);
+    r = await call('export_diagram', { name: 'shop/checkout', path: 'svgs/' });
+    expect(existsSync(join(dir, 'svgs', 'checkout.svg'))).toBe(true);
     r = await call('export_diagram', { name: 'shop/checkout', path: 'docs/checkout' });
     expect(r.isError).toBe(true);
     expect(r.text).toContain('.svg, .png, .drawio, .mmd');
@@ -307,6 +309,8 @@ describe('render, export, list, search, history, delete', () => {
     expect(r.text).toMatch(/"lambda": logos:aws-lambda, /);
     expect(r.text).toMatch(/"postgres": logos:postgresql/);
     expect(r.text).toMatch(/"zzzzqqq": no matches/);
+    const loose = await call('search_icons', { query: 'aws ecr' });
+    expect(loose.text).toMatch(/"aws ecr": no close match; loosely related: /);
     expect(r.text).toContain('[icon: logos:aws-lambda]');
   });
 

@@ -73,6 +73,11 @@ export function formatDiagnosticsWithSource(diags: Diagnostic[], source: string)
     .join('\n');
 }
 
+/** core's describe(), minus the redundant "icon, icon x" for icon nodes. */
+function summary(d: Diagram): string {
+  return describe(d).replace(/\(icon, icon /g, '(icon ');
+}
+
 function plural(n: number, word: string) {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
@@ -296,7 +301,7 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
       link ? `Editor: ${link}` : '',
       ...extra,
       `\nDiagnostics: ${formatDiagnosticsWithSource(result.diagnostics, source)}`,
-      `\nStructure:\n${describe(result.diagram)}`,
+      `\nStructure:\n${summary(result.diagram)}`,
       `\nThe rendered diagram (${Math.round(width)}×${Math.round(height)} px) is attached. Check that labels are readable, edges go where you meant and the flow reads in one direction; fix problems with edit_diagram (baseVersion "${version}").` +
         (errors.length ? ` Fix the ${plural(errors.length, 'error')} above first.` : ''),
     ]
@@ -411,7 +416,7 @@ Example: {"name": "shop/checkout", "source": "title \\"Checkout\\"\\ndirection r
         `Diagram "${file.name}" — version ${file.version}, updated ${relativeTime(file.updatedAt)}${file.lastAuthor ? ` by ${AUTHOR_LABEL[file.lastAuthor]}` : ''}. ${stats(result.diagram)}.`,
         link ? `Editor: ${link}` : '',
         `\nSource (line numbers are for reference, not part of the file):\n${numbered(file.source)}`,
-        `\nStructure:\n${describe(result.diagram)}`,
+        `\nStructure:\n${summary(result.diagram)}`,
         `\nDiagnostics: ${formatDiagnosticsWithSource(result.diagnostics, file.source)}`,
         `\nTo change it, use edit_diagram with baseVersion "${file.version}".`,
       ]
@@ -497,9 +502,11 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
         } catch (e) {
           if (e instanceof EditError) {
             const { diagram } = parse(file.source);
-            return fail(
-              `Edit failed, nothing was saved: ${e.message}${e.hint ? `\nHint: ${e.hint}` : ''}\n\nThe diagram currently has:\n${describe(diagram)}`,
-            );
+            // Core's hints already list known node ids for most mistakes; add what they don't cover.
+            const context = e.hint?.includes('Known')
+              ? `Edge ids: ${diagram.edges.map((x) => x.id).join(', ') || 'none'}`
+              : `The diagram currently has:\n${summary(diagram)}`;
+            return fail(`Edit failed, nothing was saved: ${e.message}${e.hint ? `\nHint: ${e.hint}` : ''}\n\n${context}`);
           }
           throw e;
         }
@@ -560,7 +567,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
     'export_diagram',
     {
       title: 'Export a diagram to a file',
-      description: `Write a diagram to a file on disk as SVG, PNG, draw.io or Mermaid, e.g. for docs or a README. path is relative to the working directory (${cwd}) or absolute; the format is taken from its extension (.svg .png .drawio .mmd) unless given; a path ending in "/" gets "<name>.<ext>". Folders are created. Example: {"name": "aws/serverless-api", "path": "docs/diagrams/serverless-api.svg"}`,
+      description: `Write a diagram to a file on disk as SVG, PNG, draw.io or Mermaid, e.g. for docs or a README. path is relative to the working directory (${cwd}) or absolute; the format is taken from its extension (.svg .png .drawio .mmd) unless given; a folder path (ending in "/") gets "<name>.<ext>" (SVG unless format is given). Folders are created. Example: {"name": "aws/serverless-api", "path": "docs/diagrams/serverless-api.svg"}`,
       inputSchema: {
         name: z.string(),
         path: z.string().describe('Output file, e.g. "docs/architecture.png"'),
@@ -574,7 +581,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
       const file = await store.read(name);
       let target = isAbsolute(path) ? path : resolve(cwd, path);
       const isDir = /[\\/]$/.test(path) || (await stat(target).then((s) => s.isDirectory()).catch(() => false));
-      format ??= isDir ? undefined : formatFromPath(target);
+      format ??= isDir ? 'svg' : formatFromPath(target);
       if (!format) return fail(`Can't tell the format from "${path}". Pass format (${EXPORT_FORMATS.join(', ')}) or use an extension: .svg, .png, .drawio, .mmd.`);
       if (isDir) target = join(target, `${basename(file.name)}.${EXTENSIONS[format]}`);
       const out = await exportSource(file.source, format, { icons, theme, scale });
@@ -652,8 +659,11 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
         .slice(0, 20);
       if (!queries.length) return fail('Pass a query, e.g. "lambda" or "postgres, redis, kafka".');
       const lines = queries.map((q) => {
-        const found = icons.search(q, limit ?? 6);
-        return `"${q}": ${found.length ? found.map((r) => r.name).join(', ') : 'no matches (try another word, or use a shape like [shape: cylinder])'}`;
+        const found = icons.searchScored(q, Math.max(limit ?? 6, 10));
+        const strong = found.filter((r) => r.match >= 60).slice(0, limit ?? 6);
+        if (strong.length) return `"${q}": ${strong.map((r) => r.name).join(', ')}`;
+        if (found.length) return `"${q}": no close match; loosely related: ${found.slice(0, 3).map((r) => r.name).join(', ')}`;
+        return `"${q}": no matches (try another word, or use a shape like [shape: cylinder])`;
       });
       const best = icons.search(queries[0], 1)[0]?.name ?? 'logos:aws-lambda';
       return {

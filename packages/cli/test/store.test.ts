@@ -174,6 +174,9 @@ describe('summarizeChange', () => {
     expect(summarizeChange('a: A\nb', 'a: Alpha\nb')).toBe('relabeled a');
     expect(summarizeChange('a\nb', 'a\nb\nlayout {\n  a: 10, 20\n}')).toBe('moved a');
     expect(summarizeChange('a\n# c1', 'a\n# c2')).toBe('edited 1 line');
+    expect(summarizeChange('a [icon: x]\nb\na -> b', 'a [icon: y, color: red]\nb\na -> b: hi [style: dashed]')).toBe(
+      'relabeled edge a->b; changed node a (icon, color); changed edge a->b (style)',
+    );
   });
 });
 

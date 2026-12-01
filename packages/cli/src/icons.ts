@@ -337,7 +337,7 @@ function scoreName(n: string, nc: string, v: string): number {
   if (n.startsWith(v + '-')) return 85;
   if (n.startsWith(v)) return 80;
   if (n.endsWith('-' + v) || n.includes('-' + v + '-')) return 75;
-  if (vc.length >= 3 && nc.includes(vc)) return 60;
+  if (vc.length >= 4 && nc.includes(vc)) return 60;
   const tokens = v.split('-').filter(Boolean);
   if (tokens.length > 1) {
     const hits = tokens.filter((t) => nc.includes(t)).length;

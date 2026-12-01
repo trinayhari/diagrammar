@@ -478,6 +478,24 @@ export function summarizeChange(prev: string | undefined, next: string): string 
     return o && o.label !== n.label;
   });
   if (relabeled.length) parts.push(`relabeled ${relabeled.map((n) => n.id).slice(0, 3).join(', ')}`);
+  const relabeledEdges = b.edges.filter((e) => {
+    const o = a.edges.find((x) => x.id === e.id);
+    return o && (o.label ?? '') !== (e.label ?? '');
+  });
+  if (relabeledEdges.length) parts.push(`relabeled edge${relabeledEdges.length > 1 ? 's' : ''} ${relabeledEdges.map((e) => e.id).slice(0, 3).join(', ')}`);
+  const attrChanges = (kind: string, xs: Array<{ id: string; attrs: Record<string, string> }>, ys: typeof xs) => {
+    const changed: string[] = [];
+    for (const y of ys) {
+      const x = xs.find((o) => o.id === y.id);
+      if (!x) continue;
+      const keys = [...new Set([...Object.keys(x.attrs), ...Object.keys(y.attrs)])].filter((k) => x.attrs[k] !== y.attrs[k]);
+      if (keys.length) changed.push(`${y.id} (${keys.join(', ')})`);
+    }
+    if (changed.length) parts.push(`changed ${kind}${changed.length > 1 ? 's' : ''} ${changed.slice(0, 3).join(', ')}${changed.length > 3 ? ` +${changed.length - 3} more` : ''}`);
+  };
+  attrChanges('node', a.nodes, b.nodes);
+  attrChanges('edge', a.edges, b.edges);
+  attrChanges('group', a.groups, b.groups);
   const moved = Object.keys(b.positions).filter((id) => {
     const p = a.positions[id];
     return !p || p.x !== b.positions[id].x || p.y !== b.positions[id].y;
