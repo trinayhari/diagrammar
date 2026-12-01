@@ -2,6 +2,15 @@
   "name": "diagrammar",
   "version": "0.1.0",
   "description": "Diagrammar: diagrams as code with a live editor and an MCP server for AI agents",
+  "license": "MIT",
+  "author": "Trinayaan Hariharan",
+  "homepage": "https://github.com/trinayhari/diagrammar#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/trinayhari/diagrammar.git",
+    "directory": "packages/cli"
+  },
+  "bugs": "https://github.com/trinayhari/diagrammar/issues",
   "type": "module",
   "bin": {
     "diagrammar": "dist/cli.js"

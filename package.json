@@ -9,5 +9,8 @@
     "typecheck": "pnpm -r typecheck",
     "dev": "pnpm --filter @diagrammar/web dev"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
 }

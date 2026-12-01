@@ -1,0 +1,15 @@
+title "Deploy process"
+direction down
+
+start: Merge to main [shape: stadium, color: green]
+tests: Run tests
+ok: Tests pass? [shape: diamond]
+deploy: Deploy to prod [color: blue]
+fix: Fix and retry [color: red]
+done: Done [shape: stadium]
+
+start -> tests -> ok
+ok -> deploy: yes
+ok -> fix: no
+fix -> tests
+deploy -> done

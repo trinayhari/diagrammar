@@ -1,7 +1,240 @@
 # Diagrammar
 
-Diagrams as code, edited like docs. An Overleaf-style diagram editor — code on the left, live diagram on the
-right, drag-and-drop editing that writes back to the code — plus an MCP server so AI agents can draw and edit
-the same diagrams.
+**Overleaf for diagrams: a small text language for architecture diagrams, a live editor where you can type or drag,
+and an MCP server so your AI agent edits the same diagrams with you.**
 
-> Work in progress. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/SYNTAX.md](docs/SYNTAX.md).
+![The Diagrammar editor: source on the left, the live diagram on the right](docs/images/editor.png)
+
+A diagram is a short `.dg` text file that sits in your repo. Diagrammar lays it out (ELK), draws it with real
+product icons, and keeps it editable from both sides. Type in the code and the canvas updates as you type. Drag,
+rename, connect or regroup on the canvas, and Diagrammar writes small edits back into the source, keeping your
+comments and formatting. Agents get the same files through MCP, with structured edits, version checks and
+history, so a person and an agent can work on one diagram at once without losing each other's changes.
+
+## Gallery
+
+Rendered with `diagrammar render` (sources in [docs/images](docs/images)).
+
+| | |
+|---|---|
+| ![Serverless photo sharing on AWS](docs/images/aws-photo-sharing.png) | ![A shop on Kubernetes](docs/images/k8s-shop.png) |
+| **AWS, serverless.** Nested groups, AWS icons, dashed async edges, fan-out (`api -> upload & feed`). | **Kubernetes.** Namespaces as groups, logo icons, labelled routes. |
+| ![Terraform import, dark theme](docs/images/terraform-import.png) | ![Flowchart, sketch theme](docs/images/flowchart-sketch.png) |
+| **Imported from Terraform**, `--theme dark`: VPC and subnet nesting, security groups, IAM, made by `diagrammar import terraform`. | **Flowchart**, `--theme sketch`: decisions, loops, edge labels, `direction down`. |
+
+<details>
+<summary>More screenshots: dark mode, connecting an agent</summary>
+
+![The editor in dark mode](docs/images/editor-dark.png)
+![The Connect an agent dialog](docs/images/connect-agent.png)
+
+</details>
+
+## Quick start
+
+Needs Node.js 20 or newer. Nothing else: no Python, no Graphviz, no native build.
+
+```bash
+npx diagrammar serve --open        # editor on http://127.0.0.1:5178 for ./diagrams (created if missing)
+```
+
+> Diagrammar isn't on npm yet. Until it is, run it from source:
+
+```bash
+git clone https://github.com/trinayhari/diagrammar && cd diagrammar
+pnpm install && pnpm -r build
+node packages/cli/dist/cli.js serve --dir ./diagrams --open
+```
+
+Other commands:
+
+```bash
+npx diagrammar init                                # ./diagrams/example.dg, plus MCP config snippets for your agents
+npx diagrammar render diagrams/example.dg -o example.svg     # .png .svg .drawio .mmd .excalidraw; --theme dark
+npx diagrammar check diagrams                      # file:line:col diagnostics, exit 1 on errors (handy in CI)
+npx diagrammar import terraform ./infra -o diagrams/infra.dg
+npx diagrammar --help
+```
+
+The editor also works without the server: served as static files (the build of `apps/web`), it keeps diagrams in
+the browser.
+
+## Use with your agent
+
+`diagrammar mcp` is an MCP server over stdio. It also starts the editor in the same process, so every tool result
+includes a link (`http://127.0.0.1:5178/d/<name>`) where you watch the agent's changes arrive and make your own.
+Run it in your project, or pass `--dir`.
+
+**Claude Code**
+
+```bash
+claude mcp add diagrammar -- npx -y diagrammar mcp --dir ./diagrams
+```
+
+**Claude Desktop** (Settings › Developer › Edit Config) and **Cursor** (`.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "diagrammar": {
+      "command": "npx",
+      "args": ["-y", "diagrammar", "mcp", "--dir", "/absolute/path/to/diagrams"]
+    }
+  }
+}
+```
+
+**Codex** (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.diagrammar]
+command = "npx"
+args = ["-y", "diagrammar", "mcp", "--dir", "/absolute/path/to/diagrams"]
+```
+
+**Any client over HTTP.** While `diagrammar serve` runs, the same server answers at `http://127.0.0.1:5178/mcp`
+(Streamable HTTP):
+
+```bash
+claude mcp add --transport http diagrammar http://127.0.0.1:5178/mcp
+```
+
+Then ask for a diagram: *"Draw our checkout flow as a Diagrammar diagram"* or *"Diagram the Terraform in ./infra"*.
+The [diagramming skill](skills/diagramming/SKILL.md) teaches an agent the workflow (plan, create, look at the
+picture, refine with structured edits) and what makes a diagram read well.
+
+`import_diagram` and `export_diagram` only touch files inside the folder the server runs in, the workspace and
+folders you add with `--allow-read` / `--allow-write`, and never hidden folders such as `~/.ssh`, so a
+prompt-injected model can't pull secrets into a diagram or overwrite your code.
+
+### MCP tools
+
+| Tool | What it does |
+|---|---|
+| `diagram_syntax` | The language reference and the examples (`example: "aws-serverless"` returns one's source) |
+| `search_icons` | Icon names by product or concept, several at once (`"lambda, dynamodb, s3"`) |
+| `create_diagram` | Validate, save and render a new diagram; returns diagnostics with line numbers and hints, a summary, the editor link and a PNG |
+| `edit_diagram` | Structured edits (`add_node`, `update_node`, `add_edge`, `add_group`, `move`, …) that keep a person's layout, comments and formatting |
+| `read_diagram` | Source with line numbers, its version, the last author and a summary |
+| `update_diagram` | Replace the whole source; needs `baseVersion`, so a person's concurrent edits are never overwritten |
+| `import_diagram` | Terraform, Kubernetes, Helm, Compose, Mermaid, DOT or draw.io (text, a file or a folder) into a saved, rendered diagram, with notes on what was approximated |
+| `render_diagram` | PNG or SVG of a saved diagram, or of unsaved source |
+| `export_diagram` | Write SVG, PNG, draw.io, Mermaid or Excalidraw to a file |
+| `list_diagrams`, `delete_diagram` | The workspace (deleting keeps history) |
+| `diagram_history`, `restore_version` | Every change with its author (`user`, `agent`, `external`), and restoring any of them |
+
+Resources: `diagrammar://syntax`, `diagrammar://diagrams/{name}`. Prompt: `draw_diagram`.
+
+## The language in 20 lines
+
+```
+title "Checkout"
+direction right
+
+user: Shopper [shape: person]
+# groups are boundaries: accounts, VPCs, clusters, teams; they nest
+group aws "AWS" [color: orange] {
+  api: API Gateway [icon: logos:aws-api-gateway]
+  fn: Checkout [icon: logos:aws-lambda]
+  db: Orders [shape: cylinder, color: green]
+}
+stripe: Stripe [icon: logos:stripe]
+
+# -> arrow, => thick, ..> dashed, <-> both ways, -- plain line
+user => api: HTTPS
+api -> fn
+fn -> db: write
+fn ..> stripe: charge
+# fan out; nodes used but not declared are created
+fn -> audit & metrics
+# dragging in the editor adds a layout { } block with positions
+```
+
+![The diagram above, rendered](docs/images/checkout.png)
+
+Shapes: `rounded`, `rect`, `circle`, `diamond`, `cylinder`, `person`, `cloud`, `hexagon`, `document`, `queue`,
+`note`, `stadium`, … Colors: a palette name or `#hex`. Themes: `theme dark`, `mono`, `sketch` (with none, the
+editor follows light/dark mode and exports are light). Icons come from the Iconify `logos`, `lucide`,
+`simple-icons` and `mdi` sets. The full reference, the same one agents read, is [docs/SYNTAX.md](docs/SYNTAX.md).
+
+## Import and export
+
+| Format | Import | Export | Notes |
+|---|:-:|:-:|---|
+| Terraform (`.tf`, `.tf.json`) | ✓ | | Folders and local modules; VPC/subnet nesting; ids are Terraform addresses |
+| Kubernetes manifests (YAML/JSON) | ✓ | | Files, folders or `kubectl get -o yaml`; namespaces as groups; Services fold into workloads with `foldServices` |
+| Helm charts | ✓ | | Runs `helm template` on a local chart folder or `.tgz` (needs `helm` installed), then imports as Kubernetes |
+| Docker Compose | ✓ | | `compose.yaml` / `docker-compose.yml`: services with image logos, networks as groups, `depends_on`, volumes |
+| Mermaid flowchart (`.mmd`) | ✓ | ✓ | `flowchart` / `graph`: shapes, subgraphs, edge types |
+| Graphviz DOT (`.dot`, `.gv`) | ✓ | | Clusters, shapes, edge styles |
+| draw.io (`.drawio`) | ✓ | ✓ | Import keeps positions (also compressed files); export keeps groups as containers and embeds icons |
+| Excalidraw (`.excalidraw`) | | ✓ | Icons as images, groups as rectangles (or frames) |
+| SVG / PNG | | ✓ | PNGs use bundled Inter fonts, so they look the same on any machine |
+
+Imports and exports work from the CLI (`diagrammar import`, `diagrammar render`), MCP (`import_diagram`,
+`export_diagram`), the HTTP API (`POST /api/import`, `GET /api/diagrams/:name/export.svg`, …) and the editor
+(Import dialog with a live preview, Export menu). Helm imports need the CLI or MCP, which can run `helm`.
+
+## How it compares
+
+[andrewmoshu/diagram-mcp-server](https://github.com/andrewmoshu/diagram-mcp-server) (Infrastructure Diagram MCP
+Server) is a good MCP server for one-shot cloud diagrams, built on the Python
+[diagrams](https://diagrams.mingrammer.com/) package. The two make different trade-offs:
+
+| | Diagrammar | diagram-mcp-server |
+|---|---|---|
+| What the agent writes | A small declarative text language (`.dg`) | Python code using the `diagrams` DSL |
+| How it's rendered | Parsed and laid out in-process (ELK); no code runs | The server `exec()`s the generated Python (after a bandit scan) |
+| Install | `npx diagrammar` (Node 20+) | `uvx` plus Graphviz with development headers (Docker image available) |
+| Live editor | ✓ Code + canvas side by side; edits from either side sync live | – (PNG inline in the chat, `.drawio` to edit in draw.io) |
+| Source of truth | The `.dg` file you commit and review in diffs | The generated PNG and `.drawio` (the Python isn't saved by the server) |
+| Changing a diagram | Structured edits (`edit_diagram`) that keep a person's layout and comments | Regenerate from new code |
+| Person + agent at once | Version checks, conflict handling, history with authors and restore | – |
+| IaC input | Terraform, Kubernetes, Helm, Compose straight to a diagram | Terraform, Kubernetes and Helm parsed to structured data the model turns into code; Helm has a fallback without the `helm` binary |
+| Other inputs | Mermaid, Graphviz DOT, draw.io | – |
+| Outputs | SVG, PNG, draw.io, Mermaid, Excalidraw | PNG, draw.io |
+| Icons | Iconify sets: ~65 AWS service logos, thousands of product/brand logos and generic icons; thinner for GCP and Azure services | The `diagrams` package's 2000+ official AWS, GCP, Azure, Kubernetes and on-prem icons |
+| Diagram kinds | Architecture, infrastructure, flowcharts, data flows | Infrastructure, plus what the `diagrams` package can draw |
+| License | MIT | Apache-2.0 |
+
+Pick diagram-mcp-server when you need the official icon set of every GCP or Azure service in a picture you won't
+edit again. Pick Diagrammar when the diagram should live in the repo, keep being edited by people and agents,
+or start from your existing Terraform, Kubernetes or other diagrams.
+
+## Architecture
+
+```
+packages/core   @diagrammar/core   the language: parser, diagnostics, structured edits, ELK layout, SVG renderer, import/export
+packages/cli    diagrammar         workspace store + history, HTTP API + SSE, MCP server (stdio and HTTP), icons, PNG, CLI
+apps/web        @diagrammar/web    the editor: Vite + React + CodeMirror 6, served by `diagrammar serve`
+skills/         diagramming        an agent skill for drawing good diagrams with the MCP server
+```
+
+Core is isomorphic (it runs in the browser and in Node), so the editor parses, lays out and renders locally on
+every keystroke, and every canvas gesture is a core edit applied to the source. A workspace is a folder of `.dg`
+files; every write records a snapshot in `.diagrammar/history/`, and a file watcher pushes changes from any process
+(an agent, your text editor, `git pull`) to open editors. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the
+contract between the packages: the HTTP API, events, MCP behaviour and core exports.
+
+## Development
+
+```bash
+pnpm install
+pnpm -r build                          # core, editor, then the CLI (which bundles the editor)
+pnpm dev                               # editor dev server on :5173 (proxies /api and /mcp to :5178)
+node packages/cli/dist/cli.js serve    # the real server, for the dev editor or on its own
+pnpm -r typecheck && pnpm -r test      # vitest across packages
+pnpm --filter @diagrammar/web e2e      # Playwright: real server + Chrome + an MCP agent (after a build)
+pnpm --filter @diagrammar/core gen-docs  # regenerate docs/SYNTAX.md after changing the guide
+```
+
+See [AGENTS.md](AGENTS.md) for conventions (isomorphic core, errors with hints, focused commits).
+
+Coming from the project's working name, FlowDraft? `.fd` files, `.flowdraft/` history and `FLOWDRAFT_*`
+variables still work; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#names-from-before-the-rename-flowdraft).
+
+## License
+
+[MIT](LICENSE) © Trinayaan Hariharan. The bundled Inter fonts are under the SIL Open Font License 1.1
+([packages/cli/fonts/OFL.txt](packages/cli/fonts/OFL.txt)); icons come from their Iconify sets under their own
+licenses.

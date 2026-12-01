@@ -1,0 +1,20 @@
+title "Checkout"
+direction right
+
+user: Shopper [shape: person]
+# groups are boundaries: accounts, VPCs, clusters, teams; they nest
+group aws "AWS" [color: orange] {
+  api: API Gateway [icon: logos:aws-api-gateway]
+  fn: Checkout [icon: logos:aws-lambda]
+  db: Orders [shape: cylinder, color: green]
+}
+stripe: Stripe [icon: logos:stripe]
+
+# -> arrow, => thick, ..> dashed, <-> both ways, -- plain line
+user => api: HTTPS
+api -> fn
+fn -> db: write
+fn ..> stripe: charge
+# fan out; nodes used but not declared are created
+fn -> audit & metrics
+# dragging in the editor adds a layout { } block with positions

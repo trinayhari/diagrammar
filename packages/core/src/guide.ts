@@ -7,7 +7,7 @@ One statement per line. Lines starting with \`#\` or \`//\` are comments.
 \`\`\`
 title "Checkout service"
 direction right        # right (default) | down | left | up
-theme default          # default | dark | mono | sketch
+theme default          # default | dark | mono | sketch (leave it out: the editor follows light/dark mode, exports are light)
 spacing 1.2            # 1 = default; larger spreads nodes out
 \`\`\`
 

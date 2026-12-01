@@ -1,6 +1,11 @@
 # diagrammar
 
-Diagrams as code with a live editor, and an MCP server so AI agents draw and edit the same diagrams.
+**Overleaf for diagrams**: a small text language for architecture diagrams, a live editor where you type or
+drag, and an MCP server so your AI agent edits the same diagrams with you. Node 20+, no Python or Graphviz.
+
+![The Diagrammar editor](https://raw.githubusercontent.com/trinayhari/diagrammar/main/docs/images/editor.png)
+
+Source, docs and screenshots: [github.com/trinayhari/diagrammar](https://github.com/trinayhari/diagrammar).
 
 ```bash
 npx diagrammar init                 # creates ./diagrams/example.dg and prints MCP config snippets
@@ -18,8 +23,25 @@ npx diagrammar export diagrams/infra.dg -o infra.excalidraw                   # 
 ## Connect an agent
 
 ```bash
-claude mcp add diagrammar -- npx -y diagrammar mcp --dir ./diagrams
+claude mcp add diagrammar -- npx -y diagrammar mcp --dir ./diagrams        # Claude Code
+claude mcp add --transport http diagrammar http://127.0.0.1:5178/mcp       # over HTTP, while `diagrammar serve` runs
 ```
+
+Claude Desktop (`claude_desktop_config.json`) and Cursor (`.cursor/mcp.json`):
+
+```json
+{ "mcpServers": { "diagrammar": { "command": "npx", "args": ["-y", "diagrammar", "mcp", "--dir", "/absolute/path/to/diagrams"] } } }
+```
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.diagrammar]
+command = "npx"
+args = ["-y", "diagrammar", "mcp", "--dir", "/absolute/path/to/diagrams"]
+```
+
+`diagrammar init` prints all of these for your folder.
 
 `diagrammar mcp` runs the MCP server over stdio and starts the editor in the same process, so tool
 results link straight to `http://127.0.0.1:5178/d/<name>`. Pass `--no-editor` to skip it. Any client
@@ -48,11 +70,42 @@ at a shell writes wherever you point it.
 
 Resources: `diagrammar://syntax`, `diagrammar://diagrams/{name}`. Prompt: `draw_diagram`.
 
+## The language
+
+```
+title "Checkout"
+direction right
+
+user: Shopper [shape: person]
+group aws "AWS" [color: orange] {
+  api: API Gateway [icon: logos:aws-api-gateway]
+  fn: Checkout [icon: logos:aws-lambda]
+  db: Orders [shape: cylinder, color: green]
+}
+user => api: HTTPS
+api -> fn
+fn -> db: write
+```
+
+Full reference: [docs/SYNTAX.md](https://github.com/trinayhari/diagrammar/blob/main/docs/SYNTAX.md) (agents get
+it from `diagram_syntax`).
+
+## Import and export
+
+Import Terraform, Kubernetes manifests, Helm charts (runs `helm template`; needs `helm`), Docker Compose,
+Mermaid flowcharts, Graphviz DOT and draw.io. Export SVG, PNG (bundled Inter fonts), draw.io, Mermaid and
+Excalidraw. Both from the CLI, MCP, the HTTP API and the editor.
+
 ## Workspace
 
 A folder of `.dg` files (`--dir`, `DIAGRAMMAR_DIR`, default `./diagrams`). History snapshots live in
 `.diagrammar/history/`. Changes from any process — the editor, an agent, a text editor, `git pull` — are
-picked up and pushed to open editors over `/api/events`. See `docs/ARCHITECTURE.md` for the HTTP API.
+picked up and pushed to open editors over `/api/events`. See
+[docs/ARCHITECTURE.md](https://github.com/trinayhari/diagrammar/blob/main/docs/ARCHITECTURE.md) for the HTTP API.
+
+Workspaces from the project's working name, FlowDraft, keep working: `.fd` files are read and saved in place,
+`.flowdraft/` history moves to `.diagrammar/`, and `FLOWDRAFT_*` variables are read when the `DIAGRAMMAR_*` ones
+aren't set.
 
 ## Icons
 
@@ -65,3 +118,7 @@ picked up and pushed to open editors over `/api/events`. See `docs/ARCHITECTURE.
 this package, both with `pnpm publish`, which rewrites `workspace:*` to core's version. `prepack` builds
 from scratch (so `dist/cli.js` and the bundled editor are always included) and refuses `npm pack` /
 `npm publish`, which would ship the `workspace:*` range as is.
+
+## License
+
+MIT © Trinayaan Hariharan. Bundled Inter fonts: SIL Open Font License 1.1 (`fonts/OFL.txt`).

@@ -3,7 +3,7 @@
 Code on the left, the live diagram on the right. Edit either side: every canvas action (drag, rename,
 connect, delete, restyle) is a core edit op applied to the `.dg` source, so the code stays the truth.
 
-![Editor](screenshots/editor.png)
+![Editor](../../docs/images/editor.png)
 
 ```bash
 pnpm --filter @diagrammar/web dev        # http://localhost:5173 (proxies /api and /mcp to :5178)
@@ -38,11 +38,11 @@ re-run ELK: `applyPinned` moves the pinned nodes and re-routes their edges, whic
 every frame of a drag.
 
 ## Screenshots
-- `screenshots/editor.png`: the welcome diagram (first run)
+Current ones are in `docs/images/`: `editor.png` (light), `editor-dark.png` (dark mode: dark canvas, and a diagram
+with no `theme` drawn dark), `connect-agent.png` (MCP config snippets). Older ones here, from before the rename
+(they still say FlowDraft in the top bar):
 - `screenshots/selection-sync.png`: a node selected in the canvas, its line highlighted in the code, the inspector
-- `screenshots/dark.png`: app dark mode with the diagram's `dark` theme
 - `screenshots/new-diagram.png`: new diagram from a template
-- `screenshots/connect-agent.png`: MCP config snippets
 - `screenshots/import-mermaid.png`, `import-drawio.png`, `import-kubernetes.png`: the import dialog (paste or files, detected format, live preview, warnings)
 - `screenshots/drag-into-group.png`: dragging a group onto another group (drop target highlight)
 - `screenshots/keyboard-selection.png`: a node selected with Alt+arrow keys
