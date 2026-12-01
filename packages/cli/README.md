@@ -26,9 +26,9 @@ that speaks Streamable HTTP can instead use `http://127.0.0.1:5178/mcp` while `f
 | `create_diagram` | Validate, save and render; returns diagnostics, summary, editor link and a PNG |
 | `read_diagram` | Source with line numbers, version, last author, summary |
 | `edit_diagram` | Structured edits that keep a person's layout, comments and formatting (preferred) |
-| `update_diagram` | Replace the whole source, with `baseVersion` conflict checks |
+| `update_diagram` | Replace the whole source; requires `baseVersion`, so a person's concurrent edits are never lost |
 | `render_diagram` | PNG or SVG of a saved diagram or unsaved source |
-| `export_diagram` | Write SVG / PNG / draw.io / Mermaid to a file |
+| `export_diagram` | Write SVG / PNG / draw.io / Mermaid to a file (only files with those extensions) |
 | `list_diagrams`, `delete_diagram`, `diagram_history`, `restore_version` | Workspace and history |
 
 Resources: `flowdraft://syntax`, `flowdraft://diagrams/{name}`. Prompt: `draw_diagram`.
@@ -43,3 +43,10 @@ picked up and pushed to open editors over `/api/events`. See `docs/ARCHITECTURE.
 
 [Iconify](https://iconify.design) sets: `logos` (full-color product logos, ~65 AWS services), `lucide`
 (generic line icons), `simple-icons` (monochrome brand logos, incl. GCP services) and `mdi`.
+
+## Publishing
+
+`flowdraft` depends on `@flowdraft/core` (`workspace:*` in the monorepo), so publish core first, then
+this package, both with `pnpm publish`, which rewrites `workspace:*` to core's version. `prepack` builds
+from scratch (so `dist/cli.js` and the bundled editor are always included) and refuses `npm pack` /
+`npm publish`, which would ship the `workspace:*` range as is.
