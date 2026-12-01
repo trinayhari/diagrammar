@@ -1,0 +1,63 @@
+name: acme-shop
+services:
+  proxy:
+    image: traefik:v3.1
+    ports:
+      - "80:80"
+      - "443:443"
+    networks: [frontend]
+    depends_on: [web, api]
+  web:
+    build: ./web
+    networks:
+      - frontend
+    environment:
+      API_URL: http://api:8080
+  api:
+    build:
+      context: ./api
+    ports:
+      - target: 8080
+        published: 8080
+    depends_on:
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_started
+    networks: [frontend, backend]
+    secrets: [db_password]
+    deploy:
+      replicas: 2
+  worker:
+    image: ghcr.io/acme/worker:1.4
+    depends_on: [db, queue]
+    networks: [backend]
+    volumes:
+      - ./scratch:/tmp/scratch
+  db:
+    image: postgres:16-alpine
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [backend]
+    secrets:
+      - source: db_password
+  cache:
+    image: redis:7
+    networks: [backend]
+  queue:
+    image: rabbitmq:3-management
+    ports: ["15672:15672"]
+    networks: [backend]
+    volumes:
+      - type: volume
+        source: mq
+        target: /var/lib/rabbitmq
+networks:
+  frontend: {}
+  backend: {}
+volumes:
+  pgdata: {}
+  mq: {}
+secrets:
+  db_password:
+    file: ./db_password.txt
