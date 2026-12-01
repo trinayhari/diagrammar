@@ -46,21 +46,23 @@ export function formatDiagnostics(diags: Diagnostic[]): string {
 /** Compact, agent-friendly summary of a diagram's structure. */
 export function describe(d: Diagram): string {
   const lines: string[] = [];
+  // One line per item: multi-line labels are shown with \n, as they're written in the source.
+  const q = (s: string) => s.replace(/\n/g, '\\n');
   if (d.title) lines.push(`Title: ${d.title}`);
   lines.push(`Direction: ${d.direction}, theme: ${d.theme}`);
   const inGroup = (parent: string | null, depth: number) => {
     for (const g of d.groups.filter((x) => x.parent === parent)) {
-      lines.push(`${'  '.repeat(depth)}group ${g.id} "${g.label}"`);
+      lines.push(`${'  '.repeat(depth)}group ${g.id} "${q(g.label)}"`);
       inGroup(g.id, depth + 1);
     }
     for (const n of d.nodes.filter((x) => x.parent === parent)) {
       const extra = [n.shape !== 'rounded' ? n.shape : '', n.icon ? `icon ${n.icon}` : '', d.positions[n.id] ? 'pinned' : ''].filter(Boolean).join(', ');
-      lines.push(`${'  '.repeat(depth)}node ${n.id} "${n.label}"${extra ? ` (${extra})` : ''}`);
+      lines.push(`${'  '.repeat(depth)}node ${n.id} "${q(n.label)}"${extra ? ` (${extra})` : ''}`);
     }
   };
   lines.push(`Nodes (${d.nodes.length}) and groups (${d.groups.length}):`);
   inGroup(null, 1);
   lines.push(`Edges (${d.edges.length}):`);
-  for (const e of d.edges) lines.push(`  ${e.id}${e.label ? ` "${e.label}"` : ''}${e.style !== 'solid' ? ` (${e.style})` : ''}`);
+  for (const e of d.edges) lines.push(`  ${e.id}${e.label ? ` "${q(e.label)}"` : ''}${e.style !== 'solid' ? ` (${e.style})` : ''}`);
   return lines.join('\n');
 }
