@@ -12,6 +12,13 @@ import {
   type Shape,
 } from './types.js';
 import { isColor, PALETTE_NAMES } from './colors.js';
+import { closest } from './suggest.js';
+
+/** A short "Did you mean" hint for a likely typo, or the fallback (usually the list of valid values). */
+function suggestOr(word: string, candidates: Iterable<string>, fallback: string): string {
+  const c = closest(word, candidates);
+  return c ? `Did you mean "${c}"?` : fallback;
+}
 
 // ---------------------------------------------------------------------------
 // AST
@@ -460,11 +467,11 @@ export function parse(source: string): ParseResult {
 
   const checkAttrs = (line: number, attrs: Attrs, allowed: string[], what: string) => {
     for (const k of Object.keys(attrs)) {
-      if (!allowed.includes(k)) warn(line, `Unknown ${what} attribute "${k}"`, `Known ${what} attributes: ${allowed.join(', ')}.`);
+      if (!allowed.includes(k)) warn(line, `Unknown ${what} attribute "${k}"`, suggestOr(k, allowed, `Known ${what} attributes: ${allowed.join(', ')}.`));
     }
     for (const k of ['color', 'fill', 'stroke', 'text']) {
       if (attrs[k] && allowed.includes(k) && !isColor(attrs[k]))
-        warn(line, `"${attrs[k]}" is not a color`, `Use a hex color like #2563eb or one of: ${PALETTE_NAMES.join(', ')}.`);
+        warn(line, `"${attrs[k]}" is not a color`, suggestOr(attrs[k].startsWith('#') ? '' : attrs[k], PALETTE_NAMES, `Use a hex color like #2563eb or one of: ${PALETTE_NAMES.join(', ')}.`));
     }
   };
 
@@ -477,10 +484,10 @@ export function parse(source: string): ParseResult {
       else if (s.name === 'direction') {
         const d = DIRECTION_ALIASES[v.toLowerCase()];
         if (d) diagram.direction = d;
-        else err(s.line, `Unknown direction "${v}"`, 'Use one of: right, down, left, up.');
+        else err(s.line, `Unknown direction "${v}"`, suggestOr(v, Object.keys(DIRECTION_ALIASES), 'Use one of: right, down, left, up.'));
       } else if (s.name === 'theme') {
         if (THEMES.includes(v)) diagram.theme = v;
-        else warn(s.line, `Unknown theme "${v}"`, `Use one of: ${THEMES.join(', ')}.`);
+        else warn(s.line, `Unknown theme "${v}"`, suggestOr(v, THEMES, `Use one of: ${THEMES.join(', ')}.`));
       } else if (s.name === 'spacing') {
         const n = Number(v);
         if (Number.isFinite(n) && n > 0 && n <= 5) diagram.spacing = n;
@@ -572,6 +579,25 @@ export function parse(source: string): ParseResult {
   return { statements, diagram, lines };
 }
 
+const SHAPE_ALIASES: Record<string, Shape> = {
+  box: 'rect',
+  rectangle: 'rect',
+  square: 'rect',
+  round: 'rounded',
+  database: 'cylinder',
+  db: 'cylinder',
+  actor: 'person',
+  user: 'person',
+  decision: 'diamond',
+  rhombus: 'diamond',
+  pill: 'stadium',
+  doc: 'document',
+  circle: 'circle',
+  oval: 'ellipse',
+  label: 'text',
+  none: 'text',
+};
+
 function makeNode(
   id: string,
   label: string | undefined,
@@ -584,27 +610,9 @@ function makeNode(
   let shape: Shape = attrs.icon ? 'icon' : 'rounded';
   if (attrs.shape) {
     const s = attrs.shape.toLowerCase();
-    const alias: Record<string, Shape> = {
-      box: 'rect',
-      rectangle: 'rect',
-      square: 'rect',
-      round: 'rounded',
-      database: 'cylinder',
-      db: 'cylinder',
-      actor: 'person',
-      user: 'person',
-      decision: 'diamond',
-      rhombus: 'diamond',
-      pill: 'stadium',
-      doc: 'document',
-      circle: 'circle',
-      oval: 'ellipse',
-      label: 'text',
-      none: 'text',
-    };
-    const resolved = (SHAPES as string[]).includes(s) ? (s as Shape) : alias[s];
+    const resolved = (SHAPES as string[]).includes(s) ? (s as Shape) : SHAPE_ALIASES[s];
     if (resolved) shape = resolved;
-    else onError(`Unknown shape "${attrs.shape}"`, `Use one of: ${SHAPES.join(', ')}.`);
+    else onError(`Unknown shape "${attrs.shape}"`, suggestOr(s, [...SHAPES, ...Object.keys(SHAPE_ALIASES)], `Use one of: ${SHAPES.join(', ')}.`));
   }
   const num = (k: string) => {
     if (attrs[k] === undefined) return undefined;
@@ -649,7 +657,7 @@ function applyEdgeAttrs(edge: DiagramEdge, attrs: Attrs, onError: (m: string, h?
   if (attrs.style) {
     const s = attrs.style.toLowerCase();
     if (s === 'solid' || s === 'dashed' || s === 'dotted') edge.style = s;
-    else onError(`Unknown edge style "${attrs.style}"`, 'Use solid, dashed or dotted.');
+    else onError(`Unknown edge style "${attrs.style}"`, suggestOr(s, ['solid', 'dashed', 'dotted'], 'Use solid, dashed or dotted.'));
   }
   if (attrs.color) edge.color = attrs.color;
   if (attrs.thickness) {
@@ -664,6 +672,6 @@ function applyEdgeAttrs(edge: DiagramEdge, attrs: Attrs, onError: (m: string, h?
     if (!attrs[k]) continue;
     const v = attrs[k].toLowerCase() as ArrowHead;
     if (ARROW_HEADS.includes(v)) edge[prop] = v;
-    else onError(`Unknown arrow head "${attrs[k]}"`, `Use one of: ${ARROW_HEADS.join(', ')}.`);
+    else onError(`Unknown arrow head "${attrs[k]}"`, suggestOr(v, ARROW_HEADS, `Use one of: ${ARROW_HEADS.join(', ')}.`));
   }
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parse } from '../src/index.js';
+import { applyEdit, EditError, parse } from '../src/index.js';
+import { closest, editDistance } from '../src/suggest.js';
 
 const diags = (src: string) => parse(src).diagram.diagnostics;
 
@@ -26,5 +27,56 @@ describe('attributes before an arrow', () => {
 
   it('still asks to quote labels for other stray text', () => {
     expect(diags('a: A [shape: rect] extra')[0].hint).toMatch(/Quote labels/);
+  });
+});
+
+describe('did you mean', () => {
+  const hint = (src: string) => diags(src).map((d) => d.hint);
+
+  it('measures edits, counting a swap of neighbours as one', () => {
+    expect(editDistance('retriver', 'retriever')).toBe(1);
+    expect(editDistance('cylindre', 'cylinder')).toBe(1);
+    expect(editDistance('abc', 'xyz')).toBe(3);
+    expect(closest('retriver', ['retry', 'retriever', 'api'])).toBe('retriever');
+    expect(closest('xyz', ['retriever', 'api'])).toBeUndefined();
+    expect(closest('cyl', ['circle', 'cylinder'])).toBe('cylinder');
+  });
+
+  it('suggests shapes, attribute names, colors, directions, themes, styles and arrow heads', () => {
+    expect(hint('a [shape: cylindr]')).toEqual(['Did you mean "cylinder"?']);
+    expect(hint('a [shape: databse]')).toEqual(['Did you mean "database"?']);
+    expect(hint('a [colr: red]')).toEqual(['Did you mean "color"?']);
+    expect(hint('a [color: bleu]')).toEqual(['Did you mean "blue"?']);
+    expect(hint('direction dwn')).toEqual(['Did you mean "down"?']);
+    expect(hint('theme drak')).toEqual(['Did you mean "dark"?']);
+    expect(hint('a -> b [style: dashd]')).toEqual(['Did you mean "dashed"?']);
+    expect(hint('a -> b [arrow: diamnd]')).toEqual(['Did you mean "diamond"?']);
+  });
+
+  it('falls back to the list when nothing is close', () => {
+    expect(hint('a [shape: zzzzzz]')[0]).toMatch(/^Use one of: rect, rounded/);
+    expect(hint('a [color: #12]')[0]).toMatch(/^Use a hex color/);
+    expect(hint('a [wibble: 1]')[0]).toMatch(/^Known node attributes/);
+  });
+
+  const src = 'retriever: Retriever\nranker\ngroup search {\n  index\n}\nretriever -> ranker\n';
+  const editError = (op: Parameters<typeof applyEdit>[1]) => {
+    try {
+      applyEdit(src, op);
+    } catch (e) {
+      if (e instanceof EditError) return e.message;
+      throw e;
+    }
+    throw new Error('expected an EditError');
+  };
+
+  it('suggests node, group and edge ids in edits', () => {
+    expect(editError({ op: 'update_node', id: 'retriver', label: 'R' })).toBe('No node "retriver" — did you mean "retriever"?');
+    expect(editError({ op: 'remove_group', id: 'serch' })).toBe('No group "serch" — did you mean "search"?');
+    expect(editError({ op: 'add_edge', from: 'retriever', to: 'rankr' })).toBe('No node or group "rankr" — did you mean "ranker"?');
+    expect(editError({ op: 'remove_edge', id: 'retriever->rankr' })).toBe('No edge "retriever->rankr" — did you mean "retriever->ranker"?');
+    expect(editError({ op: 'remove_edge', id: 'retriever -> ranker' })).toBe('No edge "retriever -> ranker" — did you mean "retriever->ranker"?');
+    expect(editError({ op: 'remove_edge', id: 'ranker->retriever' })).toBe('No edge "ranker->retriever" — did you mean "retriever->ranker"?');
+    expect(editError({ op: 'remove_node', id: 'zzz' })).toBe('No node "zzz"');
   });
 });
