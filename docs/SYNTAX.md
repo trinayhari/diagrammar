@@ -1,7 +1,7 @@
 # Diagrammar diagram syntax
 
 Diagrammar is diagrams as code: a short text file (`.dg`) that renders to a laid-out diagram.
-One statement per line. Lines starting with `#` or `//` are comments; a comment can also end a line after a space (`db: Orders [shape: cylinder]  # primary`).
+One statement per line. Lines starting with `#` or `//` are comments; a comment can also end a line after a space (`db: Orders [shape: cylinder]  # primary`). Quote a label or value that would read as one (`a: "# of users"`); `Issue #42`, `C#` and URLs need no quotes.
 
 ## Directives (top of file)
 ```

@@ -215,9 +215,15 @@ class Cursor {
   }
 }
 
+/** Characters after which a double quote starts a quoted string. */
+const STRING_START = ' \t:=[,';
+
 /**
  * Drop a trailing comment: whitespace, then "#" or "//", then whitespace or the end of the line, outside
  * quotes ("a: A [shape: person]  # note"). "Issue #42", "C#" and URLs are left alone.
+ *
+ * A quote only opens a string where the parser would read one (at the start of a word, as in `a: "x # y"` or
+ * `[note: "x"]`), so an inch mark in an unquoted label (`a: 12" ruler`) doesn't hide what follows.
  */
 export function stripTrailingComment(line: string): string {
   if (line.startsWith('#') || line.startsWith('//')) return line;
@@ -228,7 +234,10 @@ export function stripTrailingComment(line: string): string {
       i++;
       continue;
     }
-    if (ch === '"') quoted = !quoted;
+    if (ch === '"' && (quoted || STRING_START.includes(line[i - 1]))) {
+      quoted = !quoted;
+      continue;
+    }
     if (quoted || (line[i - 1] !== ' ' && line[i - 1] !== '\t')) continue;
     const marker = ch === '#' ? 1 : line.startsWith('//', i) ? 2 : 0;
     if (!marker) continue;
@@ -265,8 +274,12 @@ export function parseStatements(source: string): { statements: Statement[]; diag
     const lineNo = i + 1;
     const raw = lines[i];
     const indent = /^[ \t]*/.exec(raw)![0];
-    const text = stripTrailingComment(raw.slice(indent.length)).replace(/[ \t]+$/, '');
+    const code = stripTrailingComment(raw.slice(indent.length));
+    const text = code.replace(/[ \t]+$/, '');
     if (!text) continue;
+    /** Where this line's trailing comment starts (1-based column), or 0. */
+    const commentCol = code.length < raw.length - indent.length ? indent.length + code.length + 1 : 0;
+    const commentHint = ' A " #" or " //" outside quotes starts a comment; quote text that contains one, e.g. "# of users".';
 
     if (layout) {
       if (text === '}') {
@@ -382,7 +395,17 @@ export function parseStatements(source: string): { statements: Statement[]; diag
       let label: string | undefined;
       let attrs: Attrs = {};
       c.ws();
-      if (c.eat(':')) label = c.label('[{');
+      if (c.eat(':')) {
+        label = c.label('[{');
+        if (!label && commentCol && c.eol())
+          diagnostics.push({
+            severity: 'warning',
+            line: lineNo,
+            col: commentCol,
+            message: 'Empty label: the text after ":" is a comment',
+            hint: `Quote a label that starts with "#" or "//": ${text} "${raw.slice(commentCol - 1).trim().replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`,
+          });
+      }
       c.ws();
       const attrsAt = c.peek('[') ? c.pos : -1;
       if (attrsAt >= 0) attrs = c.attrs();
@@ -415,7 +438,8 @@ export function parseStatements(source: string): { statements: Statement[]; diag
         current().push({ ...base, kind: 'edge', refs, ops, label, attrs });
       }
     } catch (e) {
-      if (e instanceof ParseError) err(lineNo, e.col, e.message, e.hint);
+      // A comment cut the line short (`[note: # x]`): say so, since the line looks complete in the editor.
+      if (e instanceof ParseError) err(lineNo, e.col, e.message, commentCol ? ((e.hint ?? '') + commentHint).trim() : e.hint);
       else throw e;
     }
   }

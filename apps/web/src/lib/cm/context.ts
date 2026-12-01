@@ -1,4 +1,5 @@
 /** Where the cursor is in a Diagrammar line, for autocomplete. Pure, so it's unit-tested. */
+import { stripTrailingComment } from '@diagrammar/core';
 
 export type Target = 'node' | 'edge' | 'group';
 
@@ -44,6 +45,8 @@ export function completionContext(before: string, inLayout = false): CompletionC
   const trimmed = before.replace(/^\s+/, '');
   const indentLen = before.length - trimmed.length;
   if (/^(#|\/\/)/.test(trimmed)) return null;
+  // In a trailing comment ("a: A  # no completions here").
+  if (stripTrailingComment(trimmed) !== trimmed) return null;
   if (inLayout) {
     const m = /^([\w.-]*)$/.exec(trimmed);
     return m ? { kind: 'layoutEntry', from: indentLen, prefix: m[1] } : null;

@@ -1,5 +1,5 @@
 /** Selection model and the mapping between diagram elements and source lines (two-way sync, like SyncTeX). */
-import { parse, walk, type Diagram, type ParseResult } from '@diagrammar/core';
+import { parse, stripTrailingComment, walk, type Diagram, type ParseResult } from '@diagrammar/core';
 
 export type ElementKind = 'node' | 'edge' | 'group';
 export interface ElementRef {
@@ -63,7 +63,10 @@ export function elementsAtLine(res: ParseResult, line: number): ElementRef[] {
 export function elementsAtPos(res: ParseResult, line: number, col: number): ElementRef[] {
   const base = elementsAtLine(res, line);
   if (!base.length || base[0].kind !== 'edge') return base;
-  const text = res.lines[line - 1] ?? '';
+  const raw = res.lines[line - 1] ?? '';
+  const indent = /^[ \t]*/.exec(raw)![0];
+  // Only the code: ids named in a trailing comment ("a -> b  # see c") aren't under the cursor's edge.
+  const text = indent + stripTrailingComment(raw.slice(indent.length));
   const re = /[A-Za-z_][A-Za-z0-9_]*(?:[-.][A-Za-z0-9_]+)*/g;
   // only look at the part before the label
   const labelAt = text.search(/:(?![^[]*\])/);

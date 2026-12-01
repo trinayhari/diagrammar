@@ -1,6 +1,7 @@
 import {
   arrowSemantics,
   parse,
+  stripTrailingComment,
   walk,
   type ArrowOp,
   type EdgeStmt,
@@ -33,8 +34,11 @@ function quote(s: string) {
   return '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n') + '"';
 }
 
-/** Text that would start a trailing comment if written unquoted. */
-const TRAILING_COMMENT = /\s(#|\/\/)(\s|$)/;
+/**
+ * Text that would start a trailing comment if written unquoted. Labels and values are always printed after a
+ * space (`a: # of users`, `[note: // todo]`), so a marker at their start counts too.
+ */
+const TRAILING_COMMENT = /(^|\s)(#|\/\/)(\s|$)/;
 
 export function printLabel(label: string): string {
   if (!label || /^\s|\s$|["[\]\n{}]/.test(label) || label.includes('\\') || TRAILING_COMMENT.test(label)) return quote(label);
@@ -70,6 +74,13 @@ function printGroupOpen(id: string, label: string | undefined, attrs: Attrs) {
   const a = printAttrs(attrs);
   if (a) s += ' ' + a;
   return s + ' {';
+}
+
+/** The trailing comment of a source line ("  # note", with the space before it), or ''. */
+function trailingComment(line: string): string {
+  const indent = /^[ \t]*/.exec(line)![0];
+  const code = stripTrailingComment(line.slice(indent.length)).replace(/[ \t]+$/, '');
+  return line.slice(indent.length + code.length).replace(/[ \t]+$/, '');
 }
 
 // ---------------------------------------------------------------------------
@@ -253,6 +264,7 @@ function rewriteEdgeStmt(
     map?.(o, l);
     linesOut.push(stmt.indent + printEdge([[l.a], [l.b]], [l.op], l.label, l.attrs));
   }
+  if (linesOut.length) linesOut[0] += trailingComment(doc.lines[stmt.line - 1]);
   // Collapse back to the original statement when nothing changed for a single-pair statement.
   doc.splice(stmt.line, stmt.line, linesOut);
 }
@@ -332,7 +344,7 @@ export function applyEdit(source: string, op: EditOp): string {
       let st = ensureDeclared(doc, op.id);
       const label = op.label !== undefined ? op.label : st.label;
       const attrs = patchAttrs(st.attrs, op.attrs);
-      doc.splice(st.line, st.line, [st.indent + printNode(op.id, label, attrs)]);
+      doc.splice(st.line, st.line, [st.indent + printNode(op.id, label, attrs) + trailingComment(doc.lines[st.line - 1])]);
       if (op.group !== undefined && op.group !== st.scope) {
         if (op.group) requireGroup(doc, op.group);
         doc.reparse();
@@ -357,9 +369,11 @@ export function applyEdit(source: string, op: EditOp): string {
       for (const s of walk(doc.statements)) {
         if (s.kind === 'node' && s.id === op.id) {
           const label = s.label ?? op.id; // keep the visible label
-          edits.push(() => doc.splice(s.line, s.line, [s.indent + printNode(op.newId, label, s.attrs)]));
+          edits.push(() => doc.splice(s.line, s.line, [s.indent + printNode(op.newId, label, s.attrs) + trailingComment(doc.lines[s.line - 1])]));
         } else if (s.kind === 'edge' && s.refs.some((r) => r.includes(op.id))) {
-          edits.push(() => doc.splice(s.line, s.line, [s.indent + printEdge(s.refs.map((r) => r.map(ren)), s.ops, s.label, s.attrs)]));
+          edits.push(() =>
+            doc.splice(s.line, s.line, [s.indent + printEdge(s.refs.map((r) => r.map(ren)), s.ops, s.label, s.attrs) + trailingComment(doc.lines[s.line - 1])]),
+          );
         } else if (s.kind === 'layout') {
           for (const e of s.entries)
             if (e.id === op.id) edits.push(() => doc.splice(e.line, e.line, [doc.lines[e.line - 1].replace(op.id, op.newId)]));
@@ -438,7 +452,7 @@ export function applyEdit(source: string, op: EditOp): string {
       const label = op.label !== undefined ? op.label : g.label;
       const attrs = patchAttrs(g.attrs, op.attrs);
       const wasInline = g.endLine === g.line;
-      doc.splice(g.line, g.line, [g.indent + printGroupOpen(op.id, label, attrs) + (wasInline ? '}' : '')]);
+      doc.splice(g.line, g.line, [g.indent + printGroupOpen(op.id, label, attrs) + (wasInline ? '}' : '') + trailingComment(doc.lines[g.line - 1])]);
       if (op.parent !== undefined && op.parent !== g.scope) {
         if (op.parent) {
           requireGroup(doc, op.parent);
@@ -494,7 +508,7 @@ export function applyEdit(source: string, op: EditOp): string {
       if (op.key === 'direction' && !['right', 'down', 'left', 'up'].includes(value))
         throw new EditError(`Unknown direction "${value}"${meant(value, ['right', 'down', 'left', 'up'])}`, 'Use one of: right, down, left, up.');
       const text = `${op.key} ${op.key === 'title' ? quote(value) : value}`;
-      if (existing) doc.splice(existing.line, existing.line, [text]);
+      if (existing) doc.splice(existing.line, existing.line, [text + trailingComment(doc.lines[existing.line - 1])]);
       else {
         // directives go at the top: after the other directives, or after leading comments
         let lastDirective = 0;
@@ -595,7 +609,7 @@ function setPositions(doc: Doc, positions: Record<string, Point>) {
   const replace: Array<[number, string]> = [];
   for (const e of layout.entries)
     if (pending[e.id]) {
-      replace.push([e.line, fmt(e.id, pending[e.id])]);
+      replace.push([e.line, fmt(e.id, pending[e.id]) + trailingComment(doc.lines[e.line - 1])]);
       delete pending[e.id];
     }
   for (const [line, text] of replace) doc.lines[line - 1] = text;
