@@ -97,7 +97,10 @@ editor when that one stops; a different folder moves to the next port). It watch
 Results that change a diagram carry diagnostics with line numbers and hints, a `describe()` summary, the
 editor link and a PNG (longest side ≤ 1568 px). `export_diagram` only writes files with an export
 extension matching the format (`.svg`, `.png`, `.drawio`, `.mmd`, `.excalidraw`; none given → the format's is added), never
-through a symlink or into `.flowdraft/`, so a model's arguments can't overwrite sources or other files.
+through a symlink or into `.flowdraft/`, so a model's arguments can't overwrite sources or other files. The file must also land,
+after symlinks, inside the folders `import_diagram` may read (the server's cwd unless it's `/` or the home folder, the workspace,
+`--allow-read` folders) or a `--allow-write <dir>` / `$FLOWDRAFT_ALLOW_WRITE` folder, and not in a hidden folder below one
+(`.git`, `.ssh`…); anything else is refused with the allowed folders listed. The CLI's `flowdraft export` is not restricted.
 
 `import_diagram {from, source? | path?, name?, overwrite?, title?, direction?, rbac?, foldServices?, keepGlue?, values?, valuesYaml?,
 releaseName?, namespace?}` converts with core's importers and saves like `create_diagram` (author `agent`; its result adds the

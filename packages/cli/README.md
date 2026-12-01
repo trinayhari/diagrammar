@@ -29,6 +29,9 @@ that speaks Streamable HTTP can instead use `http://127.0.0.1:5178/mcp` while `f
 home folder), the workspace, and folders you add with `--allow-read <dir>` (repeatable, or
 `$FLOWDRAFT_ALLOW_READ`), and never hidden files or folders, so a prompt-injected model can't import
 `~/.ssh` or `~/.aws` into a diagram. For other files the agent can pass their text as `source`.
+`export_diagram` writes in the same folders (plus any `--allow-write <dir>` / `$FLOWDRAFT_ALLOW_WRITE`), never in a
+hidden folder below them, and only export files (`.svg`, `.png`, `.drawio`, `.mmd`, `.excalidraw`). `flowdraft export`
+at a shell writes wherever you point it.
 
 | Tool | What it does |
 |---|---|

@@ -1,12 +1,13 @@
 import { existsSync } from 'node:fs';
-import { readFile, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EXAMPLES } from '@flowdraft/core';
-import { lineDiff, numbered, createMcpServer, pinnedOverlaps } from '../src/mcp.js';
+import { lineDiff, numbered, createMcpServer, pinnedOverlaps, resolveExportTarget } from '../src/mcp.js';
 import { renderDiagram } from '../src/rendering.js';
 import { DiagramStore } from '../src/store.js';
 import { tempDir } from './helpers.js';
@@ -386,6 +387,65 @@ describe('render, export, list, search, history, delete', () => {
     expect(r.isError).toBe(true);
     expect(r.text).toContain('symbolic link');
     expect(await readFile(join(dir, 'secret.txt'), 'utf8')).toBe('keep');
+  });
+
+  it('writes only inside cwd, the workspace and --allow-read / --allow-write folders', async () => {
+    const other = await tempDir();
+    const extra = await tempDir();
+    try {
+      // an absolute path elsewhere is refused, listing the folders it may write
+      let r = await call('export_diagram', { name: 'shop/checkout', path: join(other.dir, 'x.svg') });
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain('outside the folders this server may write');
+      expect(r.text).toContain(dir);
+      expect(r.text).toContain('--allow-write');
+      expect(existsSync(join(other.dir, 'x.svg'))).toBe(false);
+      // so is a symlinked folder inside cwd that points elsewhere
+      await symlink(other.dir, join(dir, 'elsewhere'));
+      r = await call('export_diagram', { name: 'shop/checkout', path: 'elsewhere/x.svg' });
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain('outside the folders');
+      expect(existsSync(join(other.dir, 'x.svg'))).toBe(false);
+      // and a hidden folder below an allowed one
+      r = await call('export_diagram', { name: 'shop/checkout', path: '.git/hooks/x.svg' });
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain('hidden folder (.git)');
+      // the workspace is always writable
+      r = await call('export_diagram', { name: 'shop/checkout', path: join(store.dir, 'exports') + '/' });
+      expect(r.isError).toBe(false);
+
+      // --allow-write adds folders
+      const s2 = new DiagramStore(join(other.dir, 'ws'));
+      await s2.create('a', 'a -> b\n');
+      const server = createMcpServer(s2, { cwd: other.dir, allowWrite: [extra.dir] });
+      const [x, y] = InMemoryTransport.createLinkedPair();
+      const c2 = new Client({ name: 'test', version: '1.0.0' });
+      await Promise.all([server.connect(x), c2.connect(y)]);
+      const res = (await c2.callTool({ name: 'export_diagram', arguments: { name: 'a', path: join(extra.dir, 'a.svg') } })) as CallToolResult;
+      expect(res.isError).toBeFalsy();
+      expect(existsSync(join(extra.dir, 'a.svg'))).toBe(true);
+      await c2.close();
+    } finally {
+      await other.cleanup();
+      await extra.cleanup();
+    }
+  });
+
+  it('leaves out a working directory of / or the home folder', async () => {
+    for (const cwd of ['/', homedir()]) {
+      const server = createMcpServer(store, { cwd });
+      const [x, y] = InMemoryTransport.createLinkedPair();
+      const c2 = new Client({ name: 'test', version: '1.0.0' });
+      await Promise.all([server.connect(x), c2.connect(y)]);
+      const res = (await c2.callTool({ name: 'export_diagram', arguments: { name: 'shop/checkout', path: 'flowdraft-test-never/x.svg' } })) as CallToolResult;
+      expect(res.isError).toBe(true);
+      expect((res.content[0] as { text: string }).text).toContain(`outside the folders this server may write (${store.dir})`);
+      await c2.close();
+    }
+    expect(existsSync(join(homedir(), 'flowdraft-test-never'))).toBe(false);
+    // the CLI passes no roots: anywhere goes (but still only export files)
+    const r = await resolveExportTarget(join(homedir(), 'x.svg'), undefined, 'a', { cwd: dir, workspace: store.dir });
+    expect(r).toMatchObject({ format: 'svg' });
   });
 
   it('lists diagrams', async () => {

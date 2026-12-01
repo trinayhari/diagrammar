@@ -28,6 +28,8 @@ export interface AppOptions {
   cwd?: string;
   /** Extra folders MCP's import_diagram may read (see McpOptions.allowRead). */
   allowRead?: string[];
+  /** Extra folders MCP's export_diagram may write (see McpOptions.allowWrite). */
+  allowWrite?: string[];
   /**
    * Host names allowed in requests, against DNS rebinding. Loopback names are always allowed;
    * pass "*" to allow any (when serving on 0.0.0.0 on purpose).
@@ -370,7 +372,7 @@ export function createApp(opts: AppOptions): Hono {
     }
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     const base = baseUrlFor(c);
-    const server = createMcpServer(store, { editorUrl: base, icons, cwd: opts.cwd, allowRead: opts.allowRead });
+    const server = createMcpServer(store, { editorUrl: base, icons, cwd: opts.cwd, allowRead: opts.allowRead, allowWrite: opts.allowWrite });
     try {
       await server.connect(transport);
       return await transport.handleRequest(c.req.raw);

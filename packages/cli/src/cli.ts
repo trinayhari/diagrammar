@@ -50,6 +50,8 @@ Options:
       --web <dir>     Serve the editor from this folder instead of the bundled build
       --allow-read <dir>
                       Let MCP's import_diagram read this folder too (repeatable; also $FLOWDRAFT_ALLOW_READ)
+      --allow-write <dir>
+                      Let MCP's export_diagram write this folder too (repeatable; also $FLOWDRAFT_ALLOW_WRITE)
   -h, --help          Show this help`,
   mcp: `Usage: flowdraft mcp [options]
 
@@ -66,6 +68,9 @@ Options:
       --allow-read <dir>
                       Let import_diagram read this folder too (repeatable; also $FLOWDRAFT_ALLOW_READ).
                       By default it reads only the current folder and the workspace, never hidden files.
+      --allow-write <dir>
+                      Let export_diagram write this folder too (repeatable; also $FLOWDRAFT_ALLOW_WRITE).
+                      By default it writes only in the current folder, the workspace and --allow-read folders.
   -h, --help          Show this help
 
 Example (Claude Code):  claude mcp add flowdraft -- npx -y flowdraft mcp --dir ./diagrams`,
@@ -192,10 +197,10 @@ function sameDir(a: string, b: string) {
  */
 async function startOrReuse(
   store: DiagramStore,
-  opts: { port: number; host: string; web?: string; urlRef: { url?: string }; allowRead?: string[] },
+  opts: { port: number; host: string; web?: string; urlRef: { url?: string }; allowRead?: string[]; allowWrite?: string[] },
 ): Promise<{ url: string; server?: RunningServer; reused: boolean }> {
   const allowedHosts = opts.host === '0.0.0.0' || opts.host === '::' ? ['*'] : [opts.host];
-  const app = createApp({ store, webDir: opts.web, baseUrl: () => opts.urlRef.url, allowedHosts, cwd: process.cwd(), allowRead: opts.allowRead });
+  const app = createApp({ store, webDir: opts.web, baseUrl: () => opts.urlRef.url, allowedHosts, cwd: process.cwd(), allowRead: opts.allowRead, allowWrite: opts.allowWrite });
   for (let port = opts.port, tries = 0; tries < 20; port++, tries++) {
     try {
       const server = await startServer(app, { port, host: opts.host });
@@ -220,7 +225,16 @@ async function startOrReuse(
 
 /** --allow-read folders plus $FLOWDRAFT_ALLOW_READ (separated like PATH), absolute. */
 function allowReadOf(flags: string[] = []): string[] {
-  const env = (process.env.FLOWDRAFT_ALLOW_READ ?? '').split(delimiter).filter(Boolean);
+  return foldersOf(flags, 'FLOWDRAFT_ALLOW_READ');
+}
+
+/** --allow-write folders plus $FLOWDRAFT_ALLOW_WRITE (separated like PATH), absolute. */
+function allowWriteOf(flags: string[] = []): string[] {
+  return foldersOf(flags, 'FLOWDRAFT_ALLOW_WRITE');
+}
+
+function foldersOf(flags: string[], envName: string): string[] {
+  const env = (process.env[envName] ?? '').split(delimiter).filter(Boolean);
   return [...flags, ...env].map((p) => resolve(p.replace(/^~(?=$|[/\\])/, homedir())));
 }
 
@@ -234,6 +248,7 @@ async function cmdServe(argv: string[]) {
       open: { type: 'boolean' },
       web: { type: 'string' },
       'allow-read': { type: 'string', multiple: true },
+      'allow-write': { type: 'string', multiple: true },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -248,6 +263,7 @@ async function cmdServe(argv: string[]) {
     web: values.web ? resolve(values.web) : undefined,
     urlRef,
     allowRead: allowReadOf(values['allow-read']),
+    allowWrite: allowWriteOf(values['allow-write']),
   });
   urlRef.url = url;
   if (reused) {
@@ -279,6 +295,7 @@ async function cmdMcp(argv: string[]) {
       'no-editor': { type: 'boolean' },
       web: { type: 'string' },
       'allow-read': { type: 'string', multiple: true },
+      'allow-write': { type: 'string', multiple: true },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -293,7 +310,8 @@ async function cmdMcp(argv: string[]) {
   const editor = !values['no-editor'];
 
   const allowRead = allowReadOf(values['allow-read']);
-  const mcp = createMcpServer(store, { editorUrl: () => urlRef.url, cwd: process.cwd(), allowRead });
+  const allowWrite = allowWriteOf(values['allow-write']);
+  const mcp = createMcpServer(store, { editorUrl: () => urlRef.url, cwd: process.cwd(), allowRead, allowWrite });
   const transport = new StdioServerTransport();
   let closing = false;
   const shutdown = async () => {
@@ -314,7 +332,7 @@ async function cmdMcp(argv: string[]) {
   // restore_version can bring them back) and are credited to "external" rather than to the agent.
   await store.watch().catch((e) => log(`Could not watch ${store.dir} (${(e as Error).message}); changes made by other programs won't be in history.`));
 
-  const editorOpts = { port: parsePort(values.port), host: values.host ?? DEFAULT_HOST, web: values.web ? resolve(values.web) : undefined, urlRef, allowRead };
+  const editorOpts = { port: parsePort(values.port), host: values.host ?? DEFAULT_HOST, web: values.web ? resolve(values.web) : undefined, urlRef, allowRead, allowWrite };
   const startEditor = async () => {
     try {
       const res = await startOrReuse(store, editorOpts);
