@@ -47,8 +47,14 @@ function freePort(): Promise<number> {
   });
 }
 
-async function connect(args: string[], cwd: string) {
-  const transport = new StdioClientTransport({ command: process.execPath, args: [cli, ...args], cwd, stderr: 'pipe' });
+async function connect(args: string[], cwd: string, env?: Record<string, string>) {
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [cli, ...args],
+    cwd,
+    stderr: 'pipe',
+    ...(env ? { env: { ...(process.env as Record<string, string>), ...env } } : {}),
+  });
   let stderr = '';
   transport.stderr?.on('data', (d) => (stderr += d.toString()));
   const client = new Client({ name: 'e2e', version: '1.0.0' });
@@ -126,6 +132,36 @@ describe('flowdraft mcp (built dist/cli.js over stdio)', () => {
     clients.push(client);
     await until(() => /Editor: http:\/\/127\.0\.0\.1:\d+/.test(stderr()), 10_000, 'editor on another port');
     expect(stderr()).toContain(`Port ${port} is in use by FlowDraft for another folder`);
+  });
+
+  it('takes over the editor when the process it reused exits', async () => {
+    const own = await freePort();
+    const a = await connect(['mcp', '--dir', 'takeover', '--port', String(own)], dir);
+    await until(() => a.stderr().includes(`Editor: http://127.0.0.1:${own}`), 10_000, 'first editor');
+    const b = await connect(['mcp', '--dir', 'takeover', '--port', String(own)], dir, { FLOWDRAFT_REUSE_CHECK_MS: '100' });
+    clients.push(b.client);
+    await until(() => b.stderr().includes('Using the FlowDraft editor already running'), 10_000, 'reuse');
+    await a.client.close(); // the other agent session ends, and its editor with it
+    await until(() => b.stderr().includes('starting one in this process'), 10_000, 'takeover');
+    await until(() => b.stderr().includes(`Editor: http://127.0.0.1:${own}`), 10_000, 'own editor');
+    const info = await (await fetch(`http://127.0.0.1:${own}/api/info`)).json();
+    expect(info.dir).toBe(join(dir, 'takeover'));
+    const res = (await b.client.callTool({ name: 'create_diagram', arguments: { name: 'x', source: 'a -> b\n' } })) as CallToolResult;
+    expect((res.content[0] as { text: string }).text).toContain(`http://127.0.0.1:${own}/d/x`);
+  });
+
+  it('records edits made by other programs in history even without an editor', async () => {
+    const { client } = await connect(['mcp', '--dir', 'quiet', '--no-editor'], dir);
+    clients.push(client);
+    await client.callTool({ name: 'create_diagram', arguments: { name: 'q', source: 'a -> b\n' } });
+    await writeFile(join(dir, 'quiet', 'q.fd'), 'a -> b\nb -> c\n'); // a person in their text editor
+    await until(
+      async () => JSON.stringify((await client.callTool({ name: 'diagram_history', arguments: { name: 'q' } })).content).match(/external: [^\\]*added edge b->c/),
+      10_000,
+      'external snapshot',
+    );
+    const read = (await client.callTool({ name: 'read_diagram', arguments: { name: 'q' } })) as CallToolResult;
+    expect((read.content[0] as { text: string }).text).toContain('by another program');
   });
 
   it('runs without an editor', async () => {

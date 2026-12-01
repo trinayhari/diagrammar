@@ -48,7 +48,8 @@ Options:
 
 Run the FlowDraft MCP server over stdio for an agent (Claude Code, Claude Desktop, Cursor, Codex...).
 It also starts the editor on the same port as "serve" so tool results can link to it; if another
-FlowDraft already serves the same folder on that port, its URL is reused. Logs go to stderr.
+FlowDraft already serves the same folder on that port, its URL is reused (and this process starts its
+own editor if that one stops). Logs go to stderr.
 
 Options:
   -d, --dir <dir>     Workspace folder of .fd files (default: $FLOWDRAFT_DIR or ./diagrams)
@@ -118,8 +119,12 @@ interface FlowdraftInfo {
 
 async function probe(host: string, port: number): Promise<FlowdraftInfo | undefined> {
   const h = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host.includes(':') ? `[${host}]` : host;
+  return probeUrl(`http://${h}:${port}`);
+}
+
+async function probeUrl(base: string): Promise<FlowdraftInfo | undefined> {
   try {
-    const res = await fetch(`http://${h}:${port}/api/info`, { signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`${base.replace(/\/$/, '')}/api/info`, { signal: AbortSignal.timeout(1500) });
     if (!res.ok) return undefined;
     const info = (await res.json()) as FlowdraftInfo;
     return info.app === 'flowdraft' || (info.dir && info.version) ? info : undefined;
@@ -250,17 +255,43 @@ async function cmdMcp(argv: string[]) {
   await mcp.connect(transport);
   log(`FlowDraft MCP server ${packageVersion()} on stdio — workspace ${store.dir}`);
 
-  if (editor) {
+  // Watch even without an editor: edits made in a text editor or by git get history snapshots (so
+  // restore_version can bring them back) and are credited to "external" rather than to the agent.
+  await store.watch().catch((e) => log(`Could not watch ${store.dir} (${(e as Error).message}); changes made by other programs won't be in history.`));
+
+  const editorOpts = { port: parsePort(values.port), host: values.host ?? DEFAULT_HOST, web: values.web ? resolve(values.web) : undefined, urlRef };
+  const startEditor = async () => {
     try {
-      await store.watch();
-      const res = await startOrReuse(store, { port: parsePort(values.port), host: values.host ?? DEFAULT_HOST, web: values.web, urlRef });
+      const res = await startOrReuse(store, editorOpts);
       urlRef.url = res.url;
       server = res.server;
       log(res.reused ? `Using the FlowDraft editor already running at ${res.url}` : `Editor: ${res.url}`);
+      if (res.reused) followReused(res.url);
     } catch (e) {
+      urlRef.url = undefined;
       log(`Could not start the editor (${(e as Error).message}); continuing without editor links.`);
     }
-  }
+  };
+  // A reused editor belongs to another process (another agent session, or "flowdraft serve"). When it
+  // goes away, start our own so the links we hand out keep working.
+  const followReused = (url: string) => {
+    let checking = false;
+    const timer = setInterval(async () => {
+      if (checking || closing) return;
+      checking = true;
+      try {
+        const info = await probeUrl(url);
+        if (info?.dir && sameDir(info.dir, store.dir)) return;
+        clearInterval(timer);
+        log(`The editor at ${url} stopped; starting one in this process.`);
+        await startEditor();
+      } finally {
+        checking = false;
+      }
+    }, Number(process.env.FLOWDRAFT_REUSE_CHECK_MS) || 5000);
+    timer.unref();
+  };
+  if (editor) await startEditor();
   // Warm up icon sets so the first search_icons call is quick.
   setTimeout(() => {
     try {

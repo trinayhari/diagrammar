@@ -71,8 +71,9 @@ and `/d/*` (or a plain fallback page listing diagrams when the editor isn't buil
 
 ## MCP server (packages/cli)
 `flowdraft mcp` speaks MCP over stdio and also starts the editor on port 5178 in the same process (if a
-FlowDraft for the same folder already listens there, its URL is reused; a different folder moves to the
-next port). `flowdraft serve` exposes the same server at `/mcp`. Tools: `diagram_syntax`, `search_icons`,
+FlowDraft for the same folder already listens there, its URL is reused, and the process starts its own
+editor when that one stops; a different folder moves to the next port). It watches the folder even with
+`--no-editor`, so edits by other programs get history snapshots. `flowdraft serve` exposes the same server at `/mcp`. Tools: `diagram_syntax`, `search_icons`,
 `create_diagram`, `read_diagram`, `edit_diagram` (core edit ops; preferred for changes), `update_diagram`,
 `render_diagram`, `export_diagram`, `list_diagrams`, `delete_diagram`, `diagram_history`, `restore_version`.
 Results that change a diagram carry diagnostics with line numbers and hints, a `describe()` summary, the
