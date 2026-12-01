@@ -1,0 +1,770 @@
+import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import * as z from 'zod';
+import {
+  ARROWS,
+  EXAMPLES,
+  EditError,
+  SYNTAX_GUIDE,
+  THEMES,
+  applyEdits,
+  describe,
+  formatDiagnostics,
+  parse,
+  type ArrowOp,
+  type Diagnostic,
+  type Diagram,
+  type EditOp,
+} from '@flowdraft/core';
+import { ConflictError, FlowdraftError, NotFoundError } from './errors.js';
+import { defaultIcons, type IconRegistry } from './icons.js';
+import { packageVersion } from './paths.js';
+import { EXPORT_FORMATS, EXTENSIONS, exportSource, formatFromPath, renderDiagram, type ExportFormat } from './rendering.js';
+import { svgSize, svgToPng } from './png.js';
+import { normalizeName, summarizeChange, type DiagramStore } from './store.js';
+
+export interface McpOptions {
+  /** Base URL of the editor (e.g. http://127.0.0.1:5178); links are `${editorUrl}/d/<name>`. Omit when no editor runs. */
+  editorUrl?: string | (() => string | undefined);
+  icons?: IconRegistry;
+  /** Folder relative export paths resolve against (default process.cwd()). */
+  cwd?: string;
+}
+
+/** Longest side of images returned to agents: big enough to read labels, small enough for their context. */
+const IMAGE_MAX = 1568;
+
+export const SERVER_INSTRUCTIONS = `FlowDraft makes diagrams (architecture, cloud infrastructure, flowcharts, data flows) from short text files (.fd) that render to clean auto-laid-out images and that people also edit in a live editor.
+
+How to diagram with FlowDraft:
+1. Call diagram_syntax once to learn the language (it's small); pass example: "aws-serverless" etc. to see full examples.
+2. Use search_icons for product logos (logos:aws-lambda, logos:postgresql) — never guess icon names.
+3. create_diagram with a descriptive name ("payments/checkout-flow"). It returns errors with line numbers and hints (fix them and call again), a structure summary, the editor link, and a PNG: look at it and fix what reads badly.
+4. For changes, prefer edit_diagram (structured operations): it keeps a person's layout, comments and formatting. Call read_diagram first when a person may have edited the diagram.
+5. Give the user the editor link; export_diagram writes svg/png/drawio/mermaid files.
+Never remove the "layout { }" block: it holds positions a person dragged into place.`;
+
+// ---------------------------------------------------------------------------
+// Text helpers
+// ---------------------------------------------------------------------------
+
+/** Source with line numbers, for agents to refer to diagnostics. */
+export function numbered(source: string, from = 1, to = Infinity): string {
+  const lines = source.split('\n');
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  const width = String(lines.length).length;
+  const out: string[] = [];
+  for (let i = Math.max(1, from); i <= Math.min(lines.length, to); i++) out.push(`${String(i).padStart(width + 2)} | ${lines[i - 1]}`);
+  return out.join('\n');
+}
+
+/** Diagnostics formatted with core's formatDiagnostics, each followed by the offending line. */
+export function formatDiagnosticsWithSource(diags: Diagnostic[], source: string): string {
+  if (!diags.length) return 'none';
+  const lines = source.split('\n');
+  return diags
+    .map((d) => {
+      const text = formatDiagnostics([d]);
+      const line = lines[d.line - 1];
+      return line !== undefined && line.trim() ? `${text}\n    > ${d.line} | ${line}` : text;
+    })
+    .join('\n');
+}
+
+function plural(n: number, word: string) {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+function stats(d: Diagram) {
+  return `${plural(d.nodes.length, 'node')}, ${plural(d.edges.length, 'edge')}, ${plural(d.groups.length, 'group')}`;
+}
+
+function errorsOf(diags: Diagnostic[]) {
+  return diags.filter((d) => d.severity === 'error');
+}
+
+/** A compact line diff (LCS) of two sources, for confirming what an edit changed. */
+export function lineDiff(a: string, b: string, maxLines = 30): string {
+  const x = a.split('\n');
+  const y = b.split('\n');
+  if (x.length * y.length > 4_000_000) return '(diff too large to show)';
+  const n = x.length;
+  const m = y.length;
+  const dp: Uint32Array[] = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = x[i] === y[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out: string[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && x[i] === y[j]) {
+      i++;
+      j++;
+    } else if (i < n && (j >= m || dp[i + 1][j] >= dp[i][j + 1])) {
+      out.push(`- ${String(i + 1).padStart(3)} | ${x[i]}`);
+      i++;
+    } else {
+      out.push(`+ ${String(j + 1).padStart(3)} | ${y[j]}`);
+      j++;
+    }
+  }
+  if (!out.length) return '(no line changes)';
+  return out.length > maxLines ? [...out.slice(0, maxLines), `… ${out.length - maxLines} more changed lines`].join('\n') : out.join('\n');
+}
+
+function relativeTime(iso: string): string {
+  const s = Math.round((Date.now() - Date.parse(iso)) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} days ago`;
+}
+
+const AUTHOR_LABEL = { user: 'a person in the editor', agent: 'an agent', external: 'another program (a text editor, git, or another process)' };
+
+// ---------------------------------------------------------------------------
+// Schemas
+// ---------------------------------------------------------------------------
+
+const attrValue = z.union([z.string(), z.number(), z.boolean()]);
+const attrs = z
+  .record(z.string(), attrValue)
+  .describe('Attributes, e.g. {"shape": "cylinder", "color": "green"} or {"icon": "logos:aws-lambda"}. Same keys as in the [key: value] syntax.');
+const attrPatch = z
+  .record(z.string(), z.union([attrValue, z.null()]))
+  .describe('Attributes to change; null removes one. e.g. {"color": "red", "icon": null}');
+const nodeId = z.string().describe('Node id, e.g. "order_db"');
+const arrowOp = z.enum(ARROWS as [ArrowOp, ...ArrowOp[]]);
+
+export const editOpSchema = z.discriminatedUnion('op', [
+  z
+    .object({
+      op: z.literal('add_node'),
+      id: nodeId,
+      label: z.string().optional().describe('Display text (defaults to the id)'),
+      group: z.string().nullable().optional().describe('Id of the group to put it in; omit for top level'),
+      attrs: attrs.optional(),
+    })
+    .describe('Add a node, e.g. {"op":"add_node","id":"cache","label":"Redis","group":"data","attrs":{"shape":"cylinder","color":"red"}}'),
+  z
+    .object({
+      op: z.literal('update_node'),
+      id: nodeId,
+      label: z.string().optional(),
+      attrs: attrPatch.optional(),
+      group: z.string().nullable().optional().describe('Move into this group (null = top level)'),
+    })
+    .describe('Change a node\'s label, attributes or group, e.g. {"op":"update_node","id":"api","label":"API v2","attrs":{"color":"blue"}}'),
+  z.object({ op: z.literal('remove_node'), id: nodeId }).describe('Remove a node and the edges touching it'),
+  z
+    .object({ op: z.literal('rename_node'), id: nodeId, newId: z.string() })
+    .describe('Change a node\'s id everywhere (edges, layout) — the label is separate, use update_node for that'),
+  z
+    .object({
+      op: z.literal('add_edge'),
+      from: z.string(),
+      to: z.string(),
+      label: z.string().optional(),
+      arrow: arrowOp.optional().describe('Arrow kind: -> (default), ..> dashed, => thick, <-> both ways, -- no head'),
+      attrs: attrs.optional(),
+    })
+    .describe('Connect two nodes (or groups), e.g. {"op":"add_edge","from":"api","to":"cache","label":"reads","arrow":"..>"}'),
+  z
+    .object({
+      op: z.literal('update_edge'),
+      id: z.string().describe('Edge id "from->to" ("from->to#2" for the second edge between the same pair)'),
+      label: z.string().nullable().optional().describe('New label; null removes it'),
+      arrow: arrowOp.optional(),
+      attrs: attrPatch.optional(),
+    })
+    .describe('Change an edge, e.g. {"op":"update_edge","id":"api->db","label":"SQL","attrs":{"style":"dashed"}}'),
+  z.object({ op: z.literal('remove_edge'), id: z.string().describe('Edge id "from->to"') }).describe('Remove one edge'),
+  z
+    .object({
+      op: z.literal('add_group'),
+      id: z.string(),
+      label: z.string().optional(),
+      parent: z.string().nullable().optional().describe('Id of the enclosing group, for nesting'),
+      attrs: attrs.optional(),
+      members: z.array(z.string()).optional().describe('Ids of existing nodes to move into the new group'),
+    })
+    .describe('Add a group (boundary), e.g. {"op":"add_group","id":"vpc","label":"VPC","attrs":{"color":"orange"},"members":["api","db"]}'),
+  z
+    .object({
+      op: z.literal('update_group'),
+      id: z.string(),
+      label: z.string().optional(),
+      attrs: attrPatch.optional(),
+      parent: z.string().nullable().optional(),
+    })
+    .describe('Change a group\'s label, attributes or parent'),
+  z
+    .object({ op: z.literal('remove_group'), id: z.string(), keepMembers: z.boolean().optional().describe('true (recommended) keeps its nodes, moving them out; false deletes them too') })
+    .describe('Remove a group'),
+  z
+    .object({ op: z.literal('set'), key: z.enum(['title', 'direction', 'theme', 'spacing']), value: z.union([z.string(), z.number(), z.null()]) })
+    .describe(`Set a directive, e.g. {"op":"set","key":"direction","value":"down"}. theme: ${THEMES.join(' | ')}; null removes it`),
+  z
+    .object({ op: z.literal('move'), id: nodeId, x: z.number(), y: z.number() })
+    .describe('Pin a node at x, y (top-left, px) in the layout block. Rarely needed: layout is automatic'),
+  z
+    .object({ op: z.literal('unpin'), ids: z.array(z.string()).optional().describe('Nodes to return to automatic layout; omit for all') })
+    .describe('Remove pinned positions. Only when the user asks to re-layout'),
+]);
+
+type EditOpInput = z.infer<typeof editOpSchema>;
+
+function stringifyAttrs<T extends Record<string, string | number | boolean | null> | undefined>(a: T) {
+  if (!a) return undefined;
+  const out: Record<string, string | null> = {};
+  for (const [k, v] of Object.entries(a)) out[k] = v === null ? null : String(v);
+  return out;
+}
+
+/** Convert validated tool input to core's EditOp (attribute values become strings). */
+export function toEditOp(op: EditOpInput): EditOp {
+  switch (op.op) {
+    case 'add_node':
+    case 'add_edge':
+    case 'add_group':
+      return { ...op, attrs: stringifyAttrs(op.attrs) as Record<string, string> | undefined } as EditOp;
+    case 'update_node':
+    case 'update_edge':
+    case 'update_group':
+      return { ...op, attrs: stringifyAttrs(op.attrs) } as EditOp;
+    case 'set':
+      return { op: 'set', key: op.key, value: op.value === null ? null : String(op.value) };
+    default:
+      return op as EditOp;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Server
+// ---------------------------------------------------------------------------
+
+type ToolContent = CallToolResult['content'];
+
+function fail(text: string): CallToolResult {
+  return { isError: true, content: [{ type: 'text', text }] };
+}
+
+function errorResult(e: unknown): CallToolResult {
+  if (e instanceof FlowdraftError) return fail(`${e.message}.\nHint: ${e.hint}`);
+  if (e instanceof EditError) return fail(`Edit failed: ${e.message}${e.hint ? `\nHint: ${e.hint}` : ''}`);
+  if (e instanceof z.ZodError) return fail(`Invalid arguments: ${e.message}`);
+  return fail(`Internal error: ${e instanceof Error ? e.message : String(e)}`);
+}
+
+function safe<A>(fn: (args: A) => Promise<CallToolResult>): (args: A) => Promise<CallToolResult> {
+  return async (args) => {
+    try {
+      return await fn(args);
+    } catch (e) {
+      return errorResult(e);
+    }
+  };
+}
+
+export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): McpServer {
+  const icons = opts.icons ?? defaultIcons();
+  const cwd = opts.cwd ?? process.cwd();
+  const editorBase = () => {
+    const u = typeof opts.editorUrl === 'function' ? opts.editorUrl() : opts.editorUrl;
+    return u ? u.replace(/\/$/, '') : undefined;
+  };
+  const editorLink = (name: string) => {
+    const base = editorBase();
+    return base ? `${base}/d/${name}` : undefined;
+  };
+
+  const server = new McpServer(
+    { name: 'flowdraft', title: 'FlowDraft', version: packageVersion() },
+    { instructions: SERVER_INSTRUCTIONS, capabilities: { logging: {} } },
+  );
+
+  /** Render and build the standard "here's your diagram" answer: summary, diagnostics, link and image. */
+  async function diagramReport(headline: string, name: string, source: string, version: string, extra: string[] = []): Promise<ToolContent> {
+    const result = await renderDiagram(source, { icons });
+    const png = svgToPng(result.svg, { scale: 2, maxSize: IMAGE_MAX });
+    const { width, height } = svgSize(result.svg);
+    const link = editorLink(name);
+    const errors = errorsOf(result.diagnostics);
+    const text = [
+      `${headline} — ${stats(result.diagram)}. Version ${version}.`,
+      link ? `Editor: ${link}` : '',
+      ...extra,
+      `\nDiagnostics: ${formatDiagnosticsWithSource(result.diagnostics, source)}`,
+      `\nStructure:\n${describe(result.diagram)}`,
+      `\nThe rendered diagram (${Math.round(width)}×${Math.round(height)} px) is attached. Check that labels are readable, edges go where you meant and the flow reads in one direction; fix problems with edit_diagram (baseVersion "${version}").` +
+        (errors.length ? ` Fix the ${plural(errors.length, 'error')} above first.` : ''),
+    ]
+      .filter(Boolean)
+      .join('\n');
+    return [
+      { type: 'text', text },
+      { type: 'image', data: png.toString('base64'), mimeType: 'image/png' },
+    ];
+  }
+
+  function notSaved(what: string, diags: Diagnostic[], source: string, retry: string): CallToolResult {
+    const errors = errorsOf(diags);
+    return fail(
+      `${what} was NOT saved: ${plural(errors.length, 'error')}.\n\n${formatDiagnosticsWithSource(diags, source)}\n\n${retry}`,
+    );
+  }
+
+  /** Notes about things a full rewrite dropped that a person may care about. */
+  function rewriteWarnings(before: string, after: string): string[] {
+    const a = parse(before).diagram;
+    const b = parse(after).diagram;
+    const notes: string[] = [];
+    const lostPins = Object.keys(a.positions).filter((id) => !b.positions[id] && b.nodes.some((n) => n.id === id));
+    if (lostPins.length)
+      notes.push(
+        `Note: the new source drops pinned positions of ${lostPins.join(', ')} (the layout block a person arranged). If that wasn't intended, restore_version the previous version, or use edit_diagram, which keeps them.`,
+      );
+    const comments = (s: string) => s.split('\n').filter((l) => /^\s*(#|\/\/)/.test(l)).length;
+    const lost = comments(before) - comments(after);
+    if (lost > 0) notes.push(`Note: ${plural(lost, 'comment line')} from the previous version ${lost === 1 ? 'is' : 'are'} gone.`);
+    return notes;
+  }
+
+  // --- diagram_syntax --------------------------------------------------------
+  server.registerTool(
+    'diagram_syntax',
+    {
+      title: 'FlowDraft syntax guide',
+      description:
+        'Returns the FlowDraft language reference (nodes, edges, groups, shapes, colors, icons, layout) and the list of example diagrams. Call this once before your first diagram. Pass example (e.g. "aws-serverless", "kubernetes", "flowchart") to get that example\'s full source.',
+      inputSchema: { example: z.string().optional().describe(`Example name: ${Object.keys(EXAMPLES).join(', ')}`) },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    safe(async ({ example }) => {
+      if (example) {
+        const ex = EXAMPLES[example.trim()];
+        if (!ex) return fail(`No example named "${example}". Examples: ${Object.keys(EXAMPLES).join(', ')}.`);
+        return { content: [{ type: 'text', text: `Example "${example}": ${ex.description}\n\n\`\`\`\n${ex.source}\`\`\`` }] };
+      }
+      const examples = Object.entries(EXAMPLES)
+        .map(([k, v]) => `- ${k}: ${v.description}`)
+        .join('\n');
+      const sets = icons
+        .listSets()
+        .map((s) => `- ${s.prefix}: ${s.description}`)
+        .join('\n');
+      const text = `${SYNTAX_GUIDE}\n## Examples\nCall diagram_syntax with example: "<name>" for the full source.\n${examples}\n\n## Icon sets (find names with search_icons)\n${sets}\n`;
+      return { content: [{ type: 'text', text }] };
+    }),
+  );
+
+  // --- create_diagram --------------------------------------------------------
+  server.registerTool(
+    'create_diagram',
+    {
+      title: 'Create a diagram',
+      description: `Create a new diagram from FlowDraft source, save it in the workspace, and render it. Returns diagnostics (line numbers + hints), a structure summary, the editor URL to give the user, and the rendered PNG so you can check what you drew.
+Refuses to save source with errors (fix them and call again) unless force is true. Fails if the name exists, unless overwrite is true (to change an existing diagram use edit_diagram).
+Example: {"name": "shop/checkout", "source": "title \\"Checkout\\"\\ndirection right\\n\\nuser: Shopper [shape: person]\\napi: API [icon: logos:aws-api-gateway]\\ndb: Orders [shape: cylinder]\\nuser -> api: HTTPS\\napi -> db"}`,
+      inputSchema: {
+        name: z.string().describe('Diagram name: lowercase words with "-", "/" for folders, e.g. "aws/serverless-api". No extension.'),
+        source: z.string().describe('FlowDraft source (see diagram_syntax)'),
+        overwrite: z.boolean().optional().describe('Replace an existing diagram with this name'),
+        force: z.boolean().optional().describe('Save even when there are errors'),
+      },
+      annotations: { destructiveHint: false, openWorldHint: false },
+    },
+    safe(async ({ name, source, overwrite, force }) => {
+      name = normalizeName(name);
+      const existing = (await store.exists(name)) ? await store.read(name) : undefined;
+      if (existing && !overwrite) {
+        return fail(
+          `A diagram named "${name}" already exists (version ${existing.version}, updated ${relativeTime(existing.updatedAt)}). Nothing was saved.\nHint: use edit_diagram to change it (read_diagram shows its source), pick another name, or pass overwrite: true to replace it.`,
+        );
+      }
+      const { diagram } = parse(source);
+      if (errorsOf(diagram.diagnostics).length && !force) {
+        return notSaved(`Diagram "${name}"`, diagram.diagnostics, source, 'Fix the errors and call create_diagram again (or pass force: true to save it anyway).');
+      }
+      const res = await store.write(name, source, { author: 'agent' });
+      const extra = existing ? rewriteWarnings(existing.source, source) : [];
+      return { content: await diagramReport(existing ? `Replaced "${name}"` : `Created "${name}"`, name, source, res.version, extra) };
+    }),
+  );
+
+  // --- read_diagram ----------------------------------------------------------
+  server.registerTool(
+    'read_diagram',
+    {
+      title: 'Read a diagram',
+      description:
+        'Read a diagram\'s current source (with line numbers for reference), its version (pass it as baseVersion when editing), who changed it last, a structure summary (node ids, groups, edge ids) and diagnostics. Call this before editing a diagram a person may have changed in the editor.',
+      inputSchema: { name: z.string().describe('Diagram name, e.g. "aws/serverless-api"') },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    safe(async ({ name }) => {
+      const file = await store.read(name);
+      const result = await renderDiagram(file.source, { icons });
+      const link = editorLink(file.name);
+      const text = [
+        `Diagram "${file.name}" — version ${file.version}, updated ${relativeTime(file.updatedAt)}${file.lastAuthor ? ` by ${AUTHOR_LABEL[file.lastAuthor]}` : ''}. ${stats(result.diagram)}.`,
+        link ? `Editor: ${link}` : '',
+        `\nSource (line numbers are for reference, not part of the file):\n${numbered(file.source)}`,
+        `\nStructure:\n${describe(result.diagram)}`,
+        `\nDiagnostics: ${formatDiagnosticsWithSource(result.diagnostics, file.source)}`,
+        `\nTo change it, use edit_diagram with baseVersion "${file.version}".`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+      return { content: [{ type: 'text', text }] };
+    }),
+  );
+
+  // --- update_diagram --------------------------------------------------------
+  server.registerTool(
+    'update_diagram',
+    {
+      title: 'Replace a diagram\'s source',
+      description:
+        'Replace a diagram\'s whole source. Use only for rewrites; for changes prefer edit_diagram, which keeps the person\'s layout, comments and formatting. Pass baseVersion (from read_diagram or a previous result): if someone changed the diagram since, nothing is saved and you get the current source to re-apply your change on. Refuses source with errors unless force is true.',
+      inputSchema: {
+        name: z.string(),
+        source: z.string().describe('The complete new FlowDraft source'),
+        baseVersion: z.string().optional().describe('Version your change is based on'),
+        force: z.boolean().optional().describe('Save even when there are errors'),
+      },
+      annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    safe(async ({ name, source, baseVersion, force }) => {
+      name = normalizeName(name);
+      if (!(await store.exists(name))) {
+        throw new NotFoundError(`Diagram "${name}"`, 'Use create_diagram to make a new diagram, or list_diagrams to see existing names.');
+      }
+      const before = await store.read(name);
+      const { diagram } = parse(source);
+      if (errorsOf(diagram.diagnostics).length && !force) {
+        return notSaved(`The update to "${name}"`, diagram.diagnostics, source, 'Fix the errors and call update_diagram again (or pass force: true).');
+      }
+      try {
+        const res = await store.write(name, source, { baseVersion, author: 'agent' });
+        if (!res.changed) return { content: [{ type: 'text', text: `No change: the source is identical to version ${res.version} of "${name}".` }] };
+        const extra = [`Changes: ${summarizeChange(before.source, source)}.`, ...rewriteWarnings(before.source, source)];
+        return { content: await diagramReport(`Updated "${name}"`, name, source, res.version, extra) };
+      } catch (e) {
+        if (e instanceof ConflictError) return conflictResult(e);
+        throw e;
+      }
+    }),
+  );
+
+  async function conflictResult(e: ConflictError): Promise<CallToolResult> {
+    const file = await store.read(e.name).catch(() => undefined);
+    const who = file?.lastAuthor ? AUTHOR_LABEL[file.lastAuthor] : 'someone';
+    return fail(
+      `Conflict: "${e.name}" was changed by ${who}${who.startsWith('a person') ? ' (probably the human in the editor)' : ''} since version ${e.baseVersion}; it is now version ${e.current.version}. Your change was NOT saved.\n\nCurrent source:\n${numbered(e.current.source)}\n\nHint: re-apply your change on top of this source — preferably with edit_diagram, which only touches what you change — and pass baseVersion "${e.current.version}" (or omit baseVersion in edit_diagram to apply to whatever is current). Don't undo the other person's changes.`,
+    );
+  }
+
+  // --- edit_diagram ----------------------------------------------------------
+  server.registerTool(
+    'edit_diagram',
+    {
+      title: 'Edit a diagram',
+      description: `Change a diagram with structured operations — the preferred way to modify an existing diagram. Only the touched lines change: the person's layout block, comments and formatting are preserved. Operations apply in order; if one fails nothing is saved and the error says which and why.
+Returns what changed (a line diff), diagnostics, the structure summary and the rendered PNG.
+Omit baseVersion to apply to the current version (safe: operations refer to ids); pass it to fail if anything changed since you read it.
+Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cache", "label": "Redis", "attrs": {"shape": "cylinder", "color": "red"}}, {"op": "add_edge", "from": "api", "to": "cache", "label": "reads"}, {"op": "update_node", "id": "api", "label": "Checkout API"}, {"op": "remove_edge", "id": "api->legacy"}]}`,
+      inputSchema: {
+        name: z.string(),
+        operations: z.array(editOpSchema).min(1).describe('Edit operations, applied in order'),
+        baseVersion: z.string().optional().describe('Only apply if the diagram is still at this version'),
+        force: z.boolean().optional().describe('Save even if the edits introduce errors'),
+      },
+      annotations: { destructiveHint: false, openWorldHint: false },
+    },
+    safe(async ({ name, operations, baseVersion, force }) => {
+      name = normalizeName(name);
+      const ops = operations.map(toEditOp);
+      for (let attempt = 0; ; attempt++) {
+        const file = await store.read(name);
+        if (baseVersion && baseVersion !== file.version) {
+          return conflictResult(new ConflictError(name, baseVersion, { source: file.source, version: file.version }));
+        }
+        let edited;
+        try {
+          edited = applyEdits(file.source, ops);
+        } catch (e) {
+          if (e instanceof EditError) {
+            const { diagram } = parse(file.source);
+            return fail(
+              `Edit failed, nothing was saved: ${e.message}${e.hint ? `\nHint: ${e.hint}` : ''}\n\nThe diagram currently has:\n${describe(diagram)}`,
+            );
+          }
+          throw e;
+        }
+        const before = errorsOf(parse(file.source).diagram.diagnostics).length;
+        const after = errorsOf(edited.diagnostics);
+        if (after.length > before && !force) {
+          return notSaved(`The edit of "${name}"`, edited.diagnostics, edited.source, 'Change the operations and call edit_diagram again (or pass force: true).');
+        }
+        try {
+          const res = await store.write(name, edited.source, { baseVersion: file.version, author: 'agent' });
+          if (!res.changed) return { content: [{ type: 'text', text: `No change: the operations left "${name}" as it was (version ${res.version}).` }] };
+          const extra = [`Changes: ${summarizeChange(file.source, edited.source)}.`, `\nChanged lines:\n${lineDiff(file.source, edited.source)}`];
+          return { content: await diagramReport(`Applied ${plural(ops.length, 'operation')} to "${name}" (was version ${file.version})`, name, edited.source, res.version, extra) };
+        } catch (e) {
+          // Someone saved between our read and write: retry once on the new version unless the caller pinned one.
+          if (e instanceof ConflictError && !baseVersion && attempt === 0) continue;
+          if (e instanceof ConflictError) return conflictResult(e);
+          throw e;
+        }
+      }
+    }),
+  );
+
+  // --- render_diagram --------------------------------------------------------
+  server.registerTool(
+    'render_diagram',
+    {
+      title: 'Render a diagram',
+      description:
+        'Render a saved diagram (name) or unsaved FlowDraft source (source) and return it as a PNG image (default) or SVG text, without saving anything. Use it to look at a diagram, or to preview source before create_diagram.',
+      inputSchema: {
+        name: z.string().optional().describe('A saved diagram'),
+        source: z.string().optional().describe('Or FlowDraft source to preview'),
+        format: z.enum(['png', 'svg']).optional().describe('png (default) or svg'),
+        theme: z.enum(THEMES as [string, ...string[]]).optional().describe('Override the diagram\'s theme'),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    safe(async ({ name, source, format, theme }) => {
+      if (!name && source === undefined) return fail('Pass either name (a saved diagram) or source (FlowDraft text).');
+      let label = 'source';
+      if (source === undefined) {
+        const file = await store.read(name!);
+        source = file.source;
+        label = `"${file.name}" (version ${file.version})`;
+      }
+      const result = await renderDiagram(source, { icons, theme });
+      const { width, height } = svgSize(result.svg);
+      const text = `Rendered ${label}: ${stats(result.diagram)}, ${Math.round(width)}×${Math.round(height)} px.\nDiagnostics: ${formatDiagnosticsWithSource(result.diagnostics, source)}`;
+      if (format === 'svg') return { content: [{ type: 'text', text }, { type: 'text', text: result.svg }] };
+      const png = svgToPng(result.svg, { scale: 2, maxSize: IMAGE_MAX });
+      return { content: [{ type: 'text', text }, { type: 'image', data: png.toString('base64'), mimeType: 'image/png' }] };
+    }),
+  );
+
+  // --- export_diagram --------------------------------------------------------
+  server.registerTool(
+    'export_diagram',
+    {
+      title: 'Export a diagram to a file',
+      description: `Write a diagram to a file on disk as SVG, PNG, draw.io or Mermaid, e.g. for docs or a README. path is relative to the working directory (${cwd}) or absolute; the format is taken from its extension (.svg .png .drawio .mmd) unless given; a path ending in "/" gets "<name>.<ext>". Folders are created. Example: {"name": "aws/serverless-api", "path": "docs/diagrams/serverless-api.svg"}`,
+      inputSchema: {
+        name: z.string(),
+        path: z.string().describe('Output file, e.g. "docs/architecture.png"'),
+        format: z.enum(EXPORT_FORMATS as [ExportFormat, ...ExportFormat[]]).optional(),
+        theme: z.enum(THEMES as [string, ...string[]]).optional(),
+        scale: z.number().min(0.5).max(8).optional().describe('PNG pixel ratio (default 2)'),
+      },
+      annotations: { destructiveHint: true, openWorldHint: false },
+    },
+    safe(async ({ name, path, format, theme, scale }) => {
+      const file = await store.read(name);
+      let target = isAbsolute(path) ? path : resolve(cwd, path);
+      const isDir = /[\\/]$/.test(path) || (await stat(target).then((s) => s.isDirectory()).catch(() => false));
+      format ??= isDir ? undefined : formatFromPath(target);
+      if (!format) return fail(`Can't tell the format from "${path}". Pass format (${EXPORT_FORMATS.join(', ')}) or use an extension: .svg, .png, .drawio, .mmd.`);
+      if (isDir) target = join(target, `${basename(file.name)}.${EXTENSIONS[format]}`);
+      const out = await exportSource(file.source, format, { icons, theme, scale });
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, out.data);
+      const size = typeof out.data === 'string' ? Buffer.byteLength(out.data) : out.data.length;
+      const rel = relative(cwd, target);
+      const warn = errorsOf(out.result.diagnostics).length ? `\nWarning: the diagram has errors:\n${formatDiagnosticsWithSource(out.result.diagnostics, file.source)}` : '';
+      return { content: [{ type: 'text', text: `Wrote ${format.toUpperCase()} of "${file.name}" to ${rel && !rel.startsWith('..') ? rel : target} (${(size / 1024).toFixed(1)} KB).\nAbsolute path: ${target}${warn}` }] };
+    }),
+  );
+
+  // --- list_diagrams ---------------------------------------------------------
+  server.registerTool(
+    'list_diagrams',
+    {
+      title: 'List diagrams',
+      description: 'List the diagrams in the workspace with their titles, node counts and when they last changed.',
+      inputSchema: {},
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    safe(async () => {
+      const list = await store.list();
+      const base = editorBase();
+      if (!list.length) return { content: [{ type: 'text', text: `No diagrams yet in ${store.dir}. Create one with create_diagram.` }] };
+      const lines = list.map((d) => `- ${d.name}${d.title ? ` — "${d.title}"` : ''} (${plural(d.nodeCount, 'node')}, updated ${relativeTime(d.updatedAt)})`);
+      return {
+        content: [{ type: 'text', text: `${plural(list.length, 'diagram')} in ${store.dir}${base ? ` (open one at ${base}/d/<name>)` : ''}:\n${lines.join('\n')}` }],
+      };
+    }),
+  );
+
+  // --- delete_diagram --------------------------------------------------------
+  server.registerTool(
+    'delete_diagram',
+    {
+      title: 'Delete a diagram',
+      description: 'Delete a diagram from the workspace. Only when the user asks. Its history is kept, so restore_version can bring it back.',
+      inputSchema: { name: z.string() },
+      annotations: { destructiveHint: true, openWorldHint: false },
+    },
+    safe(async ({ name }) => {
+      name = normalizeName(name);
+      const latest = (await store.history(name).catch(() => []))[0];
+      await store.delete(name);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Deleted "${name}".${latest ? ` Its history is kept: restore_version {"name": "${name}", "id": "${latest.id}"} brings back the last version.` : ''}`,
+          },
+        ],
+      };
+    }),
+  );
+
+  // --- search_icons ----------------------------------------------------------
+  server.registerTool(
+    'search_icons',
+    {
+      title: 'Search icons',
+      description:
+        'Find icon names for [icon: ...] by product or concept, e.g. "lambda", "postgres", "kafka", "user", "database". Search several at once with commas: "lambda, dynamodb, s3, api gateway". Prefix a query with a set to search only it: "lucide:server". Never guess icon names: unknown ones render as a "?" box.',
+      inputSchema: {
+        query: z.string().describe('One or more searches, comma-separated'),
+        limit: z.number().int().min(1).max(50).optional().describe('Results per search (default 6)'),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    safe(async ({ query, limit }) => {
+      const queries = query
+        .split(',')
+        .map((q) => q.trim())
+        .filter(Boolean)
+        .slice(0, 20);
+      if (!queries.length) return fail('Pass a query, e.g. "lambda" or "postgres, redis, kafka".');
+      const lines = queries.map((q) => {
+        const found = icons.search(q, limit ?? 6);
+        return `"${q}": ${found.length ? found.map((r) => r.name).join(', ') : 'no matches (try another word, or use a shape like [shape: cylinder])'}`;
+      });
+      const best = icons.search(queries[0], 1)[0]?.name ?? 'logos:aws-lambda';
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `${lines.join('\n')}\n\nBest matches come first. Use one as [icon: ${best}]. logos are full-color product logos, lucide and mdi generic icons, simple-icons monochrome brand logos. For datastores, queues and people, shapes ([shape: cylinder], [shape: queue], [shape: person]) often read better than icons.`,
+          },
+        ],
+      };
+    }),
+  );
+
+  // --- diagram_history / restore_version ------------------------------------
+  server.registerTool(
+    'diagram_history',
+    {
+      title: 'Diagram history',
+      description: 'List saved versions of a diagram, newest first, with who made each (user, agent, external) and what changed. Pass an id to restore_version to go back.',
+      inputSchema: { name: z.string(), limit: z.number().int().min(1).max(200).optional().describe('Entries to show (default 20)') },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    safe(async ({ name, limit }) => {
+      const entries = await store.history(name);
+      if (!entries.length) return { content: [{ type: 'text', text: `"${normalizeName(name)}" has no history yet.` }] };
+      const shown = entries.slice(0, limit ?? 20);
+      const lines = shown.map((e) => `- ${e.id}  ${relativeTime(e.at)}  ${e.author}: ${e.summary}`);
+      const more = entries.length > shown.length ? `\n… ${entries.length - shown.length} older entries (raise limit to see them)` : '';
+      return { content: [{ type: 'text', text: `History of "${normalizeName(name)}" (newest first):\n${lines.join('\n')}${more}\n\nrestore_version with an id brings that version back (as a new version; nothing is lost).` }] };
+    }),
+  );
+
+  server.registerTool(
+    'restore_version',
+    {
+      title: 'Restore a version',
+      description: 'Bring back an earlier version of a diagram (an id from diagram_history). Saved as a new version, so the current one stays in history. Also recreates a deleted diagram.',
+      inputSchema: { name: z.string(), id: z.string().describe('History entry id, e.g. "20261201T185502123Z-user"') },
+      annotations: { destructiveHint: false, openWorldHint: false },
+    },
+    safe(async ({ name, id }) => {
+      name = normalizeName(name);
+      const before = (await store.exists(name)) ? (await store.read(name)).source : undefined;
+      const res = await store.restore(name, id, { author: 'agent' });
+      const source = (await store.read(name)).source;
+      if (!res.changed) return { content: [{ type: 'text', text: `"${name}" already matches ${id}; nothing changed.` }] };
+      const extra = before !== undefined ? [`Changes: ${summarizeChange(before, source)}.`] : [];
+      return { content: await diagramReport(`Restored "${name}" to ${id}`, name, source, res.version, extra) };
+    }),
+  );
+
+  // --- resources ------------------------------------------------------------
+  server.registerResource(
+    'syntax',
+    'flowdraft://syntax',
+    { title: 'FlowDraft syntax guide', description: 'The FlowDraft diagram language reference', mimeType: 'text/markdown' },
+    async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'text/markdown', text: SYNTAX_GUIDE }] }),
+  );
+
+  server.registerResource(
+    'diagram',
+    new ResourceTemplate('flowdraft://diagrams/{+name}', {
+      list: async () => ({
+        resources: (await store.list()).map((d) => ({
+          uri: `flowdraft://diagrams/${d.name}`,
+          name: d.name,
+          title: d.title ?? d.name,
+          description: `${plural(d.nodeCount, 'node')}, updated ${d.updatedAt}`,
+          mimeType: 'text/plain',
+        })),
+      }),
+      complete: {
+        name: async (value) => (await store.list()).map((d) => d.name).filter((n) => n.startsWith(value)),
+      },
+    }),
+    { title: 'Diagram source', description: 'The FlowDraft source of a diagram in the workspace', mimeType: 'text/plain' },
+    async (uri, vars) => {
+      const name = Array.isArray(vars.name) ? vars.name.join('/') : vars.name;
+      const file = await store.read(decodeURIComponent(name));
+      return { contents: [{ uri: uri.href, mimeType: 'text/plain', text: file.source }] };
+    },
+  );
+
+  // --- prompt ---------------------------------------------------------------
+  server.registerPrompt(
+    'draw_diagram',
+    {
+      title: 'Draw a diagram',
+      description: 'Make a FlowDraft diagram from a description, the FlowDraft way',
+      argsSchema: { description: z.string().describe('What the diagram should show') },
+    },
+    ({ description }) => ({
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: `Draw this as a FlowDraft diagram: ${description}
+
+Work like this:
+1. Call diagram_syntax (once) to learn the language; look at a matching example if one fits.
+2. Plan before writing: who it's for, the 5–25 things that matter, the boundaries (groups: cloud account, VPC, cluster, team), and the main direction (right for request flows and pipelines, down for hierarchies and step-by-step flows).
+3. search_icons for every product logo you want, in one call ("lambda, dynamodb, s3"). Use shapes for generic things: cylinder for datastores, queue for queues, person for actors, diamond for decisions.
+4. create_diagram with a descriptive name. Declare nodes inside their groups first, then edges. Short ids (order_db), 1–4 word labels; protocols and verbs go on edge labels. Use few colors, each with a meaning; ..> for async, => for the main path.
+5. Fix every error it reports (each has a line number and a hint), then look at the returned image: unreadable or long labels, tangled edges, missing edges, wrong direction. Improve it with edit_diagram.
+6. Reply with the editor link so the user can refine it by hand, and a one-paragraph explanation of the diagram.`,
+          },
+        },
+      ],
+    }),
+  );
+
+  return server;
+}

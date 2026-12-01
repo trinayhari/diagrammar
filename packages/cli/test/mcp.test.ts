@@ -1,0 +1,342 @@
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { EXAMPLES } from '@flowdraft/core';
+import { lineDiff, numbered, createMcpServer } from '../src/mcp.js';
+import { DiagramStore } from '../src/store.js';
+import { tempDir } from './helpers.js';
+
+let dir: string;
+let cleanup: () => Promise<void>;
+let store: DiagramStore;
+let client: Client;
+
+const EDITOR = 'http://127.0.0.1:5178';
+
+beforeAll(async () => {
+  ({ dir, cleanup } = await tempDir());
+  store = new DiagramStore(join(dir, 'diagrams'));
+  const server = createMcpServer(store, { editorUrl: EDITOR, cwd: dir });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  client = new Client({ name: 'test', version: '1.0.0' });
+  await Promise.all([server.connect(a), client.connect(b)]);
+});
+afterAll(async () => {
+  await client.close();
+  await cleanup();
+});
+
+async function call(name: string, args: Record<string, unknown> = {}) {
+  const res = (await client.callTool({ name, arguments: args })) as CallToolResult;
+  const text = res.content.filter((c) => c.type === 'text').map((c) => (c as { text: string }).text).join('\n');
+  const images = res.content.filter((c) => c.type === 'image') as Array<{ data: string; mimeType: string }>;
+  return { res, text, images, isError: !!res.isError };
+}
+
+function expectPng(images: Array<{ data: string; mimeType: string }>) {
+  expect(images).toHaveLength(1);
+  expect(images[0].mimeType).toBe('image/png');
+  const buf = Buffer.from(images[0].data, 'base64');
+  expect(buf.subarray(1, 4).toString()).toBe('PNG');
+  expect(Math.max(buf.readUInt32BE(16), buf.readUInt32BE(20))).toBeLessThanOrEqual(1568);
+}
+
+const SOURCE = `title "Checkout"
+direction right
+
+# Who starts the flow
+user: Shopper [shape: person]
+group aws "AWS" [color: orange] {
+  api: API Gateway [icon: logos:aws-api-gateway]
+  fn: Checkout [icon: logos:aws-lambda]
+  db: Orders [shape: cylinder]
+}
+user -> api: HTTPS
+api -> fn
+fn -> db: write
+`;
+
+describe('server metadata', () => {
+  it('has instructions, a small tool set, resources and a prompt', async () => {
+    expect(client.getInstructions()).toContain('diagram_syntax');
+    expect(client.getServerVersion()?.name).toBe('flowdraft');
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name).sort()).toEqual(
+      [
+        'create_diagram',
+        'delete_diagram',
+        'diagram_history',
+        'diagram_syntax',
+        'edit_diagram',
+        'export_diagram',
+        'list_diagrams',
+        'read_diagram',
+        'render_diagram',
+        'restore_version',
+        'search_icons',
+        'update_diagram',
+      ].sort(),
+    );
+    for (const t of tools) expect(t.description!.length, t.name).toBeGreaterThan(60);
+    const edit = tools.find((t) => t.name === 'edit_diagram')!;
+    expect(edit.description).toMatch(/preferred/);
+    expect(JSON.stringify(edit.inputSchema)).toContain('add_node');
+    expect(tools.find((t) => t.name === 'read_diagram')!.annotations?.readOnlyHint).toBe(true);
+    expect(tools.find((t) => t.name === 'delete_diagram')!.annotations?.destructiveHint).toBe(true);
+  });
+
+  it('serves the syntax resource, diagram resources and the draw_diagram prompt', async () => {
+    await store.write('res/one', 'a -> b');
+    const syntax = await client.readResource({ uri: 'flowdraft://syntax' });
+    expect((syntax.contents[0] as { text: string }).text).toContain('# FlowDraft diagram syntax');
+    const { resources } = await client.listResources();
+    expect(resources.map((r) => r.uri)).toContain('flowdraft://diagrams/res/one');
+    const one = await client.readResource({ uri: 'flowdraft://diagrams/res/one' });
+    expect((one.contents[0] as { text: string }).text).toBe('a -> b');
+    const { resourceTemplates } = await client.listResourceTemplates();
+    expect(resourceTemplates[0].uriTemplate).toBe('flowdraft://diagrams/{+name}');
+    const prompt = await client.getPrompt({ name: 'draw_diagram', arguments: { description: 'a CI pipeline' } });
+    const text = (prompt.messages[0].content as { text: string }).text;
+    expect(text).toContain('a CI pipeline');
+    expect(text).toContain('create_diagram');
+  });
+});
+
+describe('diagram_syntax', () => {
+  it('returns the guide with examples, or one example', async () => {
+    let r = await call('diagram_syntax');
+    expect(r.text).toContain('# FlowDraft diagram syntax');
+    expect(r.text).toContain('- aws-serverless:');
+    expect(r.text).toContain('logos:');
+    r = await call('diagram_syntax', { example: 'kubernetes' });
+    expect(r.text).toContain(EXAMPLES.kubernetes.source.trim());
+    r = await call('diagram_syntax', { example: 'nope' });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('web-app');
+  });
+});
+
+describe('create / read / update', () => {
+  it('creates a diagram and returns link, summary, diagnostics and an image', async () => {
+    const r = await call('create_diagram', { name: 'shop/checkout', source: SOURCE });
+    expect(r.isError).toBe(false);
+    expect(r.text).toContain('Created "shop/checkout"');
+    expect(r.text).toContain(`${EDITOR}/d/shop/checkout`);
+    expect(r.text).toContain('Diagnostics: none');
+    expect(r.text).toMatch(/node fn "Checkout" \(.*icon logos:aws-lambda\)/);
+    expectPng(r.images);
+    expect(await store.read('shop/checkout')).toMatchObject({ source: SOURCE, lastAuthor: 'agent' });
+  });
+
+  it('refuses source with errors, with line numbers, hints and the offending line', async () => {
+    const r = await call('create_diagram', { name: 'bad', source: 'a: A\nb: B [shape: blob]\na -> b\n' });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('NOT saved');
+    expect(r.text).toMatch(/Error on line 2: Unknown shape "blob" \(Use one of: .*cylinder/);
+    expect(r.text).toContain('> 2 | b: B [shape: blob]');
+    expect(r.images).toHaveLength(0);
+    expect(await store.exists('bad')).toBe(false);
+    const forced = await call('create_diagram', { name: 'bad', source: 'a: A\nb: B [shape: blob]\n', force: true });
+    expect(forced.isError).toBe(false);
+    expect(forced.text).toContain('Fix the 1 error above first');
+  });
+
+  it('suggests icons for unknown icon names', async () => {
+    const r = await call('create_diagram', { name: 'icons', source: 'db: Table [icon: logos:aws-dynamo]\n' });
+    expect(r.isError).toBe(false);
+    expect(r.text).toContain('Warning on line 1: Unknown icon "logos:aws-dynamo" (Did you mean logos:aws-dynamodb');
+  });
+
+  it('refuses to overwrite unless asked, and rejects bad names with a hint', async () => {
+    let r = await call('create_diagram', { name: 'shop/checkout', source: 'x' });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('already exists');
+    expect(r.text).toContain('edit_diagram');
+    r = await call('create_diagram', { name: '../escape', source: 'x' });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/Invalid diagram name.*\nHint: Use lowercase/);
+  });
+
+  it('reads with line numbers, version and last author', async () => {
+    const file = await store.read('shop/checkout');
+    const r = await call('read_diagram', { name: 'shop/checkout' });
+    expect(r.text).toContain(`version ${file.version}`);
+    expect(r.text).toContain('by an agent');
+    expect(r.text).toContain('  5 | user: Shopper [shape: person]');
+    expect(r.text).toContain(`baseVersion "${file.version}"`);
+    const missing = await call('read_diagram', { name: 'nope' });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain('list_diagrams');
+  });
+
+  it('updates with baseVersion and explains conflicts with the current source', async () => {
+    const v1 = (await store.read('shop/checkout')).version;
+    // The person in the editor saves first.
+    await store.write('shop/checkout', SOURCE + 'fn ..> user: receipt\n', { author: 'user' });
+    const r = await call('update_diagram', { name: 'shop/checkout', source: SOURCE + 'fn -> api\n', baseVersion: v1 });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/Conflict: "shop\/checkout" was changed by a person in the editor \(probably the human in the editor\)/);
+    expect(r.text).toContain('NOT saved');
+    expect(r.text).toContain('fn ..> user: receipt');
+    const v2 = (await store.read('shop/checkout')).version;
+    expect(r.text).toContain(`baseVersion "${v2}"`);
+
+    const ok = await call('update_diagram', { name: 'shop/checkout', source: SOURCE + 'fn ..> user: receipt\nfn -> api\n', baseVersion: v2 });
+    expect(ok.isError).toBe(false);
+    expect(ok.text).toContain('Changes: added edge fn->api');
+    expectPng(ok.images);
+    const missing = await call('update_diagram', { name: 'new', source: 'a' });
+    expect(missing.text).toContain('create_diagram');
+  });
+
+  it('warns when a rewrite drops pinned positions or comments', async () => {
+    await store.write('pinned', 'a\nb\n# note\na -> b\n\nlayout {\n  a: 10, 20\n}\n');
+    const r = await call('update_diagram', { name: 'pinned', source: 'a\nb\na -> b\n' });
+    expect(r.text).toContain('drops pinned positions of a');
+    expect(r.text).toContain('1 comment line');
+  });
+});
+
+describe('edit_diagram', () => {
+  const HUMAN = `title "Shop"
+direction right
+
+# Customers come in through the CDN
+user: Customer [shape: person]
+api: API   # main entry point
+db: Orders [shape: cylinder]
+
+user -> api
+api -> db
+
+layout {
+  user: 0, 40
+  api: 200, 40
+}
+`;
+
+  it('applies structured edits, keeping the layout block, comments and formatting', async () => {
+    await store.write('human', HUMAN, { author: 'user' });
+    const r = await call('edit_diagram', {
+      name: 'human',
+      operations: [
+        { op: 'add_node', id: 'cache', label: 'Redis', attrs: { shape: 'cylinder', color: 'red', width: 120 } },
+        { op: 'add_edge', from: 'api', to: 'cache', label: 'reads', arrow: '..>' },
+        { op: 'update_node', id: 'db', label: 'Orders DB' },
+        { op: 'set', key: 'spacing', value: 1.2 },
+      ],
+    });
+    expect(r.isError).toBe(false);
+    expect(r.text).toContain('Applied 4 operations to "human"');
+    expect(r.text).toMatch(/Changes: added node cache; added edge api->cache; relabeled db/);
+    expect(r.text).toMatch(/\+ +\d+ \| .*cache: Redis/);
+    expectPng(r.images);
+    const after = (await store.read('human')).source;
+    expect(after).toContain('# Customers come in through the CDN');
+    expect(after).toContain('api: API   # main entry point');
+    expect(after).toMatch(/layout \{\n  user: 0, 40\n  api: 200, 40\n/);
+    expect(after).toContain('cache: Redis [shape: cylinder, color: red, width: 120]');
+    expect(after).toContain('api ..> cache: reads');
+    expect(after).toContain('db: Orders DB [shape: cylinder]');
+  });
+
+  it('reports a failing operation with a hint and saves nothing', async () => {
+    const before = (await store.read('human')).version;
+    const r = await call('edit_diagram', { name: 'human', operations: [{ op: 'add_edge', from: 'api', to: 'db' }, { op: 'remove_node', id: 'dbb' }] });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('Operation 2 (remove_node): No node "dbb"');
+    expect(r.text).toMatch(/Hint: Known nodes: .*db/);
+    expect((await store.read('human')).version).toBe(before);
+  });
+
+  it('honors baseVersion, and applies to the latest version without it', async () => {
+    const stale = (await store.read('human')).version;
+    await store.write('human', (await store.read('human')).source + 'user -> db\n', { author: 'user' });
+    let r = await call('edit_diagram', { name: 'human', baseVersion: stale, operations: [{ op: 'remove_edge', id: 'api->db' }] });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('Conflict');
+    r = await call('edit_diagram', { name: 'human', operations: [{ op: 'remove_edge', id: 'api->db' }] });
+    expect(r.isError).toBe(false);
+    const src = (await store.read('human')).source;
+    expect(src).toContain('user -> db');
+    expect(src).not.toMatch(/^api -> db$/m);
+  });
+
+  it('validates operations with the schema', async () => {
+    const r = await call('edit_diagram', { name: 'human', operations: [{ op: 'explode', id: 'x' }] });
+    expect(r.isError).toBe(true);
+  });
+});
+
+describe('render, export, list, search, history, delete', () => {
+  it('renders saved diagrams and unsaved source as png or svg', async () => {
+    let r = await call('render_diagram', { name: 'shop/checkout' });
+    expectPng(r.images);
+    expect(r.text).toContain('Rendered "shop/checkout"');
+    r = await call('render_diagram', { source: 'a -> b', format: 'svg', theme: 'dark' });
+    expect(r.images).toHaveLength(0);
+    expect(r.text).toContain('data-fd-theme="dark"');
+    r = await call('render_diagram', {});
+    expect(r.isError).toBe(true);
+  });
+
+  it('exports to files, inferring the format from the extension', async () => {
+    let r = await call('export_diagram', { name: 'shop/checkout', path: 'docs/checkout.svg' });
+    expect(r.isError).toBe(false);
+    expect(r.text).toContain('Wrote SVG of "shop/checkout" to docs/checkout.svg');
+    expect((await readFile(join(dir, 'docs', 'checkout.svg'), 'utf8')).startsWith('<svg')).toBe(true);
+    r = await call('export_diagram', { name: 'shop/checkout', path: join(dir, 'out') + '/', format: 'png' });
+    expect(existsSync(join(dir, 'out', 'checkout.png'))).toBe(true);
+    r = await call('export_diagram', { name: 'shop/checkout', path: 'docs/checkout' });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('.svg, .png, .drawio, .mmd');
+  });
+
+  it('lists diagrams', async () => {
+    const r = await call('list_diagrams');
+    expect(r.text).toMatch(/- shop\/checkout — "Checkout" \(\d+ nodes, updated just now\)/);
+    expect(r.text).toContain(`${EDITOR}/d/<name>`);
+  });
+
+  it('searches icons, several at once', async () => {
+    const r = await call('search_icons', { query: 'lambda, postgres, zzzzqqq', limit: 3 });
+    expect(r.text).toMatch(/"lambda": logos:aws-lambda, /);
+    expect(r.text).toMatch(/"postgres": logos:postgresql/);
+    expect(r.text).toMatch(/"zzzzqqq": no matches/);
+    expect(r.text).toContain('[icon: logos:aws-lambda]');
+  });
+
+  it('lists history and restores a version', async () => {
+    const h = await call('diagram_history', { name: 'shop/checkout' });
+    expect(h.text).toMatch(/agent: created: 4 nodes, 3 edges/);
+    expect(h.text).toMatch(/user: added edge fn->user/);
+    const first = (await store.history('shop/checkout')).at(-1)!;
+    const r = await call('restore_version', { name: 'shop/checkout', id: first.id });
+    expect(r.isError).toBe(false);
+    expect(r.text).toContain(`Restored "shop/checkout" to ${first.id}`);
+    expectPng(r.images);
+    expect((await store.read('shop/checkout')).source).toBe(SOURCE);
+    const bad = await call('restore_version', { name: 'shop/checkout', id: 'nope' });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toContain('diagram_history');
+  });
+
+  it('deletes and points at restore_version', async () => {
+    const r = await call('delete_diagram', { name: 'icons' });
+    expect(r.text).toContain('Deleted "icons"');
+    expect(r.text).toContain('restore_version');
+    expect(await store.exists('icons')).toBe(false);
+  });
+});
+
+describe('helpers', () => {
+  it('numbers lines and diffs', () => {
+    expect(numbered('a\nb\n')).toBe('  1 | a\n  2 | b');
+    expect(lineDiff('a\nb\nc', 'a\nB\nc')).toBe('-   2 | b\n+   2 | B');
+    expect(lineDiff('a', 'a')).toBe('(no line changes)');
+  });
+});
