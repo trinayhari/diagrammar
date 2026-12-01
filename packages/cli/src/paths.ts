@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -27,8 +27,17 @@ export function packageVersion(): string {
   return version;
 }
 
-/** Where the built editor lives: dist/web (copied at build time) or the monorepo's apps/web/dist. */
+/**
+ * Where the built editor lives: dist/web (copied at build time) or the monorepo's apps/web/dist. When both
+ * exist (in the monorepo), the newer build wins, so rebuilding only the editor is picked up without
+ * rebuilding the CLI.
+ */
 export function defaultWebDir(): string | undefined {
   const candidates = [join(packageRoot(), 'dist', 'web'), resolve(packageRoot(), '..', '..', 'apps', 'web', 'dist')];
-  return candidates.find((d) => existsSync(join(d, 'index.html')));
+  const built = candidates
+    .map((d) => ({ d, index: join(d, 'index.html') }))
+    .filter((c) => existsSync(c.index))
+    .map((c) => ({ d: c.d, at: statSync(c.index).mtimeMs }));
+  built.sort((a, b) => b.at - a.at);
+  return built[0]?.d;
 }
