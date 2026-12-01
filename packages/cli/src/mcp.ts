@@ -18,7 +18,7 @@ import {
   type Diagram,
   type EditOp,
 } from '@flowdraft/core';
-import { ConflictError, FlowdraftError, NotFoundError } from './errors.js';
+import { ConflictError, ExistsError, FlowdraftError, NotFoundError } from './errors.js';
 import { defaultIcons, type IconRegistry } from './icons.js';
 import { packageVersion } from './paths.js';
 import { EXPORT_FORMATS, exportSource, formatFromPath, renderDiagram, type ExportFormat } from './rendering.js';
@@ -470,7 +470,20 @@ Example: {"name": "shop/checkout", "source": "title \\"Checkout\\"\\ndirection r
       if (errorsOf(diagram.diagnostics).length && !force) {
         return notSaved(`Diagram "${name}"`, diagram.diagnostics, source, 'Fix the errors and call create_diagram again (or pass force: true to save it anyway).');
       }
-      const res = await store.write(name, source, { author: 'agent' });
+      // Not overwriting: create atomically, so a diagram someone made since the check above isn't replaced.
+      // Overwriting: only replace the version we just looked at.
+      let res;
+      try {
+        res = existing
+          ? await store.write(name, source, { author: 'agent', baseVersion: existing.version })
+          : await store.create(name, source, { author: 'agent' });
+      } catch (e) {
+        if (e instanceof ExistsError) {
+          return fail(`A diagram named "${name}" was just created by someone else. Nothing was saved.\nHint: read_diagram "${name}" to see it, then edit_diagram to change it, or pick another name.`);
+        }
+        if (e instanceof ConflictError) return conflictResult(e);
+        throw e;
+      }
       const extra = existing ? rewriteWarnings(existing.source, source) : [];
       return { content: await diagramReport(existing ? `Replaced "${name}"` : `Created "${name}"`, name, source, res.version, extra) };
     }),
@@ -510,11 +523,13 @@ Example: {"name": "shop/checkout", "source": "title \\"Checkout\\"\\ndirection r
     {
       title: 'Replace a diagram\'s source',
       description:
-        'Replace a diagram\'s whole source. Use only for rewrites; for changes prefer edit_diagram, which keeps the person\'s layout, comments and formatting. Pass baseVersion (from read_diagram or a previous result): if someone changed the diagram since, nothing is saved and you get the current source to re-apply your change on. Refuses source with errors unless force is true.',
+        'Replace a diagram\'s whole source. Use only for rewrites; for changes prefer edit_diagram, which keeps the person\'s layout, comments and formatting. baseVersion is required: the version your new source is based on (from read_diagram, create_diagram or edit_diagram). If someone changed the diagram since, nothing is saved and you get the current source to re-apply your change on. Refuses source with errors unless force is true.',
       inputSchema: {
         name: z.string(),
         source: z.string().describe('The complete new FlowDraft source'),
-        baseVersion: z.string().optional().describe('Version your change is based on'),
+        baseVersion: z
+          .string()
+          .describe('Version your new source is based on, e.g. "3e9bbbbd490a" (read_diagram shows the current one). Protects edits a person made since you read it.'),
         force: z.boolean().optional().describe('Save even when there are errors'),
       },
       annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },

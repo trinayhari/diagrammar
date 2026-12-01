@@ -189,13 +189,35 @@ describe('create / read / update', () => {
     expect(ok.isError).toBe(false);
     expect(ok.text).toContain('Changes: added edge fn->api');
     expectPng(ok.images);
-    const missing = await call('update_diagram', { name: 'new', source: 'a' });
+    const missing = await call('update_diagram', { name: 'new', source: 'a', baseVersion: 'x' });
     expect(missing.text).toContain('create_diagram');
+  });
+
+  it('requires baseVersion for whole-source rewrites, so a person\'s edits are never silently replaced', async () => {
+    const before = await store.read('shop/checkout');
+    const r = await call('update_diagram', { name: 'shop/checkout', source: 'a -> b\n' });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('baseVersion');
+    expect((await store.read('shop/checkout')).source).toBe(before.source);
+  });
+
+  it('never replaces a diagram created between its existence check and its write', async () => {
+    await store.write('racy', 'made -> by_person\n', { author: 'user' });
+    const exists = store.exists.bind(store);
+    store.exists = async () => false; // the editor creates "racy" right after create_diagram looked
+    try {
+      const r = await call('create_diagram', { name: 'racy', source: 'agent -> version\n' });
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain('just created by someone else');
+      expect((await store.read('racy')).source).toBe('made -> by_person\n');
+    } finally {
+      store.exists = exists;
+    }
   });
 
   it('warns when a rewrite drops pinned positions or comments', async () => {
     await store.write('pinned', 'a\nb\n# note\na -> b\n\nlayout {\n  a: 10, 20\n}\n');
-    const r = await call('update_diagram', { name: 'pinned', source: 'a\nb\na -> b\n' });
+    const r = await call('update_diagram', { name: 'pinned', source: 'a\nb\na -> b\n', baseVersion: (await store.read('pinned')).version });
     expect(r.text).toContain('drops pinned positions of a');
     expect(r.text).toContain('1 comment line');
   });
