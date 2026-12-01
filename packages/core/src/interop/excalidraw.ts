@@ -2,13 +2,13 @@
  * Excalidraw export: a laid-out diagram as an `.excalidraw` scene (JSON) with shapes, labels bound
  * to their containers, arrows bound to the shapes they connect, and groups as rectangles (or frames).
  */
-import { nodeGeometry, layoutBounds } from '../layout.js';
+import { INLINE_ICON, INLINE_ICON_GAP, nodeGeometry, layoutBounds } from '../layout.js';
 import type { ArrowHead, Box, Diagram, DiagramNode, IconResolver, Layout, Point } from '../types.js';
 import { textWidth } from '../measure.js';
 import { base64Encode, cssOr, groupColors, groupDepth, hash32, iconSvgDocument, nodeColors, opaque } from './common.js';
 
 export interface ExcalidrawExportOptions {
-  /** Embed icons as images (icon nodes become an image with a label below). */
+  /** Embed icons as images: icon nodes become an image with a label below, shaped nodes get a small one beside their label. */
   icons?: IconResolver;
   /** Theme whose colors are used (defaults to the diagram's). */
   theme?: string;
@@ -28,6 +28,9 @@ function fractionalIndex(i: number): string {
   i -= 62 * 62;
   return 'c' + DIGITS[Math.floor(i / 3844) % 62] + DIGITS[Math.floor(i / 62) % 62] + DIGITS[i % 62];
 }
+
+/** Font size of labels beside an inline icon: FlowDraft's own, so label and icon fit the box the layout made. */
+const INLINE_LABEL_SIZE = 14;
 
 const ARROWHEADS: Record<ArrowHead, string | null> = { none: null, arrow: 'triangle', open: 'arrow', diamond: 'diamond', circle: 'circle_outline' };
 
@@ -149,11 +152,14 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
     const label = geo.lines.join('\n');
     const frameId = frameFor(n.parent);
     const style = { strokeColor: opaque(c.stroke), backgroundColor: opaque(c.fill), strokeWidth: 2, frameId, link: n.link ?? null };
-    const iconData = n.shape === 'icon' && n.icon ? opts.icons?.(n.icon) : undefined;
+    const iconData = n.icon && n.shape !== 'person' ? opts.icons?.(n.icon) : undefined;
+    let fileId = '';
     if (iconData) {
-      const fileId = 'icon-' + hash32(n.icon!).toString(36);
+      fileId = 'icon-' + hash32(n.icon! + '|' + c.stroke).toString(36);
       const svg = iconSvgDocument(iconData, c.stroke === c.theme.nodeStroke ? c.theme.text : c.stroke);
       files[fileId] ??= { mimeType: 'image/svg+xml', id: fileId, dataURL: 'data:image/svg+xml;base64,' + base64Encode(svg), created: 1, lastRetrieved: 1 };
+    }
+    if (iconData && n.shape === 'icon') {
       const gid = 'g-' + id;
       base(id, 'image', { x: p.x + (box.w - 48) / 2, y: p.y, w: 48, h: 48 }, { fileId, status: 'saved', scale: [1, 1], crop: null, strokeColor: 'transparent', groupIds: [gid], frameId, link: n.link ?? null });
       if (label) text(uid('label', n.id), label, { x: p.x + box.w / 2, y: p.y + 56 + (geo.lines.length * 20) / 2 }, { color: opaque(c.text) }).groupIds = [gid];
@@ -170,15 +176,39 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
       nodeEl.set(n.id, id);
       continue;
     }
+    /**
+     * A node with an inline icon: as in the SVG, a small icon and the label beside it, centered as a unit. Bound
+     * text can only be centered in its container, so the label is free text, grouped with the icon (and shape).
+     */
+    const inlineIcon = (gid: string, labelId: string, pad: number) => {
+      const cx = p.x + box.w / 2;
+      const cy = p.y + box.h / 2;
+      const tw = Math.max(0, ...geo.lines.map((l) => textWidth(l, INLINE_LABEL_SIZE)));
+      const x0 = Math.max(p.x + pad, cx - (INLINE_ICON + INLINE_ICON_GAP + tw) / 2);
+      base(uid('icon', n.id), 'image', { x: x0, y: cy - INLINE_ICON / 2, w: INLINE_ICON, h: INLINE_ICON }, { fileId, status: 'saved', scale: [1, 1], crop: null, strokeColor: 'transparent', groupIds: [gid], frameId, link: n.link ?? null });
+      if (!label && labelId !== id) return; // a text node keeps its (empty) text, which arrows bind to
+      const h = Math.ceil(Math.max(1, geo.lines.length) * INLINE_LABEL_SIZE * 1.25);
+      const el = text(labelId, label, { x: 0, y: 0 }, { size: INLINE_LABEL_SIZE, color: opaque(c.text), align: 'left', topLeft: { x: x0 + INLINE_ICON + INLINE_ICON_GAP, y: cy - h / 2 } });
+      el.groupIds = [gid];
+      el.frameId = frameId;
+    };
     if (n.shape === 'text') {
-      text(id, label, { x: p.x + box.w / 2, y: p.y + box.h / 2 }, { color: opaque(c.text) }).frameId = frameId;
+      // arrows bind to the text
+      if (iconData) inlineIcon('g-' + id, id, 4);
+      else text(id, label, { x: p.x + box.w / 2, y: p.y + box.h / 2 }, { color: opaque(c.text) }).frameId = frameId;
       nodeEl.set(n.id, id);
       continue;
     }
     const type = n.shape === 'circle' || n.shape === 'ellipse' ? 'ellipse' : n.shape === 'diamond' ? 'diamond' : 'rectangle';
     const roundness = type === 'rectangle' ? (n.shape === 'rect' ? null : { type: 3 }) : type === 'diamond' ? { type: 2 } : null;
-    base(id, type, { x: p.x, y: p.y, w: box.w, h: box.h }, { ...style, roundness });
-    if (label) text(uid('label', n.id), label, { x: p.x + box.w / 2, y: p.y + box.h / 2 }, { color: opaque(c.text), container: id }).frameId = frameId;
+    if (iconData) {
+      const gid = 'g-' + id;
+      base(id, type, { x: p.x, y: p.y, w: box.w, h: box.h }, { ...style, roundness, groupIds: [gid] });
+      inlineIcon(gid, uid('label', n.id), 8);
+    } else {
+      base(id, type, { x: p.x, y: p.y, w: box.w, h: box.h }, { ...style, roundness });
+      if (label) text(uid('label', n.id), label, { x: p.x + box.w / 2, y: p.y + box.h / 2 }, { color: opaque(c.text), container: id }).frameId = frameId;
+    }
     nodeEl.set(n.id, id);
   }
 

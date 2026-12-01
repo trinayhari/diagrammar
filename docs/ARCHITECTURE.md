@@ -32,7 +32,8 @@ apps/web        @flowdraft/web    the editor (Vite + React + CodeMirror 6), serv
 - Exports take a parsed `Diagram` (+ its `Layout` where positions matter) and return a string:
   `exportDrawio(diagram, layout, {icons?})` (`.drawio` XML; groups are containers, icons embedded as SVG
   data URIs when a resolver is given), `exportMermaid(diagram, {legacyShapes?, icons?})` (`flowchart` text),
-  `exportExcalidraw(diagram, layout, {icons?, frames?})` (`.excalidraw` JSON).
+  `exportExcalidraw(diagram, layout, {icons?, frames?})` (`.excalidraw` JSON; with a resolver, icon nodes become images and
+  shaped nodes get a small icon beside their label, grouped with the shape).
 - Imports return `{ source, warnings }` — formatted FlowDraft source (directives, top-level nodes, groups with
   members, edges, `layout`) plus notes on what was approximated or skipped. Never throw on bad input.
   `importMermaid(text)`, `importDot(text)`, `await importDrawio(xml, {page?, positions?})` (async: compressed
