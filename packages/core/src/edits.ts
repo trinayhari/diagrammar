@@ -33,15 +33,18 @@ function quote(s: string) {
   return '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n') + '"';
 }
 
+/** Text that would start a trailing comment if written unquoted. */
+const TRAILING_COMMENT = /\s(#|\/\/)(\s|$)/;
+
 export function printLabel(label: string): string {
-  if (!label || /^\s|\s$|["[\]\n{}]/.test(label) || label.includes('\\')) return quote(label);
+  if (!label || /^\s|\s$|["[\]\n{}]/.test(label) || label.includes('\\') || TRAILING_COMMENT.test(label)) return quote(label);
   return label;
 }
 
 export function printAttrs(attrs: Attrs): string {
   const entries = Object.entries(attrs).filter(([, v]) => v !== undefined && v !== '');
   if (!entries.length) return '';
-  return '[' + entries.map(([k, v]) => `${k}: ${/[,\]"]|^\s|\s$/.test(v) ? quote(v) : v}`).join(', ') + ']';
+  return '[' + entries.map(([k, v]) => `${k}: ${/[,\]"]|^\s|\s$/.test(v) || TRAILING_COMMENT.test(v) ? quote(v) : v}`).join(', ') + ']';
 }
 
 export function printNode(id: string, label: string | undefined, attrs: Attrs): string {

@@ -1,7 +1,7 @@
 export const SYNTAX_GUIDE = `# Diagrammar diagram syntax
 
 Diagrammar is diagrams as code: a short text file (\`.dg\`) that renders to a laid-out diagram.
-One statement per line. Lines starting with \`#\` or \`//\` are comments.
+One statement per line. Lines starting with \`#\` or \`//\` are comments; a comment can also end a line after a space (\`db: Orders [shape: cylinder]  # primary\`).
 
 ## Directives (top of file)
 \`\`\`

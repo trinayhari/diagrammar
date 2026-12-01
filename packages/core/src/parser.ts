@@ -215,6 +215,29 @@ class Cursor {
   }
 }
 
+/**
+ * Drop a trailing comment: whitespace, then "#" or "//", then whitespace or the end of the line, outside
+ * quotes ("a: A [shape: person]  # note"). "Issue #42", "C#" and URLs are left alone.
+ */
+export function stripTrailingComment(line: string): string {
+  if (line.startsWith('#') || line.startsWith('//')) return line;
+  let quoted = false;
+  for (let i = 1; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '\\' && quoted) {
+      i++;
+      continue;
+    }
+    if (ch === '"') quoted = !quoted;
+    if (quoted || (line[i - 1] !== ' ' && line[i - 1] !== '\t')) continue;
+    const marker = ch === '#' ? 1 : line.startsWith('//', i) ? 2 : 0;
+    if (!marker) continue;
+    const after = line[i + marker];
+    if (after === undefined || after === ' ' || after === '\t') return line.slice(0, i);
+  }
+  return line;
+}
+
 function unescapeLabel(s: string) {
   return s.replace(/\\n/g, '\n');
 }
@@ -242,7 +265,7 @@ export function parseStatements(source: string): { statements: Statement[]; diag
     const lineNo = i + 1;
     const raw = lines[i];
     const indent = /^[ \t]*/.exec(raw)![0];
-    const text = raw.slice(indent.length).replace(/[ \t]+$/, '');
+    const text = stripTrailingComment(raw.slice(indent.length)).replace(/[ \t]+$/, '');
     if (!text) continue;
 
     if (layout) {
