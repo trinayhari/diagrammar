@@ -3,6 +3,7 @@
  * source stays the single source of truth and the code pane updates with minimal, format-preserving edits.
  */
 import { applyEdits, isValidId, setNodePositions, type Attrs, type AttrPatch, type Diagram, type EditOp, type Point } from '@flowdraft/core';
+import { parseCached } from './engine';
 import { parseRefKey, type Selection } from './model';
 import { slugify } from './util';
 
@@ -92,7 +93,10 @@ export function movedPositions(start: Record<string, Point>, dx: number, dy: num
 
 /** Write a drag's result into the source. */
 export function commitMove(source: string, positions: Record<string, Point>): string {
-  return Object.keys(positions).length ? setNodePositions(source, positions) : source;
+  // A node can disappear mid-drag (an agent removed it); setNodePositions throws for unknown ids.
+  const ids = new Set(parseCached(source).diagram.nodes.map((n) => n.id));
+  const known = Object.fromEntries(Object.entries(positions).filter(([id]) => ids.has(id)));
+  return Object.keys(known).length ? setNodePositions(source, known) : source;
 }
 
 export function labelOp(d: Diagram, key: string, label: string): EditOp | null {

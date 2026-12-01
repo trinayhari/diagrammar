@@ -63,3 +63,17 @@ describe('drag frames', () => {
     expect(parseCached(src + 'c\n')).not.toBe(parseCached(src));
   });
 });
+
+describe('welcome diagram', () => {
+  it('parses cleanly and pins every node (a hand-placed layout)', async () => {
+    const { WELCOME_SOURCE } = await import('../src/lib/welcome');
+    const d = parse(WELCOME_SOURCE).diagram;
+    expect(d.diagnostics).toEqual([]);
+    expect(Object.keys(d.positions).sort()).toEqual(d.nodes.map((n) => n.id).sort());
+    const v = await new LayoutEngine(false).view(WELCOME_SOURCE);
+    // compact enough to show at ~100% in the preview pane (layout.width/height stay ELK's after pins; the SVG's viewBox is the truth)
+    const [, , w, h] = /viewBox="([-\d.]+) ([-\d.]+) ([\d.]+) ([\d.]+)"/.exec(svgFor(v, new IconCache(async () => ({}))))!.slice(1).map(Number);
+    expect(w).toBeLessThan(720);
+    expect(h).toBeLessThan(420);
+  });
+});

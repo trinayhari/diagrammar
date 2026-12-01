@@ -75,6 +75,11 @@ describe('move', () => {
     expect(out).toMatch(/layout \{\n {2}web: 22, 16\n {2}db: 112, 1\n\}/);
     expect(parse(out).diagram.positions.db).toEqual({ x: 112, y: 1 });
   });
+  it('ignores nodes removed during the drag (an agent deleted one)', () => {
+    const out = commitMove(src, { web: { x: 1, y: 2 }, gone: { x: 3, y: 4 } });
+    expect(parse(out).diagram.positions).toEqual({ web: { x: 1, y: 2 } });
+    expect(commitMove(src, { gone: { x: 3, y: 4 } })).toBe(src);
+  });
 });
 
 describe('labels', () => {
