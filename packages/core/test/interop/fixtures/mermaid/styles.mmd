@@ -1,0 +1,15 @@
+flowchart LR
+    classDef green fill:#f0fdf4,stroke:#16a34a,color:#14532d;
+    classDef hot fill:#fee2e2,stroke:#b91c1c,stroke-width:2px
+    classDef default fill:#ffffff,stroke:#334155
+    a[Healthy]:::green --> b[Overheated]
+    c[Normal] --> d[Styled]
+    class b hot
+    class c,d green
+    style d fill:#fef9c3,stroke:#ca8a04,color:#713f12
+    subgraph box [Boxed]
+      e[Inside]
+    end
+    style box fill:#eff6ff,stroke:#2563eb
+    linkStyle 0 stroke:#ff0000,stroke-width:4px
+    linkStyle 1 stroke:blue,stroke-dasharray:5 5

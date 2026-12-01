@@ -1,0 +1,29 @@
+/* A build pipeline, written the way people write DOT */
+digraph "CI pipeline" {
+  graph [rankdir=LR, label="CI pipeline"];
+  node [shape=box, style="rounded,filled", fillcolor="#eff6ff", color="#2563eb"];
+  edge [color=gray];
+
+  subgraph cluster_build {
+    label = "Build";
+    style = filled; fillcolor = "#f0fdf4"; color = "#16a34a";
+    checkout [label="Checkout\nsource"];
+    compile; test [shape=diamond, label="Tests pass?"];
+    subgraph cluster_artifacts { label=<<b>Artifacts</b>>; image [shape=cylinder, label="Image\lregistry\l"]; }
+  }
+  subgraph cluster_deploy { label="Deploy"
+    staging -> prod [label="promote", style=bold, color=red];
+  }
+  { rank = same; notify; audit }
+  checkout -> compile -> test;
+  test -> image [label="yes"];
+  test -> notify [label="no", style=dashed];
+  image -> staging;
+  prod -> {notify audit} [dir=both, arrowtail=odot, arrowhead=vee];
+  audit -> checkout [dir=back, style=dotted];
+  rec [shape=Mrecord, label="{<in> in|<out> out}"];
+  prod:e -> rec:in:w;
+  // comment
+  # also a comment
+  ghost [style=invis];
+}

@@ -1,0 +1,274 @@
+/**
+ * Excalidraw export: a laid-out diagram as an `.excalidraw` scene (JSON) with shapes, labels bound
+ * to their containers, arrows bound to the shapes they connect, and groups as rectangles (or frames).
+ */
+import { nodeGeometry, layoutBounds } from '../layout.js';
+import type { ArrowHead, Box, Diagram, DiagramNode, IconResolver, Layout, Point } from '../types.js';
+import { textWidth } from '../measure.js';
+import { base64Encode, cssOr, groupColors, groupDepth, hash32, iconSvgDocument, nodeColors, opaque } from './common.js';
+
+export interface ExcalidrawExportOptions {
+  /** Embed icons as images (icon nodes become an image with a label below). */
+  icons?: IconResolver;
+  /** Theme whose colors are used (defaults to the diagram's). */
+  theme?: string;
+  /** Draw top-level groups as Excalidraw frames instead of rectangles (nested groups stay rectangles). */
+  frames?: boolean;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type El = Record<string, any>;
+
+const DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+/** Valid fractional-index keys in increasing order: a0..az, b00..bzz, c000... */
+function fractionalIndex(i: number): string {
+  if (i < 62) return 'a' + DIGITS[i];
+  i -= 62;
+  if (i < 62 * 62) return 'b' + DIGITS[Math.floor(i / 62)] + DIGITS[i % 62];
+  i -= 62 * 62;
+  return 'c' + DIGITS[Math.floor(i / 3844) % 62] + DIGITS[Math.floor(i / 62) % 62] + DIGITS[i % 62];
+}
+
+const ARROWHEADS: Record<ArrowHead, string | null> = { none: null, arrow: 'triangle', open: 'arrow', diamond: 'diamond', circle: 'circle_outline' };
+
+/** Export a laid-out diagram as an Excalidraw scene (pretty-printed JSON string). */
+export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: ExcalidrawExportOptions = {}): string {
+  const themeName = opts.theme ?? diagram.theme;
+  const sketch = themeName === 'sketch';
+  const fontFamily = sketch ? 1 : 2;
+  const roughness = sketch ? 1 : 0;
+  const bgTheme = nodeColors({} as DiagramNode, themeName).theme;
+  const b = layoutBounds(layout);
+  const titleH = diagram.title ? 44 : 0;
+  const ox = -b.x;
+  const oy = titleH - b.y;
+  const abs = (p: Point) => ({ x: Math.round((p.x + ox) * 10) / 10, y: Math.round((p.y + oy) * 10) / 10 });
+  const elements: El[] = [];
+  const files: Record<string, El> = {};
+  const byId = new Map<string, El>();
+  const uid = (kind: string, id: string) => `${kind}-${id}`.replace(/[^A-Za-z0-9_-]/g, '_') + '-' + hash32(kind + id).toString(36);
+
+  const base = (id: string, type: string, box: Box, extra: El = {}): El => {
+    const seed = hash32(id) % 2147483647;
+    const el: El = {
+      id,
+      type,
+      x: box.x,
+      y: box.y,
+      width: box.w,
+      height: box.h,
+      angle: 0,
+      strokeColor: '#1e1e1e',
+      backgroundColor: 'transparent',
+      fillStyle: 'solid',
+      strokeWidth: 1,
+      strokeStyle: 'solid',
+      roughness,
+      opacity: 100,
+      groupIds: [],
+      frameId: null,
+      roundness: null,
+      seed,
+      version: 1,
+      versionNonce: (seed * 7 + 13) % 2147483647,
+      isDeleted: false,
+      boundElements: [],
+      updated: 1,
+      link: null,
+      locked: false,
+      ...extra,
+    };
+    byId.set(id, el);
+    elements.push(el);
+    return el;
+  };
+
+  const text = (id: string, content: string, center: Point, opt: { size?: number; color: string; container?: string; align?: 'left' | 'center'; valign?: 'top' | 'middle'; topLeft?: Point }) => {
+    const size = opt.size ?? 16;
+    const lines = content.split('\n');
+    const w = Math.ceil(Math.max(...lines.map((l) => textWidth(l, size))) + 2);
+    const h = Math.ceil(lines.length * size * 1.25);
+    const box = opt.topLeft ? { x: opt.topLeft.x, y: opt.topLeft.y, w, h } : { x: center.x - w / 2, y: center.y - h / 2, w, h };
+    const el = base(id, 'text', box, {
+      strokeColor: opt.color,
+      text: content,
+      originalText: content,
+      fontSize: size,
+      fontFamily,
+      textAlign: opt.align ?? 'center',
+      verticalAlign: opt.valign ?? 'middle',
+      containerId: opt.container ?? null,
+      autoResize: true,
+      lineHeight: 1.25,
+    });
+    if (opt.container) byId.get(opt.container)!.boundElements.push({ type: 'text', id });
+    return el;
+  };
+
+  if (diagram.title) text(uid('title', 'title'), diagram.title, { x: 0, y: 0 }, { size: 24, color: bgTheme.text, align: 'left', topLeft: { x: 0, y: 0 } });
+
+  // Groups (outermost first, so they sit behind)
+  const frameOf = new Map<string, string>();
+  const sortedGroups = [...diagram.groups].sort((a, c) => groupDepth(diagram.groups, a.id) - groupDepth(diagram.groups, c.id));
+  for (const g of sortedGroups) {
+    const box = layout.groups[g.id];
+    if (!box) continue;
+    const depth = groupDepth(diagram.groups, g.id);
+    const c = groupColors(g, depth, themeName);
+    const p = abs(box);
+    const id = uid('group', g.id);
+    if (opts.frames && depth === 0) {
+      base(id, 'frame', { x: p.x, y: p.y, w: box.w, h: box.h }, { name: g.label, strokeColor: '#bbb', strokeWidth: 2 });
+      frameOf.set(g.id, id);
+      continue;
+    }
+    const top = topGroup(diagram, g.id);
+    base(id, 'rectangle', { x: p.x, y: p.y, w: box.w, h: box.h }, {
+      strokeColor: opaque(c.stroke),
+      backgroundColor: opaque(c.fill),
+      strokeStyle: c.dashed ? 'dashed' : 'solid',
+      roundness: { type: 3 },
+      frameId: top && frameOf.get(top) ? frameOf.get(top) : null,
+    });
+    text(uid('grouplabel', g.id), g.label, { x: 0, y: 0 }, { size: 14, color: opaque(c.text), align: 'left', topLeft: { x: p.x + 12, y: p.y + 10 } }).frameId = top && frameOf.get(top) ? frameOf.get(top) : null;
+  }
+  const frameFor = (parent: string | null) => {
+    const top = parent ? topGroup(diagram, parent) : null;
+    return top ? frameOf.get(top) ?? null : null;
+  };
+
+  // Nodes
+  const nodeEl = new Map<string, string>();
+  for (const n of diagram.nodes) {
+    const box = layout.nodes[n.id];
+    if (!box) continue;
+    const c = nodeColors(n, themeName);
+    const p = abs(box);
+    const id = uid('node', n.id);
+    const geo = nodeGeometry(n);
+    const label = geo.lines.join('\n');
+    const frameId = frameFor(n.parent);
+    const style = { strokeColor: opaque(c.stroke), backgroundColor: opaque(c.fill), strokeWidth: 2, frameId, link: n.link ?? null };
+    const iconData = n.shape === 'icon' && n.icon ? opts.icons?.(n.icon) : undefined;
+    if (iconData) {
+      const fileId = 'icon-' + hash32(n.icon!).toString(36);
+      const svg = iconSvgDocument(iconData, c.stroke === c.theme.nodeStroke ? c.theme.text : c.stroke);
+      files[fileId] ??= { mimeType: 'image/svg+xml', id: fileId, dataURL: 'data:image/svg+xml;base64,' + base64Encode(svg), created: 1, lastRetrieved: 1 };
+      const gid = 'g-' + id;
+      base(id, 'image', { x: p.x + (box.w - 48) / 2, y: p.y, w: 48, h: 48 }, { fileId, status: 'saved', scale: [1, 1], crop: null, strokeColor: 'transparent', groupIds: [gid], frameId, link: n.link ?? null });
+      if (label) text(uid('label', n.id), label, { x: p.x + box.w / 2, y: p.y + 56 + (geo.lines.length * 20) / 2 }, { color: opaque(c.text) }).groupIds = [gid];
+      nodeEl.set(n.id, id);
+      continue;
+    }
+    if (n.shape === 'person') {
+      // a head and shoulders, grouped with the label below; arrows bind to the body
+      const gid = 'g-' + id;
+      const cx = p.x + box.w / 2;
+      base(uid('head', n.id), 'ellipse', { x: cx - 10, y: p.y, w: 20, h: 20 }, { ...style, groupIds: [gid] });
+      base(id, 'rectangle', { x: cx - 20, y: p.y + 24, w: 40, h: 20 }, { ...style, groupIds: [gid], roundness: { type: 3 } });
+      if (label) text(uid('label', n.id), label, { x: cx, y: p.y + 52 + (geo.lines.length * 20) / 2 }, { color: opaque(c.text) }).groupIds = [gid];
+      nodeEl.set(n.id, id);
+      continue;
+    }
+    if (n.shape === 'text') {
+      text(id, label, { x: p.x + box.w / 2, y: p.y + box.h / 2 }, { color: opaque(c.text) }).frameId = frameId;
+      nodeEl.set(n.id, id);
+      continue;
+    }
+    const type = n.shape === 'circle' || n.shape === 'ellipse' ? 'ellipse' : n.shape === 'diamond' ? 'diamond' : 'rectangle';
+    const roundness = type === 'rectangle' ? (n.shape === 'rect' ? null : { type: 3 }) : type === 'diamond' ? { type: 2 } : null;
+    base(id, type, { x: p.x, y: p.y, w: box.w, h: box.h }, { ...style, roundness });
+    if (label) text(uid('label', n.id), label, { x: p.x + box.w / 2, y: p.y + box.h / 2 }, { color: opaque(c.text), container: id }).frameId = frameId;
+    nodeEl.set(n.id, id);
+  }
+
+  // Edges
+  for (const e of diagram.edges) {
+    const route = layout.edges[e.id];
+    if (!route || route.points.length < 2) continue;
+    const pts = route.points.map(abs);
+    const x0 = pts[0].x;
+    const y0 = pts[0].y;
+    const rel = pts.map((q) => [Math.round((q.x - x0) * 10) / 10, Math.round((q.y - y0) * 10) / 10]);
+    const xs = rel.map((q) => q[0]);
+    const ys = rel.map((q) => q[1]);
+    const id = uid('edge', e.id);
+    const color = opaque(cssOr(e.color, bgTheme.edge));
+    const fromEl = nodeEl.get(e.from) ?? (layout.groups[e.from] ? uid('group', e.from) : undefined);
+    const toEl = nodeEl.get(e.to) ?? (layout.groups[e.to] ? uid('group', e.to) : undefined);
+    const bindable = (elId: string | undefined) => (elId && byId.get(elId) && byId.get(elId)!.type !== 'frame' ? elId : undefined);
+    const fb = bindable(fromEl);
+    const tb = bindable(toEl);
+    base(id, 'arrow', { x: x0, y: y0, w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }, {
+      strokeColor: color,
+      strokeWidth: e.thickness >= 2.5 ? 3 : e.thickness > 1.5 ? 2 : 1.5,
+      strokeStyle: e.style,
+      roundness: null,
+      points: rel,
+      lastCommittedPoint: null,
+      startBinding: fb ? { elementId: fb, focus: 0, gap: 1 } : null,
+      endBinding: tb ? { elementId: tb, focus: 0, gap: 1 } : null,
+      startArrowhead: ARROWHEADS[e.arrowStart],
+      endArrowhead: ARROWHEADS[e.arrowEnd],
+      elbowed: false,
+    });
+    if (fb) byId.get(fb)!.boundElements.push({ type: 'arrow', id });
+    if (tb && tb !== fb) byId.get(tb)!.boundElements.push({ type: 'arrow', id });
+    if (e.label) {
+      const center = route.label ? abs({ x: route.label.x + route.label.w / 2, y: route.label.y + route.label.h / 2 }) : midpoint(pts);
+      text(uid('edgelabel', e.id), e.label, center, { size: 14, color: opaque(bgTheme.mutedText), container: id });
+    }
+  }
+
+  // Draw order: groups, then edges, then nodes and their labels (Excalidraw paints in array order).
+  const rank = (el: El) => {
+    if (el.type === 'frame') return 4; // Excalidraw keeps a frame's children below the frame itself
+    if (/^(group|grouplabel|title)-/.test(el.id)) return 1;
+    if (el.type === 'arrow' || el.id.startsWith('edgelabel-')) return 2;
+    return 3;
+  };
+  const ordered = elements.map((el, i) => ({ el, i })).sort((a, c) => rank(a.el) - rank(c.el) || a.i - c.i).map((x) => x.el);
+  ordered.forEach((el, i) => (el.index = fractionalIndex(i)));
+
+  return JSON.stringify(
+    {
+      type: 'excalidraw',
+      version: 2,
+      source: 'https://github.com/flowdraft/flowdraft',
+      elements: ordered,
+      appState: { gridSize: 20, gridStep: 5, gridModeEnabled: false, viewBackgroundColor: bgTheme.background },
+      files,
+    },
+    null,
+    2,
+  );
+}
+
+function topGroup(d: Diagram, id: string): string | null {
+  let cur: string | null = id;
+  let last: string | null = null;
+  for (let k = 0; cur && k < 50; k++) {
+    last = cur;
+    cur = d.groups.find((g) => g.id === cur)?.parent ?? null;
+  }
+  return last;
+}
+
+function midpoint(pts: Point[]): Point {
+  let total = 0;
+  const seg: number[] = [];
+  for (let i = 1; i < pts.length; i++) {
+    const l = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    seg.push(l);
+    total += l;
+  }
+  let half = total / 2;
+  for (let i = 1; i < pts.length; i++) {
+    if (half <= seg[i - 1]) {
+      const t = seg[i - 1] ? half / seg[i - 1] : 0;
+      return { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t };
+    }
+    half -= seg[i - 1];
+  }
+  return pts[0];
+}
