@@ -83,7 +83,7 @@ describe('flowdraft mcp (built dist/cli.js over stdio)', () => {
     const { client, stderr } = await connect(['mcp', '--dir', 'diagrams', '--port', String(port)], dir);
     clients.push(client);
     const { tools } = await client.listTools();
-    expect(tools.length).toBe(12);
+    expect(tools.length).toBe(13);
 
     await until(() => stderr().includes('Editor: http://127.0.0.1:'), 10_000, 'editor start');
     const res = (await client.callTool({
