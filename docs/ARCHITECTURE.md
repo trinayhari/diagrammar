@@ -76,7 +76,9 @@ next port). `flowdraft serve` exposes the same server at `/mcp`. Tools: `diagram
 `create_diagram`, `read_diagram`, `edit_diagram` (core edit ops; preferred for changes), `update_diagram`,
 `render_diagram`, `export_diagram`, `list_diagrams`, `delete_diagram`, `diagram_history`, `restore_version`.
 Results that change a diagram carry diagnostics with line numbers and hints, a `describe()` summary, the
-editor link and a PNG (longest side ≤ 1568 px). Resources: `flowdraft://syntax`,
+editor link and a PNG (longest side ≤ 1568 px). `export_diagram` only writes files with an export
+extension matching the format (`.svg`, `.png`, `.drawio`, `.mmd`; none given → the format's is added), never
+through a symlink or into `.flowdraft/`, so a model's arguments can't overwrite sources or other files. Resources: `flowdraft://syntax`,
 `flowdraft://diagrams/{+name}`. Prompt: `draw_diagram`.
 Icons: `logos`, `lucide`, `simple-icons` and `mdi` Iconify sets. PNGs use bundled Inter fonts so text
 renders on machines with no fonts installed.

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -296,6 +296,46 @@ describe('render, export, list, search, history, delete', () => {
     r = await call('export_diagram', { name: 'shop/checkout', path: 'docs/checkout' });
     expect(r.isError).toBe(true);
     expect(r.text).toContain('.svg, .png, .drawio, .mmd');
+    // A path without an extension gets the format's.
+    r = await call('export_diagram', { name: 'shop/checkout', path: 'docs/plain', format: 'png' });
+    expect(r.isError).toBe(false);
+    expect(existsSync(join(dir, 'docs', 'plain.png'))).toBe(true);
+    // Re-exporting replaces the file and says so.
+    r = await call('export_diagram', { name: 'shop/checkout', path: 'docs/checkout.svg' });
+    expect(r.text).toContain('replacing the file that was there');
+  });
+
+  it('only writes export files: never a diagram, the history folder, other extensions or symlinks', async () => {
+    const fd = store.pathOf('shop/checkout');
+    const before = await readFile(fd, 'utf8');
+    let r = await call('export_diagram', { name: 'shop/checkout', path: fd, format: 'svg' });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('only writes');
+    expect(await readFile(fd, 'utf8')).toBe(before);
+
+    // A dotfile gets the format's extension instead of being overwritten.
+    r = await call('export_diagram', { name: 'shop/checkout', path: join(dir, '.bashrc'), format: 'svg' });
+    expect(r.text).toContain('.bashrc.svg');
+    expect(existsSync(join(dir, '.bashrc'))).toBe(false);
+
+    r = await call('export_diagram', { name: 'shop/checkout', path: 'notes.txt', format: 'png' });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('"notes.png"');
+
+    r = await call('export_diagram', { name: 'shop/checkout', path: 'docs/x.png', format: 'svg' });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('format is "svg"');
+
+    r = await call('export_diagram', { name: 'shop/checkout', path: join(store.dir, '.flowdraft', 'history', 'x.svg') });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('history folder');
+
+    await writeFile(join(dir, 'secret.txt'), 'keep');
+    await symlink(join(dir, 'secret.txt'), join(dir, 'link.svg'));
+    r = await call('export_diagram', { name: 'shop/checkout', path: 'link.svg' });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('symbolic link');
+    expect(await readFile(join(dir, 'secret.txt'), 'utf8')).toBe('keep');
   });
 
   it('lists diagrams', async () => {

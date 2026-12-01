@@ -1,5 +1,5 @@
-import { mkdir, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { lstat, mkdir, realpath, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import * as z from 'zod';
@@ -21,7 +21,7 @@ import {
 import { ConflictError, FlowdraftError, NotFoundError } from './errors.js';
 import { defaultIcons, type IconRegistry } from './icons.js';
 import { packageVersion } from './paths.js';
-import { EXPORT_FORMATS, EXTENSIONS, exportSource, formatFromPath, renderDiagram, type ExportFormat } from './rendering.js';
+import { EXPORT_FORMATS, exportSource, formatFromPath, renderDiagram, type ExportFormat } from './rendering.js';
 import { svgSize, svgToPng } from './png.js';
 import { normalizeName, summarizeChange, type DiagramStore } from './store.js';
 
@@ -127,6 +127,84 @@ function relativeTime(iso: string): string {
 }
 
 const AUTHOR_LABEL = { user: 'a person in the editor', agent: 'an agent', external: 'another program (a text editor, git, or another process)' };
+
+// ---------------------------------------------------------------------------
+// Export targets
+// ---------------------------------------------------------------------------
+
+/** File extensions export_diagram may write for each format (the first is the default). */
+export const EXPORT_EXTENSIONS: Record<ExportFormat, string[]> = {
+  svg: ['.svg'],
+  png: ['.png'],
+  drawio: ['.drawio', '.drawio.xml', '.dio'],
+  mermaid: ['.mmd', '.mermaid'],
+};
+
+const ALL_EXPORT_EXTENSIONS = Object.values(EXPORT_EXTENSIONS)
+  .flat()
+  .map((e) => `"${e}"`)
+  .join(', ');
+
+function isInside(child: string, parent: string) {
+  return child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
+}
+
+/** The nearest existing ancestor's real path, with the rest of the path appended (resolves symlinked folders). */
+async function realTarget(p: string): Promise<string> {
+  const rest: string[] = [];
+  let cur = p;
+  for (;;) {
+    try {
+      return join(await realpath(cur), ...rest.reverse());
+    } catch {
+      const parent = dirname(cur);
+      if (parent === cur) return p;
+      rest.push(basename(cur));
+      cur = parent;
+    }
+  }
+}
+
+/**
+ * Where export_diagram may write. Arguments come from a model (and possibly a prompt injection), so the
+ * file must carry an export extension that matches the format: it can only ever create or replace
+ * .svg/.png/.drawio/.mmd files, never a diagram's source, the history folder, a dotfile or a script,
+ * and never through a symlink.
+ */
+export async function resolveExportTarget(
+  path: string,
+  format: ExportFormat | undefined,
+  diagramName: string,
+  opts: { cwd: string; workspace: string },
+): Promise<{ target: string; format: ExportFormat; replaced: boolean } | { error: string }> {
+  if (!path.trim()) return { error: 'Pass a path, e.g. "docs/architecture.svg" or "docs/" for a folder.' };
+  let target = isAbsolute(path) ? path : resolve(opts.cwd, path);
+  const isDir = /[\\/]$/.test(path) || (await stat(target).then((s) => s.isDirectory()).catch(() => false));
+  if (isDir) {
+    format ??= 'svg';
+    target = join(target, `${basename(diagramName)}${EXPORT_EXTENSIONS[format][0]}`);
+  } else {
+    const fromPath = formatFromPath(target);
+    if (fromPath && format && fromPath !== format) {
+      return { error: `"${path}" has a ${fromPath} extension but format is "${format}". Use a ${EXPORT_EXTENSIONS[format].join(' or ')} file, or drop format.` };
+    }
+    if (!fromPath) {
+      if (!format) return { error: `Can't tell the format from "${path}". Pass format (${EXPORT_FORMATS.join(', ')}) or use an extension: .svg, .png, .drawio, .mmd.` };
+      if (extname(target)) {
+        return { error: `export_diagram only writes ${ALL_EXPORT_EXTENSIONS} files; "${path}" isn't one. Use e.g. "${path.replace(/\.[^./\\]*$/, '')}${EXPORT_EXTENSIONS[format][0]}".` };
+      }
+      target += EXPORT_EXTENSIONS[format][0];
+    }
+    format ??= fromPath!;
+  }
+  const real = await realTarget(target);
+  const internal = join(await realTarget(opts.workspace), '.flowdraft');
+  if (isInside(real, internal)) return { error: `"${path}" is inside FlowDraft's own history folder (${internal}). Export somewhere else, e.g. "docs/".` };
+  const existing = await lstat(target).catch(() => undefined);
+  if (existing?.isSymbolicLink()) return { error: `"${path}" is a symbolic link; export_diagram won't write through links. Pick another file name.` };
+  if (existing && !existing.isFile()) return { error: `"${path}" exists and isn't a regular file. Pick another file name.` };
+  return { target, format, replaced: !!existing };
+}
 
 // ---------------------------------------------------------------------------
 // Schemas
@@ -567,7 +645,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
     'export_diagram',
     {
       title: 'Export a diagram to a file',
-      description: `Write a diagram to a file on disk as SVG, PNG, draw.io or Mermaid, e.g. for docs or a README. path is relative to the working directory (${cwd}) or absolute; the format is taken from its extension (.svg .png .drawio .mmd) unless given; a folder path (ending in "/") gets "<name>.<ext>" (SVG unless format is given). Folders are created. Example: {"name": "aws/serverless-api", "path": "docs/diagrams/serverless-api.svg"}`,
+      description: `Write a diagram to a file on disk as SVG, PNG, draw.io or Mermaid, e.g. for docs or a README. path is relative to the working directory (${cwd}) or absolute; the format is taken from its extension (.svg .png .drawio .mmd) unless given; a folder path (ending in "/") gets "<name>.<ext>" (SVG unless format is given). Folders are created; an existing file of the same type is replaced. Only .svg, .png, .drawio and .mmd files can be written. Example: {"name": "aws/serverless-api", "path": "docs/diagrams/serverless-api.svg"}`,
       inputSchema: {
         name: z.string(),
         path: z.string().describe('Output file, e.g. "docs/architecture.png"'),
@@ -579,18 +657,24 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
     },
     safe(async ({ name, path, format, theme, scale }) => {
       const file = await store.read(name);
-      let target = isAbsolute(path) ? path : resolve(cwd, path);
-      const isDir = /[\\/]$/.test(path) || (await stat(target).then((s) => s.isDirectory()).catch(() => false));
-      format ??= isDir ? 'svg' : formatFromPath(target);
-      if (!format) return fail(`Can't tell the format from "${path}". Pass format (${EXPORT_FORMATS.join(', ')}) or use an extension: .svg, .png, .drawio, .mmd.`);
-      if (isDir) target = join(target, `${basename(file.name)}.${EXTENSIONS[format]}`);
+      const resolved = await resolveExportTarget(path, format, file.name, { cwd, workspace: store.dir });
+      if ('error' in resolved) return fail(resolved.error);
+      const { target, replaced } = resolved;
+      format = resolved.format;
       const out = await exportSource(file.source, format, { icons, theme, scale });
       await mkdir(dirname(target), { recursive: true });
       await writeFile(target, out.data);
       const size = typeof out.data === 'string' ? Buffer.byteLength(out.data) : out.data.length;
       const rel = relative(cwd, target);
       const warn = errorsOf(out.result.diagnostics).length ? `\nWarning: the diagram has errors:\n${formatDiagnosticsWithSource(out.result.diagnostics, file.source)}` : '';
-      return { content: [{ type: 'text', text: `Wrote ${format.toUpperCase()} of "${file.name}" to ${rel && !rel.startsWith('..') ? rel : target} (${(size / 1024).toFixed(1)} KB).\nAbsolute path: ${target}${warn}` }] };
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Wrote ${format.toUpperCase()} of "${file.name}" to ${rel && !rel.startsWith('..') ? rel : target} (${(size / 1024).toFixed(1)} KB${replaced ? ', replacing the file that was there' : ''}).\nAbsolute path: ${target}${warn}`,
+          },
+        ],
+      };
     }),
   );
 
