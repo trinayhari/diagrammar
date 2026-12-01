@@ -61,6 +61,8 @@ export class DiagramSession {
   private listeners = new Set<(e: SessionEvent) => void>();
   private disposed = false;
   private opts: Required<SessionOptions>;
+  /** Authors of versions seen in change events, so a 409 for one of them can say who made it. */
+  private authors = new Map<string, string>();
 
   constructor(
     private backend: Backend,
@@ -184,8 +186,20 @@ export class DiagramSession {
       this.setState('saved');
       return;
     }
-    this.incoming = this.withMerge({ source: current.source, version: current.version, author: 'someone', reason: 'conflict' });
+    const known = this.authors.get(current.version);
+    this.incoming = this.withMerge({ source: current.source, version: current.version, author: known ?? 'someone', reason: 'conflict' });
     this.setState('dirty');
+    // The 409 doesn't say who wrote their version: ask the backend (its change event may also arrive first).
+    if (!known)
+      void this.backend
+        .get(this.name)
+        .then((doc) => {
+          if (doc.lastAuthor && this.incoming?.author === 'someone' && this.incoming.version === doc.version && !this.disposed) {
+            this.incoming = { ...this.incoming, author: doc.lastAuthor };
+            this.emit({ type: 'state' });
+          }
+        })
+        .catch(() => {});
   }
 
   /** A live event from the backend. Events are processed in arrival order. */
@@ -217,6 +231,15 @@ export class DiagramSession {
       return;
     }
     if (ev.type !== 'change' || ev.name !== this.name) return;
+    if (ev.version) {
+      this.authors.set(ev.version, String(ev.author));
+      if (this.authors.size > 50) this.authors.delete(this.authors.keys().next().value!);
+      // The banner for a conflict on this version was raised before its event arrived: name the author now.
+      if (this.incoming?.version === ev.version && this.incoming.author === 'someone') {
+        this.incoming = { ...this.incoming, author: String(ev.author) };
+        this.emit({ type: 'state' });
+      }
+    }
     // Let a save in flight finish first, so our own echo is recognized by its version.
     if (this.inflight) await this.inflight;
     // Only the version we hold is ours to skip. Versions are content hashes, so an older version of ours can

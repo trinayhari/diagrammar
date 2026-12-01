@@ -91,3 +91,18 @@ export function sleep(ms: number) {
 
 /** A shortcut as the platform writes it: ⌘Z on a Mac, Ctrl+Z elsewhere. */
 export const kbd = (k: string) => (isMac ? `⌘${k}` : `Ctrl+${k.replace('⇧', 'Shift+')}`);
+
+/**
+ * A history summary ("moved client to top level; moved api, worker; unpinned client") as short lines, one
+ * per change, capitalized, at most `max` of them plus how many more there were.
+ */
+export function summaryLines(summary: string | undefined, max = 3): { lines: string[]; more: number } {
+  const parts = (summary ?? '')
+    .split(/;\s*|\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => p[0].toUpperCase() + p.slice(1));
+  if (!parts.length) return { lines: ['Saved'], more: 0 };
+  if (parts.length <= max) return { lines: parts, more: 0 };
+  return { lines: parts.slice(0, max - 1), more: parts.length - (max - 1) };
+}

@@ -115,6 +115,9 @@ renders on machines with no fonts installed.
   the node under it (like SyncTeX in Overleaf).
 - Autosave (debounced) with `baseVersion`; agent changes arrive over SSE and are applied live when the
   local buffer is clean, or offered as a merge banner when it isn't.
+  The banner names who changed it (the SSE event's `author`, or `lastAuthor` from `GET` after a 409).
+- History panel: one short line per change in a snapshot's summary, an author chip, relative times. Deleting
+  offers Undo; in server mode a deleted diagram's URL offers to restore its last snapshot.
 - Export menu: SVG, PNG, draw.io, Excalidraw, Mermaid (core's exporters, icons from the editor's icon cache),
   copy source, copy SVG.
 - Import dialog (sidebar, top bar, or drop a file anywhere): Mermaid, draw.io (page picker), DOT, Kubernetes or

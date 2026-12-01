@@ -2050,15 +2050,16 @@ body.resizing .splitter {
   padding-bottom: 8px;
 }
 .history-item.on .btn {
-  margin-left: 42px;
+  margin-left: 10px;
 }
 .history-open {
   display: flex;
-  gap: 10px;
+  flex-direction: column;
+  gap: 4px;
   width: 100%;
   border: 0;
   background: none;
-  padding: 8px;
+  padding: 8px 10px;
   border-radius: 8px;
   cursor: pointer;
   text-align: left;
@@ -2066,38 +2067,66 @@ body.resizing .splitter {
 .history-item:not(.on) .history-open:hover {
   background: var(--bg-hover);
 }
-.author-badge {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
+.history-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.history-time {
+  font-size: 12px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+.history-head .pill {
+  margin-left: auto;
+}
+.author-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 6px 0 5px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 600;
   background: var(--bg-muted);
   color: var(--text-muted);
   flex: none;
 }
-.author-badge.agent {
-  background: color-mix(in srgb, #9333ea 14%, transparent);
-  color: #9333ea;
+.author-chip.agent {
+  background: color-mix(in srgb, #9333ea 13%, transparent);
+  color: #8b2fd9;
 }
-[data-appearance='dark'] .author-badge.agent {
+[data-appearance='dark'] .author-chip.agent {
   color: #c084fc;
 }
-.author-badge.external {
+.author-chip.external {
   background: color-mix(in srgb, #d97706 14%, transparent);
-  color: #d97706;
+  color: #b86205;
 }
-.history-text {
+[data-appearance='dark'] .author-chip.external {
+  color: #f5b14a;
+}
+.author-chip.user {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.history-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  min-width: 0;
+  gap: 1px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
-.history-summary {
-  font-weight: 500;
-}
-.history-meta {
-  font-size: 12px;
+.history-more {
   color: var(--text-faint);
+  font-size: 12px;
 }
 .history-empty {
   padding: 20px 12px;

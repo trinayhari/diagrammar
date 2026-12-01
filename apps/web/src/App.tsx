@@ -22,7 +22,7 @@ import { changedElements, elementsAtPos, lineOf, parseRefKey, pruneSelection, re
 import { dragHasFiles, filesFromDrop } from './lib/importers';
 import { DiagramSession, type SessionSnapshot } from './lib/session';
 import { UndoStack } from './lib/undo';
-import { clamp, kbd, modKey, sleep } from './lib/util';
+import { clamp, kbd, modKey, sleep, timeAgo } from './lib/util';
 import { WELCOME_SOURCE } from './lib/welcome';
 
 const rebaseMerge = (base: string, mine: string, theirs: string) => {
@@ -306,7 +306,19 @@ export function App() {
       try {
         doc = await b.get(target);
       } catch (e) {
-        if (seq === openSeq.current) toast({ message: e instanceof NotFoundError ? `No diagram named “${target}”` : (e as Error).message, kind: 'error' });
+        if (seq !== openSeq.current) return false;
+        if (!(e instanceof NotFoundError)) {
+          toast({ message: (e as Error).message, kind: 'error' });
+          return false;
+        }
+        // A deleted diagram keeps its history on the server: offer to bring back its last version.
+        const past = b.info.kind === 'api' ? await b.history(target).catch(() => []) : [];
+        toast({
+          message: past.length ? `“${target}” was deleted` : `No diagram named “${target}”`,
+          hint: past.length ? `Its history is kept. Last saved ${timeAgo(past[0].at)}.` : undefined,
+          kind: past.length ? 'info' : 'error',
+          action: past.length ? { label: 'Restore', run: () => void restoreFromHistory(target, past[0].id) } : undefined,
+        });
         return false;
       }
       if (seq !== openSeq.current) return false;
@@ -470,9 +482,23 @@ export function App() {
     }
   };
 
+  /** Bring back a deleted diagram from a history snapshot (server mode keeps history after a delete). */
+  const restoreFromHistory = async (target: string, id: string) => {
+    const b = backendRef.current!;
+    try {
+      const src = await b.historySource(target, id);
+      await createDiagram(target, src);
+      toast({ message: `Restored ${target}`, kind: 'success' });
+    } catch (e) {
+      toast({ message: (e as Error).message, hint: (e as { hint?: string }).hint, kind: 'error' });
+    }
+  };
+
   const deleteDiagram = async (target: string) => {
     const b = backendRef.current!;
     const current = sessionRef.current?.name === target ? sessionRef.current : null;
+    // Keep the source so the toast can undo the delete (in either mode).
+    const kept = current ? current.source : await b.get(target).then((d) => d.source).catch(() => null);
     const isCurrent = !!current;
     // Detach first so its own delete event doesn't raise the "deleted elsewhere" banner; reattach on failure.
     if (current) sessionRef.current = null;
@@ -488,7 +514,12 @@ export function App() {
       const list = await b.list();
       setDiagrams(list);
       if (isCurrent) await openFallback(list);
-      toast({ message: `Deleted ${target}`, kind: 'info' });
+      toast({
+        message: `Deleted ${target}`,
+        hint: b.info.kind === 'api' ? 'Its history is kept in .flowdraft/history.' : undefined,
+        kind: 'info',
+        action: kept !== null ? { label: 'Undo', run: () => void createDiagram(target, kept).catch((e) => toast({ message: (e as Error).message, kind: 'error' })) } : undefined,
+      });
     } catch (e) {
       toast({ message: (e as Error).message, kind: 'error' });
     }
@@ -945,7 +976,16 @@ export function App() {
           title="Delete diagram?"
           message={
             <>
-              <code>{dialog.name}.fd</code> will be deleted{backend?.info.kind === 'api' ? ' from the workspace folder' : ' from this browser'}. This can’t be undone.
+              {backend?.info.kind === 'api' ? (
+                <>
+                  <code>{dialog.name}.fd</code> will be deleted from the workspace folder. You can restore it from history: its snapshots stay in{' '}
+                  <code>.flowdraft/history</code>.
+                </>
+              ) : (
+                <>
+                  <code>{dialog.name}</code> and its history will be deleted from this browser. You can undo it right after, but not later.
+                </>
+              )}
             </>
           }
           confirm="Delete"

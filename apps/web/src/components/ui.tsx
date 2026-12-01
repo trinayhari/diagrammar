@@ -224,7 +224,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const push = useCallback((t: Omit<Toast, 'id'>) => {
     const id = ++seq.current;
     setToasts((ts) => [...ts.slice(-3), { ...t, id }]);
-    setTimeout(() => setToasts((ts) => ts.filter((x) => x.id !== id)), t.kind === 'error' ? 6000 : 3200);
+    // A toast with an action (Undo, Restore) stays long enough to use it.
+    setTimeout(() => setToasts((ts) => ts.filter((x) => x.id !== id)), t.action ? 8000 : t.kind === 'error' ? 6000 : 3200);
   }, []);
   return (
     <ToastCtx.Provider value={push}>
