@@ -8,5 +8,5 @@
     "declaration": false,
     "paths": { "@flowdraft/core": ["../../packages/core/src/index.ts"] }
   },
-  "include": ["src", "test", "vite.config.ts"]
+  "include": ["src", "test", "e2e", "vite.config.ts", "playwright.config.ts"]
 }

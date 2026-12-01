@@ -9,6 +9,7 @@ connect, delete, restyle) is a core edit op applied to the `.fd` source, so the 
 pnpm --filter @flowdraft/web dev        # http://localhost:5173 (proxies /api and /mcp to :5178)
 pnpm --filter @flowdraft/web build      # static site in dist/
 pnpm --filter @flowdraft/web test       # vitest: backends (ApiBackend against the real server), sync/merge, canvas → edit ops
+pnpm --filter @flowdraft/web e2e        # Playwright smoke test: real `flowdraft serve` + Chrome + an MCP agent (after `pnpm -r build`)
 ```
 
 ## Storage
