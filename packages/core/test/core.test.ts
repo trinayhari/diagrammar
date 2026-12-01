@@ -236,3 +236,94 @@ describe('layout quality', () => {
     expect(Math.abs(lab.y + lab.h / 2 - pts[0].y)).toBeLessThan(1);
   });
 });
+
+describe('layout around loops and labels', () => {
+  const near = (p: { x: number; y: number }, b: { x: number; y: number; w: number; h: number }) =>
+    p.x >= b.x - 2 && p.x <= b.x + b.w + 2 && p.y >= b.y - 2 && p.y <= b.y + b.h + 2;
+  const overlap = (a: { x: number; y: number; w: number; h: number }, b: typeof a) =>
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const pipeline = `direction down
+group build "Build" {
+  checkout -> compile -> unit
+}
+group deploy "Deploy" {
+  stage: Staging
+  smoke: Smoke tests [shape: diamond]
+  prod: Production
+}
+unit -> stage -> smoke
+smoke -> prod: pass
+smoke -> compile: fail, rebuild
+prod -> checkout: next release
+compile -> compile: incremental`;
+
+  it('finds loops that close through groups, keeping the written order of groups', async () => {
+    const { backEdges, parse: p, layoutDiagram } = await import('../src/index.js');
+    const d = p(pipeline).diagram;
+    // The build nodes are only created by edges (after the declared deploy nodes), yet the flow starts there.
+    // ELK sees build -> deploy and deploy -> build at the top level: the edges back up are the ones to reverse.
+    expect([...backEdges(d)].sort()).toEqual(['prod->checkout', 'smoke->compile']);
+    const l = await layoutDiagram(d);
+    expect(l.groups.build.y + l.groups.build.h).toBeLessThan(l.groups.deploy.y);
+  });
+
+  it('lifts edges to and from groups, and ignores self loops and edges to a group of its own member', async () => {
+    const { backEdges, parse: p } = await import('../src/index.js');
+    expect([...backEdges(p('users -> be\ngroup be "B" {\n  api -> db\n}\ndb -> users\napi -> api').diagram)]).toEqual(['db->users']);
+    expect([...backEdges(p('group g "G" {\n  a -> b\n}\ng -> a\nb -> g').diagram)]).toEqual([]);
+  });
+
+  it('keeps every edge running from its source to its target, in every direction', async () => {
+    for (const dir of ['down', 'up', 'left', 'right']) {
+      const src = `direction ${dir}\n${pipeline}\nclient <-> unit: ws\nprod <- smoke: back`;
+      const r = await render(src);
+      for (const e of r.diagram.edges) {
+        if (e.from === e.to) continue;
+        const pts = r.layout.edges[e.id].points;
+        const box = (id: string) => r.layout.nodes[id] ?? r.layout.groups[id];
+        expect(near(pts[0], box(e.from)), `${dir} ${e.id} starts at ${e.from}`).toBe(true);
+        expect(near(pts[pts.length - 1], box(e.to)), `${dir} ${e.id} ends at ${e.to}`).toBe(true);
+      }
+    }
+  });
+
+  it('keeps labels off nodes and each other', async () => {
+    const src = `direction up
+group svc "Service with a fairly long name" {
+  front: Frontend with a really long label that wraps onto several lines
+  back: Backend
+}
+user -> front: clicks the big shiny button to start the checkout process
+front -> back: POST /api/v1/checkout/sessions with cart payload
+back -> front: 201 Created with session id and redirect url
+back -> user: sends a confirmation email after a while`;
+    for (const s of [src, pipeline, EXAMPLES.flowchart.source]) {
+      const r = await render(s);
+      const labels = Object.values(r.layout.edges).flatMap((e) => (e.label ? [e.label] : []));
+      expect(labels.length).toBeGreaterThan(0);
+      for (const [i, l] of labels.entries()) {
+        for (const n of Object.values(r.layout.nodes)) expect(overlap(l, n)).toBe(false);
+        for (const o of labels.slice(i + 1)) expect(overlap(l, o)).toBe(false);
+      }
+    }
+  });
+
+  it('centers labels of pinned edges on their straight line', async () => {
+    const r = await render('a -> b: hello\nlayout {\n  b: 400, 300\n}');
+    const { points, label } = r.layout.edges['a->b'];
+    const mid = { x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2 };
+    expect(Math.abs(label!.x + label!.w / 2 - mid.x)).toBeLessThan(1);
+    expect(Math.abs(label!.y + label!.h / 2 - mid.y)).toBeLessThan(1);
+  });
+
+  it('lays out a 300-node graph in seconds', async () => {
+    let seed = 7;
+    const rnd = (n: number) => Math.floor((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31 * n);
+    const lines = ['direction down'];
+    for (let i = 0; i < 450; i++) lines.push(`n${rnd(300)} -> n${rnd(300)}${i % 3 ? '' : ': label'}`);
+    const t = Date.now();
+    const r = await render(lines.join('\n'));
+    expect(Object.keys(r.layout.nodes).length).toBeGreaterThan(250);
+    expect(Date.now() - t).toBeLessThan(20000);
+  }, 60000);
+});

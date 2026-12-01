@@ -7,6 +7,8 @@ export const LINE_HEIGHT = 18;
 export const ICON_SIZE = 48;
 const LABEL_MAX = 180;
 const GROUP_PAD = { top: 40, side: 20, bottom: 20 };
+/** Above this many nodes (groups included) or edges, layout trades some polish for speed. */
+export const LARGE_GRAPH = { nodes: 60, edges: 90 };
 
 export interface NodeGeometry {
   w: number;
@@ -129,6 +131,9 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
   };
 
   const reversed = backEdges(d);
+  // Network-simplex placement and model-order crossing minimization read best but grow steeply with size
+  // (a 300-node graph takes minutes, and the editor lays out on every keystroke); big graphs use the fast ones.
+  const big = d.nodes.length + d.groups.length > LARGE_GRAPH.nodes || d.edges.length > LARGE_GRAPH.edges;
   const graph: ElkNode = {
     id: '__root',
     layoutOptions: {
@@ -142,9 +147,9 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
       'elk.spacing.edgeNode': String(Math.round(20 * sp)),
       'elk.spacing.edgeEdge': String(Math.round(14 * sp)),
       'elk.spacing.edgeLabel': '6',
-      'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
+      'elk.layered.nodePlacement.strategy': big ? 'BRANDES_KOEPF' : 'NETWORK_SIMPLEX',
       'elk.layered.crossingMinimization.semiInteractive': 'true',
-      'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+      'elk.layered.considerModelOrder.strategy': big ? 'NONE' : 'NODES_AND_EDGES',
       'elk.edgeLabels.placement': 'CENTER',
       'elk.padding': '[top=12,left=12,bottom=12,right=12]',
     },
@@ -191,12 +196,13 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
       const lab = e.labels?.[0];
       edges[e.id] = {
         points: pts,
-        label: lab ? onLine(pts, lab.width, lab.height) : undefined,
+        label: lab ? { x: off.x + lab.x, y: off.y + lab.y, w: lab.width, h: lab.height } : undefined,
       };
     }
     for (const c of n.children ?? []) collectEdges(c);
   };
   collectEdges(out);
+  labelsOnLines(d, nodes, groups, edges);
 
   const layout: Layout = { width: out.width ?? 0, height: out.height ?? 0, nodes, groups, edges };
   // Missing routes (rare) get straight lines.
@@ -206,23 +212,60 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
 }
 
 /**
- * Edges that close a cycle, found by a depth-first search that starts from source nodes in declaration
- * order. ELK lays these out reversed, so the flow reads in the order the author wrote it (retry loops point
- * back up instead of turning the whole chart upside down).
+ * Edges that close a cycle, found by a depth-first search in the order the flow was written: nodes nothing
+ * points at first, then nodes by their first outgoing edge. ELK lays these out reversed, so the flow reads
+ * in the order the author wrote it (retry loops point back up instead of turning the whole chart upside down).
+ *
+ * ELK lays out groups as single nodes in their parent, so an edge that crosses a group boundary is lifted to
+ * the children of its endpoints' common ancestor (`db -> users` with db inside `cloud` counts as
+ * `cloud -> users`); cycles through groups are found there. Edges between a group and its own member are
+ * left alone.
  */
 export function backEdges(d: Diagram): Set<string> {
-  const ids = [...d.nodes.map((n) => n.id), ...d.groups.map((g) => g.id)];
-  const out = new Map<string, { id: string; to: string }[]>();
-  const indeg = new Map<string, number>(ids.map((id) => [id, 0]));
-  for (const e of d.edges) {
-    if (e.from === e.to) continue;
-    if (!out.has(e.from)) out.set(e.from, []);
-    out.get(e.from)!.push({ id: e.id, to: e.to });
-    indeg.set(e.to, (indeg.get(e.to) ?? 0) + 1);
+  const parent = new Map<string, string | null>();
+  const line = new Map<string, number>();
+  for (const n of d.nodes) {
+    parent.set(n.id, n.parent);
+    line.set(n.id, n.line);
   }
+  for (const g of d.groups) {
+    parent.set(g.id, g.parent);
+    line.set(g.id, g.line);
+  }
+  const chain = (id: string) => {
+    const c: (string | null)[] = [id];
+    for (let p = parent.get(id) ?? null; p; p = parent.get(p) ?? null) c.push(p);
+    c.push(null);
+    return c;
+  };
+  const out = new Map<string, { id: string; to: string }[]>();
+  const indeg = new Map<string, number>();
+  const firstOut = new Map<string, number>();
+  d.edges.forEach((e, i) => {
+    if (e.from === e.to) return;
+    const a = chain(e.from);
+    const b = chain(e.to);
+    const inB = new Set(b);
+    const ia = a.findIndex((x) => inB.has(x));
+    const ib = b.indexOf(a[ia]);
+    if (ia === 0 || ib === 0) return; // a group and its own member
+    const from = a[ia - 1]!;
+    const to = b[ib - 1]!;
+    if (!out.has(from)) out.set(from, []);
+    out.get(from)!.push({ id: e.id, to });
+    indeg.set(to, (indeg.get(to) ?? 0) + 1);
+    if (!firstOut.has(from)) firstOut.set(from, i);
+  });
+  const roots = [...line.keys()].sort(
+    (x, y) =>
+      Number(indeg.has(x)) - Number(indeg.has(y)) ||
+      (firstOut.get(x) ?? Infinity) - (firstOut.get(y) ?? Infinity) ||
+      line.get(x)! - line.get(y)!,
+  );
   const state = new Map<string, 1 | 2>(); // 1 = on stack, 2 = done
   const back = new Set<string>();
-  const visit = (start: string) => {
+  for (const start of roots) {
+    if (state.has(start)) continue;
     const stack: { id: string; i: number }[] = [{ id: start, i: 0 }];
     state.set(start, 1);
     while (stack.length) {
@@ -241,9 +284,7 @@ export function backEdges(d: Diagram): Set<string> {
         stack.push({ id: e.to, i: 0 });
       }
     }
-  };
-  for (const id of ids) if (!state.has(id) && (indeg.get(id) ?? 0) === 0) visit(id);
-  for (const id of ids) if (!state.has(id)) visit(id);
+  }
   return back;
 }
 
@@ -335,20 +376,100 @@ export function straightRoute(d: Diagram, layout: Layout, edgeId: string): EdgeR
   return { points: [p1, p2], label: e.label ? labelBox(e.label, mid) : undefined };
 }
 
-/** Center a label on the middle of the longest segment of a route, so it reads as part of the line. */
-function onLine(pts: Point[], w: number, h: number): Box {
-  let best = 0;
-  let len = -1;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const l = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
-    if (l > len + 0.5) {
-      len = l;
-      best = i;
+const overlaps = (a: Box, b: Box, m = 0) => a.x < b.x + b.w + m && b.x < a.x + a.w + m && a.y < b.y + b.h + m && b.y < a.y + a.h + m;
+
+/**
+ * Move each label ELK placed beside its edge onto the edge itself, so it reads as part of the line. A label
+ * that would cover a node, a group's title or another label (parallel edges close together, short segments),
+ * and self loops, keep the spot ELK made for them beside the line.
+ */
+function labelsOnLines(d: Diagram, nodes: Record<string, Box>, groups: Record<string, Box>, edges: Record<string, EdgeRoute>) {
+  const obstacles: Box[] = [
+    ...Object.values(nodes),
+    ...d.groups.filter((g) => groups[g.id]).map((g) => ({ x: groups[g.id].x, y: groups[g.id].y, w: textWidth(g.label, 13, true) + 28, h: 32 })),
+  ];
+  const elkBox = new Map<string, Box>();
+  for (const e of d.edges) {
+    const r = edges[e.id];
+    if (r?.label) elkBox.set(e.id, r.label);
+  }
+  const moved = new Set<string>();
+  const placed: Box[] = [];
+  for (const e of d.edges) {
+    const r = edges[e.id];
+    if (!r?.label || e.from === e.to) continue;
+    const cand = onLine(r.points, r.label);
+    if (!cand || obstacles.some((o) => overlaps(cand, o, 4)) || placed.some((o) => overlaps(cand, o, 2))) continue;
+    if (d.edges.some((o) => o.id !== e.id && crosses(edges[o.id]?.points ?? [], cand))) continue;
+    r.label = cand;
+    placed.push(cand);
+    moved.add(e.id);
+  }
+  // A label left beside its line must not end up under one that moved onto its own line; ELK keeps its own
+  // spots apart, so moving such a neighbour back is enough.
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const [id, box] of elkBox) {
+      if (moved.has(id)) continue;
+      for (const m of moved)
+        if (overlaps(box, edges[m].label!, 2)) {
+          edges[m].label = elkBox.get(m)!;
+          moved.delete(m);
+          changed = true;
+        }
     }
   }
-  const a = pts[best];
-  const b = pts[best + 1] ?? a;
-  return { x: (a.x + b.x) / 2 - w / 2, y: (a.y + b.y) / 2 - h / 2, w, h };
+}
+
+/** Whether a polyline passes through a box (shrunk by a pixel, so lines along its border don't count). */
+function crosses(pts: Point[], box: Box): boolean {
+  const [x0, y0, x1, y1] = [box.x + 1, box.y + 1, box.x + box.w - 1, box.y + box.h - 1];
+  for (let i = 0; i < pts.length - 1; i++) {
+    // Liang-Barsky clipping of the segment against the box.
+    const a = pts[i];
+    const dx = pts[i + 1].x - a.x;
+    const dy = pts[i + 1].y - a.y;
+    let t0 = 0;
+    let t1 = 1;
+    let hit = true;
+    for (const [p, q] of [[-dx, a.x - x0], [dx, x1 - a.x], [-dy, a.y - y0], [dy, y1 - a.y]]) {
+      if (p === 0) {
+        if (q < 0) hit = false;
+      } else {
+        const t = q / p;
+        if (p < 0) t0 = Math.max(t0, t);
+        else t1 = Math.min(t1, t);
+      }
+    }
+    if (hit && t0 <= t1) return true;
+  }
+  return false;
+}
+
+/**
+ * The label's box centered on the segment nearest to where ELK placed it (the one ELK made room for), kept
+ * clear of the segment's ends; undefined when no segment is long enough to carry it.
+ */
+function onLine(pts: Point[], box: Box): Box | undefined {
+  const { w, h } = box;
+  const c = { x: box.x + w / 2, y: box.y + h / 2 };
+  let best: { d: number; x: number; y: number } | undefined;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len < 1e-6) continue;
+    const ux = (b.x - a.x) / len;
+    const uy = (b.y - a.y) / len;
+    // Half the label's extent along the segment, plus room for an arrow head or a bend at either end.
+    const half = Math.abs(ux) * (w / 2) + Math.abs(uy) * (h / 2) + 6;
+    if (len < 2 * half) continue;
+    const t = Math.min(len - half, Math.max(half, (c.x - a.x) * ux + (c.y - a.y) * uy));
+    const p = { x: a.x + ux * t, y: a.y + uy * t };
+    const dist = Math.hypot(p.x - c.x, p.y - c.y);
+    if (!best || dist < best.d - 0.5) best = { d: dist, ...p };
+  }
+  return best && { x: best.x - w / 2, y: best.y - h / 2, w, h };
 }
 
 function labelBox(label: string, center: Point): Box {
