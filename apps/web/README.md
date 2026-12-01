@@ -1,0 +1,43 @@
+# @flowdraft/web: the FlowDraft editor
+
+Code on the left, the live diagram on the right. Edit either side: every canvas action (drag, rename,
+connect, delete, restyle) is a core edit op applied to the `.fd` source, so the code stays the truth.
+
+![Editor](screenshots/editor.png)
+
+```bash
+pnpm --filter @flowdraft/web dev        # http://localhost:5173 (proxies /api and /mcp to :5178)
+pnpm --filter @flowdraft/web build      # static site in dist/
+pnpm --filter @flowdraft/web test       # vitest: backends, sync/merge, canvas → edit ops
+node apps/web/scripts/fake-api.mjs      # a tiny in-memory fake of `flowdraft serve` on :5178
+```
+
+## Storage
+On startup the editor asks `GET /api/info`. When `flowdraft serve` answers, it uses **ApiBackend** (the
+HTTP API and SSE in `docs/ARCHITECTURE.md`). Otherwise, or with `?backend=local`, it uses
+**LocalBackend**: diagrams in localStorage, the last 50 snapshots per diagram in IndexedDB, live updates
+between tabs over BroadcastChannel, and icons from the public Iconify API. Set `FLOWDRAFT_API` to point the
+dev proxy elsewhere.
+
+## How it fits together
+| Piece | File |
+|---|---|
+| Render pipeline: parse → ELK (Web Worker, cached by structure) → pins → `renderSvg` | `src/lib/engine.ts`, `src/lib/layout.worker.ts` |
+| Canvas gestures → core edit ops | `src/lib/canvasOps.ts` |
+| Autosave, `baseVersion`, 409s, live remote changes, three-way merge | `src/lib/session.ts`, `src/lib/diff.ts` |
+| Selection ↔ source lines (two-way sync) | `src/lib/model.ts` |
+| One undo history for both panes | `src/lib/undo.ts` |
+| CodeMirror language, autocomplete, lint, color chips | `src/lib/cm/` |
+| Backends | `src/lib/backend/` |
+
+ELK runs without pinned positions and its result is cached by the layout-relevant structure (ids, labels,
+shapes, sizes, groups, edges, direction, spacing). Dragging, recoloring and re-pinning therefore never
+re-run ELK: `applyPinned` moves the pinned nodes and re-routes their edges, which is also what runs on
+every frame of a drag.
+
+## Screenshots
+- `screenshots/editor.png`: the welcome diagram (first run)
+- `screenshots/selection-sync.png`: a node selected in the canvas, its line highlighted in the code, the inspector
+- `screenshots/dark.png`: app dark mode with the diagram's `dark` theme
+- `screenshots/new-diagram.png`: new diagram from a template
+- `screenshots/connect-agent.png`: MCP config snippets
