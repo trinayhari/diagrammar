@@ -48,14 +48,14 @@ route, so the editor should encode names with `encodeURIComponent`.
 | `GET /api/diagrams` | | `{ diagrams: [{ name, title, updatedAt, nodeCount }] }` |
 | `GET /api/diagrams/:name` | | `{ name, source, version, updatedAt, lastAuthor? }` (404 if missing) |
 | `PUT /api/diagrams/:name` | `{ source, baseVersion?, author? }` | `{ name, version, updatedAt }` (creates when missing); 409 `{ error, current: {source, version} }` when `baseVersion` is stale |
-| `POST /api/diagrams` | `{ name?, source?, template? }` | 201 `{ name, version, updatedAt }`; 409 if it exists. No name: `untitled`, `untitled-2`… (or the template's name) |
+| `POST /api/diagrams` | `{ name?, source?, template? }` | 201 `{ name, version, updatedAt }` (no source: read it back when it came from a template or the starter); 409 if it exists. No name: `untitled`, `untitled-2`… (or the template's name) |
 | `DELETE /api/diagrams/:name` | | `{ ok: true }` |
 | `POST /api/diagrams/:name/rename` | `{ newName }` | `{ name }` |
 | `GET /api/diagrams/:name/history` | | `{ entries: [{ id, at, author, summary }] }` |
 | `GET /api/diagrams/:name/history/:id` | | `{ source }` |
 | `GET /api/diagrams/:name/export.(svg\|png\|drawio\|mermaid)` | `?theme=` `?scale=` `?download=0` | file download (`download=0` drops `Content-Disposition`, for `<img>`); 501 when core lacks the draw.io/Mermaid exporter |
 | `POST /api/render.(svg\|png)` | `{ source, theme?, scale? }` | image (for previews of unsaved source); `X-Flowdraft-Errors` header counts errors |
-| `GET /api/icons/search?q=&limit=` | | `{ icons: [{ name, set }] }` |
+| `GET /api/icons/search?q=&limit=` | | `{ icons: [{ name, set }] }`, `name` being the full `prefix:name` (`logos:aws-lambda`), `set` its prefix |
 | `GET /api/icons/sets` | | `{ sets: [{ prefix, name, total, license, description }] }` |
 | `GET /api/icons/:prefix/:name` | | `{ body, width, height }` (cached, immutable); 404 with `suggestions` |
 | `GET /api/events` | | Server-Sent Events: `change` `{ name, version, author }`, `delete` `{ name }`, `rename` `{ from, to }` |
@@ -97,3 +97,8 @@ renders on machines with no fonts installed.
 - Autosave (debounced) with `baseVersion`; agent changes arrive over SSE and are applied live when the
   local buffer is clean, or offered as a merge banner when it isn't.
 - Export menu: SVG, PNG, draw.io, Mermaid, copy source, copy MCP config.
+- Built by `pnpm -r build` before the CLI (the CLI has a workspace devDependency on `@flowdraft/web`, so
+  the order is core → web → cli); the CLI's build copies `apps/web/dist` to `dist/web`. In the monorepo
+  the server serves whichever of the two is newer.
+- `pnpm --filter @flowdraft/web e2e` runs a Playwright smoke test against the real `flowdraft serve` and
+  an MCP client (after `pnpm -r build`; needs Chrome).
