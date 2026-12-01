@@ -1,10 +1,14 @@
 import ELK from 'elkjs/lib/elk.bundled.js';
 import type { Box, Diagram, DiagramNode, EdgeRoute, Layout, Point } from './types.js';
 import { textWidth, wrapText } from './measure.js';
+import { ICON_FIGURE, PERSON_FIGURE, nodeOutline, rayToOutline } from './outline.js';
 
 export const FONT_SIZE = 14;
 export const LINE_HEIGHT = 18;
-export const ICON_SIZE = 48;
+export const ICON_SIZE = ICON_FIGURE;
+/** Icon drawn beside the label inside a shaped node. */
+export const INLINE_ICON = 20;
+export const INLINE_ICON_GAP = 6;
 const LABEL_MAX = 180;
 const GROUP_PAD = { top: 40, side: 20, bottom: 20 };
 /** Above this many nodes (groups included) or edges, layout trades some polish for speed. */
@@ -18,9 +22,9 @@ export interface NodeGeometry {
 
 /** Size of a node and its wrapped label lines. Shared by layout and renderer. */
 export function nodeGeometry(n: DiagramNode): NodeGeometry {
-  const maxW = n.width ? Math.max(40, n.width - 24) : n.shape === 'icon' || n.shape === 'person' ? 140 : LABEL_MAX;
+  const iconW = n.icon && n.shape !== 'icon' && n.shape !== 'person' ? INLINE_ICON + INLINE_ICON_GAP : 0;
+  const maxW = n.width ? Math.max(40, n.width - 24 - iconW) : n.shape === 'icon' || n.shape === 'person' ? 140 : LABEL_MAX;
   const lines = n.label ? wrapText(n.label, FONT_SIZE, maxW) : [];
-  const iconW = n.icon && n.shape !== 'icon' && n.shape !== 'text' && n.shape !== 'person' ? 26 : 0;
   const tw = Math.max(0, ...lines.map((l) => textWidth(l, FONT_SIZE))) + iconW;
   const th = lines.length * LINE_HEIGHT;
   let w: number;
@@ -60,7 +64,7 @@ export function nodeGeometry(n: DiagramNode): NodeGeometry {
       h = Math.max(48, th + 20);
       break;
     case 'cloud':
-      w = Math.max(110, tw * 1.25 + 40);
+      w = Math.max(110, tw * 1.35 + 44);
       h = Math.max(64, th * 1.3 + 36);
       break;
     case 'hexagon':
@@ -207,8 +211,161 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
   const layout: Layout = { width: out.width ?? 0, height: out.height ?? 0, nodes, groups, edges };
   // Missing routes (rare) get straight lines.
   for (const e of d.edges) if (!layout.edges[e.id]) layout.edges[e.id] = straightRoute(d, layout, e.id);
+  snapToOutlines(d, layout, d.edges.map((e) => e.id));
   applyPinned(d, layout);
   return layout;
+}
+
+type Part = 'all' | 'figure';
+interface EdgeEnd {
+  route: EdgeRoute;
+  /** The node at this end, and the one at the other. */
+  node: DiagramNode;
+  other: string;
+  endIdx: number;
+  nextIdx: number;
+}
+
+const iconish = (n: DiagramNode | undefined) => n?.shape === 'icon' || n?.shape === 'person';
+
+/** Range of y (lines from the side) or x (lines from above or below) at which a straight line meets an icon's or person's figure. */
+function figureRange(n: DiagramNode, box: Box, horizontal: boolean): [number, number] {
+  const inset = 4;
+  if (!horizontal) {
+    const half = (n.shape === 'person' ? 40 : ICON_FIGURE) / 2 - inset;
+    return [box.x + box.w / 2 - half, box.x + box.w / 2 + half];
+  }
+  return [box.y + inset, box.y + (n.shape === 'person' ? PERSON_FIGURE - 2 : ICON_FIGURE - inset)];
+}
+
+/** Keep a line from the side off a person's neck, where it would pass between head and shoulders. */
+function offNeck(n: DiagramNode, box: Box, horizontal: boolean, v: number): number {
+  if (n.shape !== 'person' || !horizontal) return v;
+  const [a, b] = [box.y + 18, box.y + 26];
+  return v <= a || v >= b ? v : v - a < b - v ? a : b;
+}
+
+/**
+ * ELK attaches edges to bounding boxes. Move the ends of these edges onto the outline that is actually drawn
+ * (a diamond's edge, a cloud, an icon), so arrows touch the shape instead of stopping short of it.
+ *
+ * Icon and person nodes draw a figure above a label: lines from the side or from above must reach the figure,
+ * not stop in the empty space beside it (or at a person's neck). When a line on a side would miss it, the
+ * orthogonal lines on that side are slid onto the figure first, as little as possible, keeping their order and
+ * moving a label that sits on the slid segment along with it.
+ */
+export function snapToOutlines(d: Diagram, layout: Layout, edgeIds: Iterable<string>) {
+  const nodeById = new Map(d.nodes.map((n) => [n.id, n]));
+  const edgeById = new Map(d.edges.map((e) => [e.id, e]));
+  const cache = new Map<string, Record<Part, Point[][]>>();
+  const outline = (n: DiagramNode, part: Part) => {
+    let o = cache.get(n.id);
+    if (!o) {
+      const box = layout.nodes[n.id];
+      const lw = Math.max(0, ...nodeGeometry(n).lines.map((l) => textWidth(l, FONT_SIZE)));
+      const all = nodeOutline(n, box.w, box.h, lw, true);
+      o = { all, figure: iconish(n) ? nodeOutline(n, box.w, box.h, lw, false) : all };
+      cache.set(n.id, o);
+    }
+    return o[part];
+  };
+  const ends: EdgeEnd[] = [];
+  for (const id of edgeIds) {
+    const e = edgeById.get(id);
+    const route = layout.edges[id];
+    if (!e || !route || route.points.length < 2) continue;
+    const k = route.points.length;
+    const to = nodeById.get(e.to);
+    const from = nodeById.get(e.from);
+    if (to && layout.nodes[to.id]) ends.push({ route, node: to, other: e.from, endIdx: k - 1, nextIdx: k - 2 });
+    if (from && layout.nodes[from.id]) ends.push({ route, node: from, other: e.to, endIdx: 0, nextIdx: 1 });
+  }
+  /** Unit direction in which the line enters the node at this end, or undefined for a degenerate segment. */
+  const dir = (end: EdgeEnd) => {
+    const p = end.route.points[end.endIdx];
+    const q = end.route.points[end.nextIdx];
+    const len = Math.hypot(p.x - q.x, p.y - q.y);
+    return len < 1 ? undefined : { x: (p.x - q.x) / len, y: (p.y - q.y) / len };
+  };
+  // Lines arriving from below may stop at an icon's label; from the side or above they must reach the figure.
+  const partFor = (n: DiagramNode, u: Point): Part => (iconish(n) && u.y > -0.5 ? 'figure' : 'all');
+  const hit = (end: EdgeEnd, u: Point) => {
+    const box = layout.nodes[end.node.id];
+    const p = end.route.points[end.endIdx];
+    return rayToOutline(outline(end.node, partFor(end.node, u)), { x: p.x - box.x, y: p.y - box.y }, u, Math.hypot(box.w, box.h) + 1);
+  };
+
+  // 1. Slide orthogonal lines that pass beside an icon's or person's figure onto it.
+  const sides = new Map<string, { end: EdgeEnd; horizontal: boolean }[]>();
+  for (const end of ends) {
+    if (!iconish(end.node)) continue;
+    const u = dir(end);
+    if (!u) continue;
+    const horizontal = Math.abs(u.y) < 1e-6;
+    if (!horizontal && Math.abs(u.x) > 1e-6) continue;
+    // Lines from below stop at the label, which spans the node's width.
+    if (!horizontal && u.y < 0) continue;
+    const key = `${end.node.id}:${horizontal ? (u.x > 0 ? 'left' : 'right') : 'top'}`;
+    if (!sides.has(key)) sides.set(key, []);
+    sides.get(key)!.push({ end, horizontal });
+  }
+  for (const list of sides.values()) {
+    const { node } = list[0].end;
+    const box = layout.nodes[node.id];
+    const horizontal = list[0].horizontal;
+    const [lo, hi] = figureRange(node, box, horizontal);
+    const at = (end: EdgeEnd) => (horizontal ? end.route.points[end.endIdx].y : end.route.points[end.endIdx].x);
+    if (list.every(({ end }) => at(end) >= lo && at(end) <= hi && offNeck(node, box, horizontal, at(end)) === at(end))) continue;
+    // Where each line may go: onto the figure and, for a straight two-point line, still onto the node at its other end.
+    const items: { end: EdgeEnd; cur: number; lo: number; hi: number }[] = [];
+    for (const { end } of list) {
+      let [a, b] = [lo, hi];
+      if (end.route.points.length === 2) {
+        const o = layout.nodes[end.other] ?? layout.groups[end.other];
+        if (!o) continue;
+        const on = nodeById.get(end.other);
+        const [olo, ohi] = on && iconish(on) ? figureRange(on, o, horizontal) : horizontal ? [o.y + 6, o.y + o.h - 6] : [o.x + 6, o.x + o.w - 6];
+        [a, b] = [Math.max(a, olo), Math.min(b, ohi)];
+        if (a > b) continue;
+      }
+      items.push({ end, cur: at(end), lo: a, hi: b });
+    }
+    // Move each line as little as possible, keeping the order ELK gave them and some room between them.
+    items.sort((x, y) => x.cur - y.cur);
+    const gap = items.length > 1 ? Math.min(8, (hi - lo) / (items.length - 1)) : 0;
+    const v = items.map((it) => offNeck(node, box, horizontal, Math.min(it.hi, Math.max(it.lo, it.cur))));
+    for (let i = 1; i < v.length; i++) v[i] = Math.max(v[i], v[i - 1] + gap);
+    for (let i = v.length - 1; i >= 0; i--) v[i] = Math.min(v[i], items[i].hi, i + 1 < v.length ? v[i + 1] - gap : Infinity);
+    for (let i = 0; i < v.length; i++) v[i] = Math.max(v[i], items[i].lo);
+    items.forEach((it, i) => {
+      const { route } = it.end;
+      const delta = v[i] - it.cur;
+      if (Math.abs(delta) < 0.01 || v[i] > it.hi + 0.01) return;
+      const p = route.points[it.end.endIdx];
+      const q = route.points[it.end.nextIdx];
+      // Move a label that sits on this segment along with it.
+      const lab = route.label;
+      if (lab) {
+        const c = horizontal ? lab.y + lab.h / 2 : lab.x + lab.w / 2;
+        const along = horizontal ? lab.x + lab.w / 2 : lab.y + lab.h / 2;
+        const [a, b] = horizontal ? [Math.min(p.x, q.x), Math.max(p.x, q.x)] : [Math.min(p.y, q.y), Math.max(p.y, q.y)];
+        if (Math.abs(c - it.cur) < 1 && along >= a && along <= b) route.label = horizontal ? { ...lab, y: lab.y + delta } : { ...lab, x: lab.x + delta };
+      }
+      const set = (pt: Point) => (horizontal ? { ...pt, y: v[i] } : { ...pt, x: v[i] });
+      route.points[it.end.endIdx] = set(p);
+      route.points[it.end.nextIdx] = set(q);
+    });
+  }
+
+  // 2. Move every end along its last segment onto the drawn outline.
+  for (const end of ends) {
+    const u = dir(end);
+    if (!u) continue;
+    const t = hit(end, u);
+    if (!t) continue;
+    const p = end.route.points[end.endIdx];
+    end.route.points[end.endIdx] = { x: p.x + u.x * t, y: p.y + u.y * t };
+  }
 }
 
 /**
@@ -340,7 +497,9 @@ export function applyPinned(d: Diagram, layout: Layout, extra: Record<string, Po
     layout.groups[gid] = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
     moved.add(gid);
   }
-  for (const e of d.edges) if (moved.has(e.from) || moved.has(e.to)) layout.edges[e.id] = straightRoute(d, layout, e.id);
+  const rerouted = d.edges.filter((e) => moved.has(e.from) || moved.has(e.to)).map((e) => e.id);
+  for (const id of rerouted) layout.edges[id] = straightRoute(d, layout, id);
+  snapToOutlines(d, layout, rerouted);
   return layout;
 }
 
@@ -368,8 +527,14 @@ export function straightRoute(d: Diagram, layout: Layout, edgeId: string): EdgeR
       label: e.label ? labelBox(e.label, { x: x + 22, y: a.y - 22 }) : undefined,
     };
   }
-  const ca = { x: a.x + a.w / 2, y: a.y + a.h / 2 };
-  const cb = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+  // Aim at what is drawn: an icon's figure sits above its label, and a person's body below its head.
+  const anchor = (id: string, box: Box) => {
+    const n = d.nodes.find((x) => x.id === id);
+    const y = n?.shape === 'icon' ? ICON_FIGURE / 2 : n?.shape === 'person' ? 34 : box.h / 2;
+    return { x: box.x + box.w / 2, y: box.y + y };
+  };
+  const ca = anchor(e.from, a);
+  const cb = anchor(e.to, b);
   const p1 = clip(a, ca, cb);
   const p2 = clip(b, cb, ca);
   const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
@@ -482,9 +647,10 @@ function clip(box: Box, from: Point, to: Point): Point {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   if (dx === 0 && dy === 0) return from;
-  const hw = box.w / 2;
-  const hh = box.h / 2;
-  const t = Math.min(dx !== 0 ? hw / Math.abs(dx) : Infinity, dy !== 0 ? hh / Math.abs(dy) : Infinity);
+  const t = Math.min(
+    dx > 0 ? (box.x + box.w - from.x) / dx : dx < 0 ? (box.x - from.x) / dx : Infinity,
+    dy > 0 ? (box.y + box.h - from.y) / dy : dy < 0 ? (box.y - from.y) / dy : Infinity,
+  );
   return { x: from.x + dx * t, y: from.y + dy * t };
 }
 

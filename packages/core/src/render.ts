@@ -1,5 +1,5 @@
 import type { Box, Diagram, DiagramEdge, DiagramGroup, DiagramNode, IconResolver, Layout, Point } from './types.js';
-import { FONT_SIZE, ICON_SIZE, LINE_HEIGHT, edgeLabelSize, layoutBounds, nodeGeometry } from './layout.js';
+import { FONT_SIZE, ICON_SIZE, INLINE_ICON, INLINE_ICON_GAP, LINE_HEIGHT, edgeLabelSize, layoutBounds, nodeGeometry } from './layout.js';
 import { cssColor, paletteEntry, tint } from './colors.js';
 import { textWidth } from './measure.js';
 
@@ -361,12 +361,12 @@ function iconSvg(name: string, x: number, y: number, size: number, opts: RenderO
   return `<svg x="${r(x)}" y="${r(y)}" width="${size}" height="${size}" viewBox="0 0 ${data.width} ${data.height}" color="${color}">${body}</svg>`;
 }
 
-function textLines(lines: string[], cx: number, cy: number, color: string, weight = 500, size = FONT_SIZE): string {
+function textLines(lines: string[], x: number, cy: number, color: string, weight = 500, size = FONT_SIZE, anchor: 'middle' | 'start' = 'middle'): string {
   const y0 = cy - ((lines.length - 1) * LINE_HEIGHT) / 2;
   return lines
     .map(
       (l, i) =>
-        `<text x="${r(cx)}" y="${r(y0 + i * LINE_HEIGHT)}" font-size="${size}" font-weight="${weight}" fill="${color}" text-anchor="middle" dominant-baseline="central">${esc(l)}</text>`,
+        `<text x="${r(x)}" y="${r(y0 + i * LINE_HEIGHT)}" font-size="${size}" font-weight="${weight}" fill="${color}" text-anchor="${anchor}" dominant-baseline="central">${esc(l)}</text>`,
     )
     .join('');
 }
@@ -395,13 +395,20 @@ function renderNode(n: DiagramNode, box: Box, t: Theme, opts: RenderOptions): st
     let cy = h / 2;
     if (n.shape === 'cylinder') cy = h / 2 + Math.min(10, h / 6) / 2;
     if (n.shape === 'document') cy = h / 2 - 4;
+    // A cloud's body runs from the dip between its top bumps (a quarter down) to its flat bottom.
+    if (n.shape === 'cloud') cy = h * 0.55;
+    // A queue's right end shows its back cap: center content in the body in front of it.
+    const cx = n.shape === 'queue' ? (w - Math.min(12, w / 8)) / 2 : w / 2;
+    const weight = n.shape === 'text' ? 400 : 500;
     if (n.icon) {
+      // Icon and label are centered as a unit; the label is anchored at its start right after the icon,
+      // so a font wider than measured overflows to the right instead of overlapping the icon.
       const tw = Math.max(...lines.map((l) => textWidth(l, FONT_SIZE)), 0);
-      const total = 20 + 6 + tw;
-      const x0 = Math.max(10, (w - total) / 2);
-      s += iconSvg(n.icon, x0, cy - 10, 20, opts, n.id, c.stroke === t.nodeStroke ? t.text : c.stroke);
-      s += textLines(lines, Math.min(w - 10 - tw / 2, x0 + 26 + tw / 2), cy, c.text);
-    } else s += textLines(lines, w / 2, cy, c.text, n.shape === 'text' ? 400 : 500);
+      const total = INLINE_ICON + INLINE_ICON_GAP + tw;
+      const x0 = Math.max(8, cx - total / 2);
+      s += iconSvg(n.icon, x0, cy - INLINE_ICON / 2, INLINE_ICON, opts, n.id, c.stroke === t.nodeStroke ? t.text : c.stroke);
+      s += textLines(lines, x0 + INLINE_ICON + INLINE_ICON_GAP, cy, c.text, weight, FONT_SIZE, 'start');
+    } else s += textLines(lines, cx, cy, c.text, weight);
   }
   return s + '</g>';
 }
