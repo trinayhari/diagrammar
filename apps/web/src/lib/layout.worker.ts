@@ -11,10 +11,13 @@ scope.addEventListener('message', async (e: MessageEvent<{ __fd?: number; diagra
   e.stopImmediatePropagation();
   try {
     const layout = await layoutDiagram(e.data.diagram);
+    // Core loads ELK on the first layout, and ELK then installs its handler: take it off again.
+    scope.onmessage = null;
     scope.postMessage({ __fd: id, layout });
   } catch (err) {
     scope.postMessage({ __fd: id, error: (err as Error).message });
   }
 });
-// Keep ELK's own handler from answering (and confusing the main thread with) our messages.
+// Keep ELK's own handler from answering (and confusing the main thread with) our messages. ELK loads lazily
+// (on the first layout), so this is repeated after each layout; stopImmediatePropagation above covers the gap.
 scope.onmessage = null;
