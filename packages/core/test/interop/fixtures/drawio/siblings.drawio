@@ -1,0 +1,48 @@
+<mxfile host="app.diagrams.net">
+  <diagram id="p1" name="Shop">
+    <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <!-- Boxes drawn behind their members as siblings (AWS and most hand-drawn diagrams) -->
+        <mxCell id="vpc" value="VPC" style="points=[[0,0]];outlineConnect=0;html=1;whiteSpace=wrap;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_vpc;strokeColor=#248814;fillColor=none;verticalAlign=top;align=left;" vertex="1" parent="1">
+          <mxGeometry x="100" y="100" width="600" height="300" as="geometry"/>
+        </mxCell>
+        <mxCell id="subnet" value="Private subnet" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#E6F2F8;strokeColor=#147EBA;opacity=50;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="120" y="140" width="300" height="220" as="geometry"/>
+        </mxCell>
+        <!-- an outline drawn across columns: rows don't steal members from the solid box they cross -->
+        <mxCell id="row" value="Databases" style="fillColor=none;strokeColor=#5A6C86;dashed=1;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="110" y="280" width="580" height="100" as="geometry"/>
+        </mxCell>
+        <mxCell id="empty_az" value="" style="shape=mxgraph.aws4.groupCenter;grIcon=mxgraph.aws4.group_availability_zone;dashed=1;strokeColor=#147EBA;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="900" y="100" width="200" height="300" as="geometry"/>
+        </mxCell>
+        <mxCell id="web" value="Web" style="sketch=0;outlineConnect=0;fillColor=#D05C17;strokeColor=none;verticalLabelPosition=bottom;verticalAlign=top;html=1;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.ec2;" vertex="1" parent="1">
+          <mxGeometry x="160" y="180" width="48" height="48" as="geometry"/>
+        </mxCell>
+        <mxCell id="db" value="Orders DB" style="fillColor=#3334B9;strokeColor=none;fontColor=#3334B9;verticalLabelPosition=bottom;verticalAlign=top;html=1;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.database;" vertex="1" parent="1">
+          <mxGeometry x="160" y="300" width="48" height="48" as="geometry"/>
+        </mxCell>
+        <mxCell id="users" value="" style="fillColor=#232F3E;strokeColor=none;verticalLabelPosition=bottom;html=1;shape=mxgraph.aws4.users;" vertex="1" parent="1">
+          <mxGeometry x="10" y="180" width="48" height="48" as="geometry"/>
+        </mxCell>
+        <mxCell id="queue" value="Jobs" style="html=1;image;image=img/lib/azure2/integration/Service_Bus.svg;" vertex="1" parent="1">
+          <mxGeometry x="500" y="180" width="48" height="48" as="geometry"/>
+        </mxCell>
+        <mxCell id="frame" value="" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;dashed=1;" vertex="1" parent="1">
+          <mxGeometry x="1200" y="100" width="100" height="100" as="geometry"/>
+        </mxCell>
+        <object placeholders="1" c4Name="Billing" c4Type="Software System" label="&lt;b&gt;%c4Name%&lt;/b&gt;&lt;div&gt;[%c4Type%]&lt;/div&gt;&lt;br&gt;&lt;div&gt;%missing%&lt;/div&gt;" id="billing">
+          <mxCell style="rounded=1;whiteSpace=wrap;html=1;fillColor=#999999;fontColor=#ffffff;strokeColor=#8A8A8A;" vertex="1" parent="1">
+            <mxGeometry x="500" y="420" width="160" height="80" as="geometry"/>
+          </mxCell>
+        </object>
+        <mxCell id="e1" style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="1" source="users" target="web"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e2" style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="1" source="web" target="db"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e3" style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="1" source="web" target="queue"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e4" style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="1" source="queue" target="billing"><mxGeometry relative="1" as="geometry"/></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

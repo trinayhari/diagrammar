@@ -26,6 +26,19 @@ apps/web        @flowdraft/web    the editor (Vite + React + CodeMirror 6), serv
 - `SYNTAX_GUIDE` and `EXAMPLES` are the language docs agents read (also served over MCP).
 - Icons are resolved through an `IconResolver` (`name => {body, width, height}`) so core has no icon data.
 
+### Interop (`packages/core/src/interop/`, isomorphic)
+- Exports take a parsed `Diagram` (+ its `Layout` where positions matter) and return a string:
+  `exportDrawio(diagram, layout, {icons?})` (`.drawio` XML; groups are containers, icons embedded as SVG
+  data URIs when a resolver is given), `exportMermaid(diagram, {legacyShapes?, icons?})` (`flowchart` text),
+  `exportExcalidraw(diagram, layout, {icons?, frames?})` (`.excalidraw` JSON).
+- Imports return `{ source, warnings }` — formatted FlowDraft source (directives, top-level nodes, groups with
+  members, edges, `layout`) plus notes on what was approximated or skipped. Never throw on bad input.
+  `importMermaid(text)`, `importDot(text)`, `await importDrawio(xml, {page?, positions?})` (async: compressed
+  pages use `DecompressionStream`; draw.io positions become a `layout` block),
+  `importKubernetes(files | yaml)`, `importTerraform(files | hcl)`, `importDockerCompose(yaml)`, where
+  `files` is `{ path, content }[]`. Helm charts: feed `helm template` output to `importKubernetes`.
+- Importers only emit `logos:*` icons that exist in `@iconify-json/logos` (`knownImportIcons()` lists them).
+
 ## Workspace store (packages/cli)
 A workspace is a folder of `.fd` files (default `./diagrams`, `--dir` or `FLOWDRAFT_DIR`). Diagram
 names are paths without the extension (`payments/checkout`). Every write records a snapshot in

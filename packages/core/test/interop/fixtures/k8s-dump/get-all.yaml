@@ -1,0 +1,99 @@
+# Trimmed `kubectl get deploy,rs,pod,svc,cm -n shop -o yaml` output: a List with live objects
+# (ownerReferences, status) and a PrometheusRule-style ConfigMap whose data holds Go-template text.
+apiVersion: v1
+kind: List
+metadata:
+  resourceVersion: ""
+items:
+- apiVersion: apps/v1
+  kind: Deployment
+  metadata:
+    name: cart
+    namespace: shop
+    uid: 0b1c
+  spec:
+    replicas: 2
+    selector:
+      matchLabels: {app: cart}
+    template:
+      metadata:
+        labels: {app: cart}
+      spec:
+        containers:
+        - name: cart
+          image: ghcr.io/acme/cart:1.4
+          envFrom:
+          - configMapRef: {name: cart-alerts}
+  status:
+    availableReplicas: 2
+- apiVersion: apps/v1
+  kind: ReplicaSet
+  metadata:
+    name: cart-7d9f8
+    namespace: shop
+    labels: {app: cart, pod-template-hash: 7d9f8}
+    ownerReferences:
+    - {apiVersion: apps/v1, kind: Deployment, name: cart, uid: 0b1c, controller: true}
+  spec:
+    replicas: 2
+    selector:
+      matchLabels: {app: cart, pod-template-hash: 7d9f8}
+    template:
+      metadata:
+        labels: {app: cart, pod-template-hash: 7d9f8}
+      spec:
+        containers:
+        - {name: cart, image: ghcr.io/acme/cart:1.4}
+- apiVersion: v1
+  kind: Pod
+  metadata:
+    name: cart-7d9f8-abcde
+    namespace: shop
+    labels: {app: cart, pod-template-hash: 7d9f8}
+    ownerReferences:
+    - {apiVersion: apps/v1, kind: ReplicaSet, name: cart-7d9f8, controller: true}
+  spec:
+    containers:
+    - {name: cart, image: ghcr.io/acme/cart:1.4}
+  status: {phase: Running}
+- apiVersion: v1
+  kind: Pod
+  metadata:
+    name: cart-7d9f8-fghij
+    namespace: shop
+    labels: {app: cart, pod-template-hash: 7d9f8}
+    ownerReferences:
+    - {apiVersion: apps/v1, kind: ReplicaSet, name: cart-7d9f8, controller: true}
+  spec:
+    containers:
+    - {name: cart, image: ghcr.io/acme/cart:1.4}
+- apiVersion: v1
+  kind: Pod
+  metadata:
+    name: debug
+    namespace: shop
+    labels: {app: debug}
+  spec:
+    containers:
+    - {name: sh, image: busybox}
+- apiVersion: v1
+  kind: Service
+  metadata:
+    name: cart
+    namespace: shop
+  spec:
+    selector: {app: cart}
+    ports:
+    - {port: 80, targetPort: 8080}
+- apiVersion: v1
+  kind: ConfigMapList
+  items:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: cart-alerts
+      namespace: shop
+    data:
+      rule.yaml: |
+        summary: "Cart pod {{ $labels.pod }} is down"
+        description: '{{ printf "%.2f" $value }}% errors'

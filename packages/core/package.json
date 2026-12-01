@@ -21,9 +21,11 @@
     "gen-docs": "tsx scripts/gen-docs.mts"
   },
   "dependencies": {
-    "elkjs": "^0.12.2"
+    "elkjs": "^0.12.2",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@iconify-json/logos": "^1.2.21",
     "@types/node": "^26.6.11",
     "tsup": "^8.5.0",
     "tsx": "^4.23.15",

@@ -1,0 +1,9 @@
+%%{init: {"theme": "dark"}}%%
+flowchart BT
+    A["`**Bold** and _italic_
+    on two lines`"] --> B["Line one<br/>line two"]
+    B --> C["Entities #35; #9829; #amp; &lt;tag&gt;"]; C --> D
+    D --> end_node[End]
+    click A "https://example.com" "tooltip"
+    accTitle: Accessible title
+    1st[Starts with a digit] --> group[Reserved word]
