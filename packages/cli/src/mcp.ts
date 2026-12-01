@@ -39,6 +39,11 @@ export interface McpOptions {
    * home folder) and the workspace; paths are checked after following symlinks.
    */
   allowRead?: string[];
+  /**
+   * Extra folders export_diagram may write (--allow-write). Like reads, writes always may go to cwd (unless
+   * that's / or the home folder), the workspace and the --allow-read folders, after following symlinks.
+   */
+  allowWrite?: string[];
 }
 
 /** Longest side of images returned to agents: big enough to read labels, small enough for their context. */
@@ -214,13 +219,14 @@ async function realTarget(p: string): Promise<string> {
  * Where export_diagram may write. Arguments come from a model (and possibly a prompt injection), so the
  * file must carry an export extension that matches the format: it can only ever create or replace
  * .svg/.png/.drawio/.mmd/.excalidraw files, never a diagram's source, the history folder, a dotfile or a script,
- * and never through a symlink.
+ * and never through a symlink. With `roots` (MCP), the file must also land inside one of them, after following
+ * symlinks, and not in a hidden folder below it (.git, .ssh…); the CLI passes no roots.
  */
 export async function resolveExportTarget(
   path: string,
   format: ExportFormat | undefined,
   diagramName: string,
-  opts: { cwd: string; workspace: string },
+  opts: { cwd: string; workspace: string; roots?: string[] },
 ): Promise<{ target: string; format: ExportFormat; replaced: boolean } | { error: string }> {
   if (!path.trim()) return { error: 'Pass a path, e.g. "docs/architecture.svg" or "docs/" for a folder.' };
   let target = isAbsolute(path) ? path : resolve(opts.cwd, path);
@@ -245,6 +251,17 @@ export async function resolveExportTarget(
   const real = await realTarget(target);
   const internal = join(await realTarget(opts.workspace), '.flowdraft');
   if (isInside(real, internal)) return { error: `"${path}" is inside FlowDraft's own history folder (${internal}). Export somewhere else, e.g. "docs/".` };
+  if (opts.roots) {
+    const roots = await Promise.all(opts.roots.map(realTarget));
+    const root = roots.filter((r) => isInside(real, r)).sort((a, b) => b.length - a.length)[0];
+    if (!root) {
+      return {
+        error: `"${path}" is outside the folders this server may write (${opts.roots.join(', ')}). Export to a path inside ${opts.roots.length === 1 ? 'that folder' : 'one of them'}, e.g. "docs/${basename(target)}". To let the server write another folder, add --allow-write <folder> to its command (e.g. flowdraft mcp --allow-write ~/src/site/assets), or export from a shell with flowdraft export.`,
+      };
+    }
+    const hidden = relative(root, dirname(real)).split(sep).find((seg) => seg.startsWith('.'));
+    if (hidden) return { error: `"${path}" is in a hidden folder (${hidden}); export_diagram doesn't write there. Pick a visible folder such as "docs/", or add that folder itself with --allow-write.` };
+  }
   const existing = await lstat(target).catch(() => undefined);
   if (existing?.isSymbolicLink()) return { error: `"${path}" is a symbolic link; export_diagram won't write through links. Pick another file name.` };
   if (existing && !existing.isFile()) return { error: `"${path}" exists and isn't a regular file. Pick another file name.` };
@@ -400,6 +417,7 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
   const icons = opts.icons ?? defaultIcons();
   const cwd = opts.cwd ?? process.cwd();
   const readRoots = defaultReadRoots(cwd, store.dir, opts.allowRead);
+  const writeRoots = defaultReadRoots(cwd, store.dir, [...(opts.allowRead ?? []), ...(opts.allowWrite ?? [])]);
   const editorBase = () => {
     const u = typeof opts.editorUrl === 'function' ? opts.editorUrl() : opts.editorUrl;
     return u ? u.replace(/\/$/, '') : undefined;
@@ -819,7 +837,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
     'export_diagram',
     {
       title: 'Export a diagram to a file',
-      description: `Write a diagram to a file on disk as SVG, PNG, draw.io, Mermaid or Excalidraw, e.g. for docs or a README, or to open it in draw.io / excalidraw.com. path is relative to the working directory (${cwd}) or absolute; the format is taken from its extension (.svg .png .drawio .mmd .excalidraw) unless given; a folder path (ending in "/") gets "<name>.<ext>" (SVG unless format is given). Folders are created; an existing file of the same type is replaced. Only .svg, .png, .drawio, .mmd and .excalidraw files can be written. Example: {"name": "aws/serverless-api", "path": "docs/diagrams/serverless-api.svg"}`,
+      description: `Write a diagram to a file on disk as SVG, PNG, draw.io, Mermaid or Excalidraw, e.g. for docs or a README, or to open it in draw.io / excalidraw.com. path is relative to the working directory (${cwd}) or absolute; the format is taken from its extension (.svg .png .drawio .mmd .excalidraw) unless given; a folder path (ending in "/") gets "<name>.<ext>" (SVG unless format is given). Folders are created; an existing file of the same type is replaced. Only .svg, .png, .drawio, .mmd and .excalidraw files can be written, inside ${writeRoots.join(', ') || 'the workspace'} (not in hidden folders). Example: {"name": "aws/serverless-api", "path": "docs/diagrams/serverless-api.svg"}`,
       inputSchema: {
         name: diagramName,
         path: z.string().describe('Output file, e.g. "docs/architecture.png"'),
@@ -831,7 +849,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
     },
     safe(async ({ name, path, format, theme, scale }) => {
       const file = await store.read(name);
-      const resolved = await resolveExportTarget(path, format, file.name, { cwd, workspace: store.dir });
+      const resolved = await resolveExportTarget(path, format, file.name, { cwd, workspace: store.dir, roots: writeRoots });
       if ('error' in resolved) return fail(resolved.error);
       const { target, replaced } = resolved;
       format = resolved.format;

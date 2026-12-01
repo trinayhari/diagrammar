@@ -11,6 +11,13 @@ import {
   type Statement,
 } from './parser.js';
 import type { Attrs, Diagnostic, Point } from './types.js';
+import { closest } from './suggest.js';
+
+/** ` — did you mean "x"?` for a misspelled id, or ''. */
+function meant(id: string, known: string[]): string {
+  const c = closest(id, known);
+  return c ? ` — did you mean "${c}"?` : '';
+}
 
 // ---------------------------------------------------------------------------
 // Printing helpers
@@ -258,17 +265,25 @@ function patchAttrs(attrs: Attrs, patch: AttrPatch | undefined): Attrs {
   return out;
 }
 
+/** Like meant() for edge ids, also catching "a -> b" written with spaces and edges given the other way round. */
+function meantEdge(id: string, known: string[]): string {
+  const bare = id.replace(/\s+/g, '');
+  const [from, to] = bare.split('->');
+  for (const c of [bare, to !== undefined ? `${to}->${from}` : '']) if (c && c !== id && known.includes(c)) return ` — did you mean "${c}"?`;
+  return meant(bare, known);
+}
+
 function requireNode(doc: Doc, id: string) {
   if (!doc.hasNode(id)) {
     const known = doc.res.diagram.nodes.map((n) => n.id);
-    throw new EditError(`No node "${id}"`, known.length ? `Known nodes: ${known.slice(0, 40).join(', ')}` : 'The diagram has no nodes yet.');
+    throw new EditError(`No node "${id}"${meant(id, known)}`, known.length ? `Known nodes: ${known.slice(0, 40).join(', ')}` : 'The diagram has no nodes yet.');
   }
 }
 
 function requireGroup(doc: Doc, id: string) {
   if (!doc.hasGroup(id)) {
     const known = doc.res.diagram.groups.map((g) => g.id);
-    throw new EditError(`No group "${id}"`, known.length ? `Known groups: ${known.join(', ')}` : 'The diagram has no groups yet.');
+    throw new EditError(`No group "${id}"${meant(id, known)}`, known.length ? `Known groups: ${known.join(', ')}` : 'The diagram has no groups yet.');
   }
 }
 
@@ -358,8 +373,10 @@ export function applyEdit(source: string, op: EditOp): string {
     }
     case 'add_edge': {
       for (const id of [op.from, op.to])
-        if (!doc.hasNode(id) && !doc.hasGroup(id))
-          throw new EditError(`No node or group "${id}"`, `Add it first with add_node, or check the id. Known: ${[...doc.res.diagram.nodes.map((n) => n.id), ...doc.res.diagram.groups.map((g) => g.id)].slice(0, 40).join(', ')}`);
+        if (!doc.hasNode(id) && !doc.hasGroup(id)) {
+          const known = [...doc.res.diagram.nodes.map((n) => n.id), ...doc.res.diagram.groups.map((g) => g.id)];
+          throw new EditError(`No node or group "${id}"${meant(id, known)}`, `Add it first with add_node, or check the id. Known: ${known.slice(0, 40).join(', ')}`);
+        }
       const arrow = op.arrow ?? '->';
       doc.insertAt(doc.edgeInsertLine(), [printEdge([[op.from], [op.to]], [arrow], op.label, op.attrs ?? {})]);
       break;
@@ -369,7 +386,7 @@ export function applyEdit(source: string, op: EditOp): string {
       const occ = edgeOccurrences(doc.statements).find((o) => o.id === op.id);
       if (!occ) {
         const ids = edgeOccurrences(doc.statements).map((o) => o.id);
-        throw new EditError(`No edge "${op.id}"`, ids.length ? `Edge ids are "from->to": ${ids.slice(0, 40).join(', ')}` : 'The diagram has no edges.');
+        throw new EditError(`No edge "${op.id}"${meantEdge(op.id, ids)}`, ids.length ? `Edge ids are "from->to": ${ids.slice(0, 40).join(', ')}` : 'The diagram has no edges.');
       }
       if (op.op === 'remove_edge') {
         removeEdgeOccurrences(doc, [occ]);
@@ -472,7 +489,7 @@ export function applyEdit(source: string, op: EditOp): string {
         break;
       }
       if (op.key === 'direction' && !['right', 'down', 'left', 'up'].includes(value))
-        throw new EditError(`Unknown direction "${value}"`, 'Use one of: right, down, left, up.');
+        throw new EditError(`Unknown direction "${value}"${meant(value, ['right', 'down', 'left', 'up'])}`, 'Use one of: right, down, left, up.');
       const text = `${op.key} ${op.key === 'title' ? quote(value) : value}`;
       if (existing) doc.splice(existing.line, existing.line, [text]);
       else {
@@ -586,10 +603,16 @@ function setPositions(doc: Doc, positions: Record<string, Point>) {
   }
 }
 
-/** Set many pinned positions at once (used by the editor after a drag). */
+/**
+ * Set many pinned positions at once (used by the editor after a drag). Ids that aren't nodes (one an agent
+ * removed mid-drag, or a group) and non-finite positions are skipped, never thrown on; with nothing left to
+ * pin, the source comes back unchanged.
+ */
 export function setNodePositions(source: string, positions: Record<string, Point>): string {
   const doc = new Doc(source);
-  for (const id of Object.keys(positions)) requireNode(doc, id);
-  setPositions(doc, positions);
+  const known: Record<string, Point> = {};
+  for (const [id, p] of Object.entries(positions)) if (doc.hasNode(id) && Number.isFinite(p?.x) && Number.isFinite(p?.y)) known[id] = p;
+  if (!Object.keys(known).length) return source;
+  setPositions(doc, known);
   return trimTrailingBlank(doc.text());
 }

@@ -300,4 +300,24 @@ describe('flowdraft import / export', () => {
     expect((exp.content[0] as { text: string }).text).toMatch(/Wrote EXCALIDRAW of "cluster" to out\/cluster\.excalidraw/);
     expect(JSON.parse(await readFile(join(dir, 'out', 'cluster.excalidraw'), 'utf8')).type).toBe('excalidraw');
   });
+
+  it('export_diagram writes outside cwd only into --allow-write folders', async () => {
+    const elsewhere = await tempDir();
+    const allowed = await tempDir();
+    try {
+      const { client } = await connect(['mcp', '--dir', 'mcp-write', '--no-editor', '--allow-write', allowed.dir], dir);
+      clients.push(client);
+      await client.callTool({ name: 'create_diagram', arguments: { name: 'w', source: 'a -> b\n' } });
+      const refused = (await client.callTool({ name: 'export_diagram', arguments: { name: 'w', path: join(elsewhere.dir, 'w.svg') } })) as CallToolResult;
+      expect(refused.isError).toBe(true);
+      expect((refused.content[0] as { text: string }).text).toContain(allowed.dir);
+      expect(existsSync(join(elsewhere.dir, 'w.svg'))).toBe(false);
+      const ok = (await client.callTool({ name: 'export_diagram', arguments: { name: 'w', path: join(allowed.dir, 'w.svg') } })) as CallToolResult;
+      expect(ok.isError).toBeFalsy();
+      expect(existsSync(join(allowed.dir, 'w.svg'))).toBe(true);
+    } finally {
+      await elsewhere.cleanup();
+      await allowed.cleanup();
+    }
+  });
 });

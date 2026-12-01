@@ -17,10 +17,12 @@ apps/web        @flowdraft/web    the editor (Vite + React + CodeMirror 6), serv
 - `applyEdit(source, op)` / `applyEdits(source, ops)` — structured, comment- and format-preserving edits
   (`add_node`, `update_node`, `remove_node`, `rename_node`, `add_edge`, `update_edge`, `remove_edge`,
   `add_group`, `update_group`, `remove_group`, `set`, `move`, `unpin`). Throw `EditError(message, hint)`.
-- `setNodePositions(source, {id: {x, y}})` — pins positions in the `layout { }` block (used on drag).
+- `setNodePositions(source, {id: {x, y}})` — pins positions in the `layout { }` block (used on drag). Ids that
+  aren't nodes (say one an agent just removed) are skipped, never thrown on.
 - `layoutDiagram(diagram)` (async, ELK layered; ELK is loaded with a dynamic `import()` on first use, so bundles that
   never lay out, such as the editor's main thread, don't include it) → `Layout` with absolute boxes for nodes and groups and
-  polyline routes for edges; pinned nodes override ELK and their edges are re-routed.
+  polyline routes for edges; pinned nodes override ELK and their edges are re-routed. `width`/`height` cover what
+  is drawn, pins included (`applyPinned` updates them); take the origin from `layoutBounds(layout)`.
 - `renderSvg(diagram, layout, {icons, theme})` → SVG string. Every node/edge/group is a `<g>` with
   `data-fd-kind` (`node` | `edge` | `group`) and `data-fd-id`; hit areas carry `data-fd-hit`.
 - `render(source, opts)` does all three; `describe(diagram)` gives an agent-friendly summary.
@@ -31,7 +33,8 @@ apps/web        @flowdraft/web    the editor (Vite + React + CodeMirror 6), serv
 - Exports take a parsed `Diagram` (+ its `Layout` where positions matter) and return a string:
   `exportDrawio(diagram, layout, {icons?})` (`.drawio` XML; groups are containers, icons embedded as SVG
   data URIs when a resolver is given), `exportMermaid(diagram, {legacyShapes?, icons?})` (`flowchart` text),
-  `exportExcalidraw(diagram, layout, {icons?, frames?})` (`.excalidraw` JSON).
+  `exportExcalidraw(diagram, layout, {icons?, frames?})` (`.excalidraw` JSON; with a resolver, icon nodes become images and
+  shaped nodes get a small icon beside their label, grouped with the shape).
 - Imports return `{ source, warnings }` — formatted FlowDraft source (directives, top-level nodes, groups with
   members, edges, `layout`) plus notes on what was approximated or skipped. Never throw on bad input.
   `importMermaid(text)`, `importDot(text)`, `await importDrawio(xml, {page?, positions?})` (async: compressed
@@ -51,6 +54,17 @@ History snapshots are `.flowdraft/history/<name>/<timestamp>-<author>.fd` (e.g.
 (author `user` or `external`) update one snapshot per 30 s; every agent save is its own snapshot; at
 most 200 are kept per diagram. Deleting a diagram keeps its history, so restoring an entry brings it back.
 
+### Deleting and restoring
+Deleting (`DELETE /api/diagrams/:name`, `delete_diagram`, the editor's delete) removes only the `.fd` file. Its history
+folder stays, and its newest entry is the source that was deleted (a change made on disk that wasn't recorded yet is
+snapshotted, as `external`, before the file goes). Listing no longer shows the name, but history still answers for it:
+- MCP: `delete_diagram`'s result names the entry to restore; `diagram_history {name}` lists the entries and
+  `restore_version {name, id}` writes one back, recreating the diagram (author `agent`).
+- HTTP: `GET /api/diagrams/:name/history` and `GET /api/diagrams/:name/history/:id` work after the delete, and
+  `PUT /api/diagrams/:name {source}` (no `baseVersion`) creates the diagram again, recorded as a new snapshot.
+- Events: the delete is an SSE `delete` `{ name }`; bringing it back is a `change` like any other write.
+Renaming moves the history along with the file. Snapshots are only ever dropped by the 200-per-diagram limit.
+
 ## HTTP API (served by `flowdraft serve`, default port 5178)
 All JSON unless noted. `version` is an opaque string (content hash) used for optimistic concurrency.
 Diagram names contain `/`; send them raw (`/api/diagrams/payments/checkout`) or as one encoded segment
@@ -63,12 +77,12 @@ route, so the editor should encode names with `encodeURIComponent`.
 | `GET /api/diagrams/:name` | | `{ name, source, version, updatedAt, lastAuthor? }` (404 if missing) |
 | `PUT /api/diagrams/:name` | `{ source, baseVersion?, author? }` | `{ name, version, updatedAt }` (creates when missing); 409 `{ error, current: {source, version} }` when `baseVersion` is stale |
 | `POST /api/diagrams` | `{ name?, source?, template? }` | 201 `{ name, version, updatedAt }` (no source: read it back when it came from a template or the starter); 409 if it exists. No name: `untitled`, `untitled-2`… (or the template's name) |
-| `DELETE /api/diagrams/:name` | | `{ ok: true }` |
+| `DELETE /api/diagrams/:name` | | `{ ok: true }`; history is kept, so it can be restored (see Deleting and restoring) |
 | `POST /api/diagrams/:name/rename` | `{ newName }` | `{ name }` |
 | `GET /api/diagrams/:name/history` | | `{ entries: [{ id, at, author, summary }] }` |
 | `GET /api/diagrams/:name/history/:id` | | `{ source }` |
 | `GET /api/diagrams/:name/export.(svg\|png\|drawio\|mermaid\|excalidraw)` | `?theme=` `?scale=` `?download=0` | file download (`download=0` drops `Content-Disposition`, for `<img>`); files are named `<name>.svg`, `.png`, `.drawio`, `.mmd`, `.excalidraw` |
-| `POST /api/import` | `{ from, source, name?, title?, direction?, overwrite?, author? }` | 201 `{ name, version, updatedAt, warnings, errors }` — converts `source` (text) with core's importer and creates the diagram (author default `user`). `from`: `mermaid`, `dot`, `drawio`, `kubernetes` (`k8s`), `terraform` (`tf`), `compose`; `helm` is refused (send `helm template` output as `kubernetes`). No name: `imported-<from>`, `-2`…; 409 if it exists unless `overwrite`; 400 `empty_import` (with `warnings`) when nothing could be drawn; `source` ≤ 5 MB. `warnings` are the importer's notes, `errors` counts parse errors in the result (normally 0) |
+| `POST /api/import` | `{ from, source, name?, title?, direction?, overwrite?, author?, rbac?, foldServices?, keepGlue? }` | 201 `{ name, version, updatedAt, warnings, errors }` — converts `source` (text) with core's importer and creates the diagram (author default `user`). `from`: `mermaid`, `dot`, `drawio`, `kubernetes` (`k8s`), `terraform` (`tf`), `compose`; `helm` is refused (send `helm template` output as `kubernetes`). No name: `imported-<from>`, `-2`…; 409 if it exists unless `overwrite`; 400 `empty_import` (with `warnings`) when nothing could be drawn; `source` ≤ 5 MB. `warnings` are the importer's notes, `errors` counts parse errors in the result (normally 0). `rbac` and `foldServices` (kubernetes) and `keepGlue` (terraform) are booleans that work as in `import_diagram`; given for another format, 400 |
 | `POST /api/render.(svg\|png)` | `{ source, theme?, scale? }` | image (for previews of unsaved source); `X-Flowdraft-Errors` header counts errors |
 | `GET /api/icons/search?q=&limit=` | | `{ icons: [{ name, set }] }`, `name` being the full `prefix:name` (`logos:aws-lambda`), `set` its prefix |
 | `GET /api/icons/sets` | | `{ sets: [{ prefix, name, total, license, description }] }` |
@@ -79,7 +93,9 @@ route, so the editor should encode names with `encodeURIComponent`.
 
 `author` is `"user"`, `"agent"` or `"external"` (a change seen on disk; when another FlowDraft process
 on the same folder made it, its snapshot's author is used instead). The editor shows who changed what.
-Errors are `{ error, hint, code }` with a 4xx/5xx status (`invalid_name`, `not_found`, `exists`, `conflict`,
+Request bodies are capped before they're buffered: 2 MB on every `/api/*` route that reads one (diagram writes, create,
+rename, render previews; a diagram's source is at most about 1 MB), 10 MB on `POST /api/import` and `POST /mcp`; over the cap
+is 413 `too_large` with a hint. Errors are `{ error, hint, code }` with a 4xx/5xx status (`invalid_name`, `not_found`, `exists`, `conflict`,
 `not_implemented`, …). The server only answers loopback host names (DNS-rebinding protection; `--host`
 adds one) and refuses writes whose `Origin` isn't on localhost; CORS allows any localhost origin, so a
 Vite dev server can call the API directly. Other `GET`s serve the built editor, with `index.html` for `/`
@@ -95,7 +111,10 @@ editor when that one stops; a different folder moves to the next port). It watch
 Results that change a diagram carry diagnostics with line numbers and hints, a `describe()` summary, the
 editor link and a PNG (longest side ≤ 1568 px). `export_diagram` only writes files with an export
 extension matching the format (`.svg`, `.png`, `.drawio`, `.mmd`, `.excalidraw`; none given → the format's is added), never
-through a symlink or into `.flowdraft/`, so a model's arguments can't overwrite sources or other files.
+through a symlink or into `.flowdraft/`, so a model's arguments can't overwrite sources or other files. The file must also land,
+after symlinks, inside the folders `import_diagram` may read (the server's cwd unless it's `/` or the home folder, the workspace,
+`--allow-read` folders) or a `--allow-write <dir>` / `$FLOWDRAFT_ALLOW_WRITE` folder, and not in a hidden folder below one
+(`.git`, `.ssh`…); anything else is refused with the allowed folders listed. The CLI's `flowdraft export` is not restricted.
 
 `import_diagram {from, source? | path?, name?, overwrite?, title?, direction?, rbac?, foldServices?, keepGlue?, values?, valuesYaml?,
 releaseName?, namespace?}` converts with core's importers and saves like `create_diagram` (author `agent`; its result adds the

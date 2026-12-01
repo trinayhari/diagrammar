@@ -167,6 +167,20 @@ describe('history', () => {
     await store.restore('gone', entry.id);
     expect((await store.read('gone')).source).toBe('a -> b');
   });
+
+  it('records a change made on disk before deleting, so nothing is lost', async () => {
+    await store.write('gone2', 'a -> b', { author: 'agent' });
+    // edited in a text editor while nothing watched the folder
+    await writeFile(store.pathOf('gone2'), 'a -> b -> c\n');
+    await store.delete('gone2');
+    const entries = await store.history('gone2');
+    expect(entries.map((e) => e.author)).toEqual(['external', 'agent']);
+    await store.restore('gone2', entries[0].id);
+    expect((await store.read('gone2')).source).toBe('a -> b -> c\n');
+    // restoring the newest entry and deleting again adds nothing: history already ends with that source
+    await store.delete('gone2');
+    expect(await store.history('gone2')).toHaveLength(2);
+  });
 });
 
 describe('summarizeChange', () => {

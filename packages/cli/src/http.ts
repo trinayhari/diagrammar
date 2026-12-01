@@ -28,6 +28,8 @@ export interface AppOptions {
   cwd?: string;
   /** Extra folders MCP's import_diagram may read (see McpOptions.allowRead). */
   allowRead?: string[];
+  /** Extra folders MCP's export_diagram may write (see McpOptions.allowWrite). */
+  allowWrite?: string[];
   /**
    * Host names allowed in requests, against DNS rebinding. Loopback names are always allowed;
    * pass "*" to allow any (when serving on 0.0.0.0 on purpose).
@@ -44,6 +46,11 @@ start: Start [shape: stadium]
 step: Next step
 start -> step
 `;
+
+/** Largest request body for /api/* routes other than import (diagram writes, renames, render previews). */
+export const API_BODY_MAX = 2 * 1024 * 1024;
+/** Largest body for POST /api/import and /mcp: 5 MB of source, JSON-escaped. */
+export const IMPORT_BODY_MAX = 2 * IMPORT_LIMITS.maxFileBytes + 64 * 1024;
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
@@ -133,6 +140,16 @@ export function createApp(opts: AppOptions): Hono {
     }),
   );
 
+  // Body limits, checked before a body is buffered or parsed (413 with a hint). Diagram sources are small: a
+  // 1 MB .fd file is tens of thousands of nodes, far past what renders usefully. Imports take source of up to
+  // 5 MB (JSON escaping can double it), and so does MCP over HTTP (import_diagram's inline source).
+  const tooLarge = (max: number, hint: string) =>
+    bodyLimit({ maxSize: max, onError: (c) => c.json({ error: `Request body is over ${max >> 20} MB`, hint, code: 'too_large' }, 413) });
+  const importLimit = tooLarge(IMPORT_BODY_MAX, `Send source of at most ${IMPORT_LIMITS.maxFileBytes >> 20} MB.`);
+  const apiLimit = tooLarge(API_BODY_MAX, 'Diagram sources are at most about 1 MB; split a bigger diagram into several.');
+  app.use('/api/*', (c, next) => (new URL(c.req.url).pathname === '/api/import' ? importLimit(c, next) : apiLimit(c, next)));
+  app.use('/mcp', tooLarge(IMPORT_BODY_MAX, `Keep tool arguments under ${IMPORT_BODY_MAX >> 20} MB: import_diagram takes source of at most ${IMPORT_LIMITS.maxFileBytes >> 20} MB, or pass a path.`));
+
   const json = async <T>(c: Context): Promise<T> => {
     const text = await c.req.text();
     if (!text.trim()) return {} as T;
@@ -175,17 +192,19 @@ export function createApp(opts: AppOptions): Hono {
   });
 
   // --- import ------------------------------------------------------------------
-  // Refuse big bodies while they stream in, before they're buffered: JSON escaping can double the source.
-  const importBodyMax = 2 * IMPORT_LIMITS.maxFileBytes + 64 * 1024;
-  app.use(
-    '/api/import',
-    bodyLimit({
-      maxSize: importBodyMax,
-      onError: (c) => c.json({ error: `Request body is over ${importBodyMax >> 20} MB`, hint: `Send source of at most ${IMPORT_LIMITS.maxFileBytes >> 20} MB.`, code: 'too_large' }, 413),
-    }),
-  );
   app.post('/api/import', async (c) => {
-    const body = await json<{ from?: unknown; source?: unknown; name?: unknown; title?: unknown; direction?: unknown; overwrite?: unknown; author?: unknown }>(c);
+    const body = await json<{
+      from?: unknown;
+      source?: unknown;
+      name?: unknown;
+      title?: unknown;
+      direction?: unknown;
+      overwrite?: unknown;
+      author?: unknown;
+      rbac?: unknown;
+      foldServices?: unknown;
+      keepGlue?: unknown;
+    }>(c);
     const fromText = requireString(body.from, 'from');
     const from = parseImportFormat(fromText);
     if (!from) throw new FlowdraftError(`Unknown import format "${fromText}"`, `Use one of: ${IMPORT_FORMATS.filter((f) => f !== 'helm').join(', ')}.`);
@@ -197,7 +216,17 @@ export function createApp(opts: AppOptions): Hono {
       throw new FlowdraftError(`source is over ${IMPORT_LIMITS.maxFileBytes / 1024 / 1024} MB`, 'Import a smaller file.', 400, 'too_large');
     }
     const direction = typeof body.direction === 'string' && ['right', 'down', 'left', 'up'].includes(body.direction) ? (body.direction as Direction) : undefined;
-    const result = await convertImport(from, { text: source }, { title: typeof body.title === 'string' ? body.title : undefined, direction });
+    const flag = (key: 'rbac' | 'foldServices' | 'keepGlue', formats: string[]) => {
+      const v = body[key];
+      if (v === undefined || v === false) return false;
+      if (v !== true) throw new FlowdraftError(`"${key}" must be true or false`, `Send {"${key}": true}.`);
+      if (!formats.includes(from)) throw new FlowdraftError(`${key} is for from: ${formats.map((f) => `"${f}"`).join(' or ')}; from is "${from}"`, `Drop ${key}, or import ${formats[0]} input.`);
+      return true;
+    };
+    const rbac = flag('rbac', ['kubernetes']);
+    const foldServices = flag('foldServices', ['kubernetes']);
+    const keepGlue = flag('keepGlue', ['terraform']);
+    const result = await convertImport(from, { text: source }, { title: typeof body.title === 'string' ? body.title : undefined, direction, rbac, foldServices, keepGlue });
     if (isEmptyImport(result)) {
       return c.json({ error: 'Nothing to import: the input has nothing to draw', hint: `Check that it is ${from} input.${result.warnings.length ? ` ${result.warnings.join(' ')}` : ''}`, code: 'empty_import', warnings: result.warnings }, 400);
     }
@@ -370,7 +399,7 @@ export function createApp(opts: AppOptions): Hono {
     }
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     const base = baseUrlFor(c);
-    const server = createMcpServer(store, { editorUrl: base, icons, cwd: opts.cwd, allowRead: opts.allowRead });
+    const server = createMcpServer(store, { editorUrl: base, icons, cwd: opts.cwd, allowRead: opts.allowRead, allowWrite: opts.allowWrite });
     try {
       await server.connect(transport);
       return await transport.handleRequest(c.req.raw);

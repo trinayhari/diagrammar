@@ -121,6 +121,43 @@ describe('exportExcalidraw', () => {
     expect(noIcons.nodeEl('fn').type).toBe('rectangle');
   });
 
+  it('embeds inline icons for shaped nodes too, grouped with the shape and a label beside the icon', async () => {
+    const d = parse('api: Payments API [shape: rounded, icon: logos:aws-lambda]\ndb: Orders [shape: cylinder, icon: logos:aws-lambda, color: green]\nnote: Docs [shape: text, icon: logos:aws-lambda]\napi -> db\nnote -> api').diagram;
+    const layout = await layoutDiagram(d);
+    const json = JSON.parse(exportExcalidraw(d, layout, { icons }));
+    const els: El[] = json.elements;
+    const find = (prefix: string) => els.find((e) => e.id.startsWith(prefix))!;
+    for (const id of ['api', 'db']) {
+      const shape = find(`node-${id}-`);
+      const img = find(`icon-${id}-`);
+      const label = find(`label-${id}-`);
+      expect(shape.type).toBe('rectangle');
+      expect(img).toMatchObject({ type: 'image', width: 20, height: 20, status: 'saved' });
+      expect(json.files[img.fileId].dataURL).toMatch(/^data:image\/svg\+xml;base64,/);
+      // grouped, so they move together; the label is free text to the right of the icon, inside the box
+      expect(img.groupIds).toEqual(shape.groupIds);
+      expect(label.groupIds).toEqual(shape.groupIds);
+      expect(label.containerId).toBe(null);
+      expect(label.x).toBeGreaterThanOrEqual(img.x + img.width);
+      expect(img.x).toBeGreaterThan(shape.x);
+      expect(label.x + label.width).toBeLessThanOrEqual(shape.x + shape.width + 1);
+      expect(img.y + img.height / 2).toBeCloseTo(shape.y + shape.height / 2, 0);
+      expect(els.indexOf(img)).toBeGreaterThan(els.indexOf(shape));
+    }
+    // differently colored icons are separate files (the SVG is tinted with the node's color)
+    expect(find('icon-api-').fileId).not.toBe(find('icon-db-').fileId);
+    // a text node with an icon: the icon beside its text, which arrows still bind to
+    const note = find('node-note-');
+    expect(note.type).toBe('text');
+    expect(find('icon-note-').groupIds).toEqual(note.groupIds);
+    const arrow = els.find((e) => e.type === 'arrow' && e.startBinding?.elementId === note.id);
+    expect(arrow).toBeTruthy();
+    // without a resolver, shaped nodes keep their bound label and no image
+    const plain: El[] = JSON.parse(exportExcalidraw(d, layout, {})).elements;
+    expect(plain.some((e) => e.type === 'image')).toBe(false);
+    expect(plain.find((e) => e.id.startsWith('label-api-'))!.containerId).toMatch(/^node-api-/);
+  });
+
   it('can use frames for top-level groups', async () => {
     const { els } = await scene({ frames: true });
     const frame = els.find((e) => e.type === 'frame')!;

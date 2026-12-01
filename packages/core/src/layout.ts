@@ -519,8 +519,15 @@ export function applyPinned(d: Diagram, layout: Layout, extra: Record<string, Po
   const rerouted = d.edges.filter((e) => moved.has(e.from) || moved.has(e.to)).map((e) => e.id);
   for (const id of rerouted) layout.edges[id] = straightRoute(d, layout, id);
   snapToOutlines(d, layout, rerouted);
+  // Pins can move nodes past ELK's canvas (or shrink it): keep width/height in step with what is drawn.
+  const bounds = layoutBounds(layout);
+  layout.width = bounds.w + 2 * ROOT_MARGIN;
+  layout.height = bounds.h + 2 * ROOT_MARGIN;
   return layout;
 }
+
+/** The margin ELK leaves around the drawing (the root graph's elk.padding). */
+const ROOT_MARGIN = 12;
 
 function boxOf(layout: Layout, id: string): Box | undefined {
   return layout.nodes[id] ?? layout.groups[id];

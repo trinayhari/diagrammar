@@ -345,7 +345,10 @@ async function inflatePage(data: string): Promise<string> {
   const bytes = base64DecodeBytes(data);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const DS = (globalThis as any).DecompressionStream;
-  const ds = new DS('deflate-raw') as { writable: WritableStream<Uint8Array>; readable: ReadableStream<Uint8Array> };
+  const ds = new DS('deflate-raw') as {
+    writable: { getWriter(): { write(chunk: Uint8Array): Promise<void>; close(): Promise<void> } };
+    readable: { getReader(): { read(): Promise<{ done: true; value?: undefined } | { done: false; value: Uint8Array }>; cancel(reason?: unknown): Promise<void> } };
+  };
   const writer = ds.writable.getWriter();
   writer.write(bytes).catch(() => {});
   writer.close().catch(() => {});
