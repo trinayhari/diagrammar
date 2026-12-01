@@ -354,8 +354,26 @@ export function parseStatements(source: string): { statements: Statement[]; diag
       c.ws();
       if (c.eat(':')) label = c.label('[{');
       c.ws();
-      if (c.peek('[')) attrs = c.attrs();
+      const attrsAt = c.peek('[') ? c.pos : -1;
+      if (attrsAt >= 0) attrs = c.attrs();
       if (!c.eol()) {
+        const restAt = c.pos;
+        const col = c.col;
+        const op = attrsAt >= 0 ? c.arrow() : null;
+        if (op) {
+          // `user [shape: person] -> api`: attributes in the middle of a line that goes on as an edge.
+          const head = text.slice(0, restAt).trim();
+          const rest = text.slice(restAt).trim();
+          const attrText = text.slice(attrsAt, restAt).trim();
+          const single = ops.length === 0 && refs[0].length === 1;
+          throw new ParseError(
+            `Attributes before "${op}"`,
+            col,
+            single
+              ? `Attributes go at the end of an edge line; declare the node on its own line: ${head}, then write the edge: ${refs[0][0]} ${rest}`
+              : `Attributes go at the end of an edge line, e.g. ${text.slice(0, attrsAt).trim()} ${rest} ${attrText}`,
+          );
+        }
         if (c.peek('{'))
           throw new ParseError('Unexpected "{"', c.col, 'Use square brackets for attributes, e.g. api: API [shape: rounded]; use "group id {" for groups.');
         throw new ParseError(`Unexpected "${c.rest()}"`, c.col, 'Quote labels that contain "[" or other special characters.');
