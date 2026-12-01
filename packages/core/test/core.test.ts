@@ -215,3 +215,24 @@ describe('docs', () => {
     expect(readFileSync(new URL('../../../docs/SYNTAX.md', import.meta.url), 'utf8')).toBe(SYNTAX_GUIDE);
   });
 });
+
+describe('layout quality', () => {
+  it('keeps the written flow order when there are loops', async () => {
+    const { backEdges, parse: p, layoutDiagram } = await import('../src/index.js');
+    const d = p('direction down\nstart -> ci -> ok\nok -> fix: no\nfix -> ci: retry\nok -> done').diagram;
+    expect([...backEdges(d)]).toEqual(['fix->ci']);
+    const l = await layoutDiagram(d);
+    expect(l.nodes.start.y).toBeLessThan(l.nodes.ci.y);
+    expect(l.nodes.ci.y).toBeLessThan(l.nodes.ok.y);
+    // the reversed edge still runs from fix to ci
+    const pts = l.edges['fix->ci'].points;
+    expect(pts[0].y).toBeGreaterThan(pts[pts.length - 1].y);
+  });
+
+  it('puts edge labels on the line', async () => {
+    const r = await render('a -> b: hello');
+    const lab = r.layout.edges['a->b'].label!;
+    const pts = r.layout.edges['a->b'].points;
+    expect(Math.abs(lab.y + lab.h / 2 - pts[0].y)).toBeLessThan(1);
+  });
+});

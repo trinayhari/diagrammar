@@ -18,7 +18,8 @@ export interface NodeGeometry {
 export function nodeGeometry(n: DiagramNode): NodeGeometry {
   const maxW = n.width ? Math.max(40, n.width - 24) : n.shape === 'icon' || n.shape === 'person' ? 140 : LABEL_MAX;
   const lines = n.label ? wrapText(n.label, FONT_SIZE, maxW) : [];
-  const tw = Math.max(0, ...lines.map((l) => textWidth(l, FONT_SIZE)));
+  const iconW = n.icon && n.shape !== 'icon' && n.shape !== 'text' && n.shape !== 'person' ? 26 : 0;
+  const tw = Math.max(0, ...lines.map((l) => textWidth(l, FONT_SIZE))) + iconW;
   const th = lines.length * LINE_HEIGHT;
   let w: number;
   let h: number;
@@ -77,8 +78,7 @@ export function nodeGeometry(n: DiagramNode): NodeGeometry {
       h = Math.max(40, th + 18);
       break;
     default: {
-      const iconW = n.icon ? 26 : 0;
-      w = Math.max(96, tw + 32 + iconW);
+      w = Math.max(96, tw + 32);
       h = Math.max(44, th + 22);
     }
   }
@@ -128,6 +128,7 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
     return [...groups, ...own];
   };
 
+  const reversed = backEdges(d);
   const graph: ElkNode = {
     id: '__root',
     layoutOptions: {
@@ -150,8 +151,8 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
     children: build(null),
     edges: d.edges.map((e) => ({
       id: e.id,
-      sources: [e.from],
-      targets: [e.to],
+      sources: [reversed.has(e.id) ? e.to : e.from],
+      targets: [reversed.has(e.id) ? e.from : e.to],
       labels: e.label ? [{ text: e.label, ...sizeOf(e.label) }] : [],
     })),
   };
@@ -186,10 +187,11 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
       const sec = e.sections?.[0];
       if (!sec) continue;
       const pts: Point[] = [sec.startPoint, ...(sec.bendPoints ?? []), sec.endPoint].map((p: Point) => ({ x: p.x + off.x, y: p.y + off.y }));
+      if (reversed.has(e.id)) pts.reverse();
       const lab = e.labels?.[0];
       edges[e.id] = {
         points: pts,
-        label: lab ? { x: off.x + lab.x, y: off.y + lab.y, w: lab.width, h: lab.height } : undefined,
+        label: lab ? onLine(pts, lab.width, lab.height) : undefined,
       };
     }
     for (const c of n.children ?? []) collectEdges(c);
@@ -201,6 +203,48 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
   for (const e of d.edges) if (!layout.edges[e.id]) layout.edges[e.id] = straightRoute(d, layout, e.id);
   applyPinned(d, layout);
   return layout;
+}
+
+/**
+ * Edges that close a cycle, found by a depth-first search that starts from source nodes in declaration
+ * order. ELK lays these out reversed, so the flow reads in the order the author wrote it (retry loops point
+ * back up instead of turning the whole chart upside down).
+ */
+export function backEdges(d: Diagram): Set<string> {
+  const ids = [...d.nodes.map((n) => n.id), ...d.groups.map((g) => g.id)];
+  const out = new Map<string, { id: string; to: string }[]>();
+  const indeg = new Map<string, number>(ids.map((id) => [id, 0]));
+  for (const e of d.edges) {
+    if (e.from === e.to) continue;
+    if (!out.has(e.from)) out.set(e.from, []);
+    out.get(e.from)!.push({ id: e.id, to: e.to });
+    indeg.set(e.to, (indeg.get(e.to) ?? 0) + 1);
+  }
+  const state = new Map<string, 1 | 2>(); // 1 = on stack, 2 = done
+  const back = new Set<string>();
+  const visit = (start: string) => {
+    const stack: { id: string; i: number }[] = [{ id: start, i: 0 }];
+    state.set(start, 1);
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      const edges = out.get(top.id) ?? [];
+      if (top.i >= edges.length) {
+        state.set(top.id, 2);
+        stack.pop();
+        continue;
+      }
+      const e = edges[top.i++];
+      const st = state.get(e.to);
+      if (st === 1) back.add(e.id);
+      else if (!st) {
+        state.set(e.to, 1);
+        stack.push({ id: e.to, i: 0 });
+      }
+    }
+  };
+  for (const id of ids) if (!state.has(id) && (indeg.get(id) ?? 0) === 0) visit(id);
+  for (const id of ids) if (!state.has(id)) visit(id);
+  return back;
 }
 
 function sizeOf(label: string) {
@@ -289,6 +333,22 @@ export function straightRoute(d: Diagram, layout: Layout, edgeId: string): EdgeR
   const p2 = clip(b, cb, ca);
   const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
   return { points: [p1, p2], label: e.label ? labelBox(e.label, mid) : undefined };
+}
+
+/** Center a label on the middle of the longest segment of a route, so it reads as part of the line. */
+function onLine(pts: Point[], w: number, h: number): Box {
+  let best = 0;
+  let len = -1;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const l = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    if (l > len + 0.5) {
+      len = l;
+      best = i;
+    }
+  }
+  const a = pts[best];
+  const b = pts[best + 1] ?? a;
+  return { x: (a.x + b.x) / 2 - w / 2, y: (a.y + b.y) / 2 - h / 2, w, h };
 }
 
 function labelBox(label: string, center: Point): Box {

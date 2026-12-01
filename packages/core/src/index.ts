@@ -3,7 +3,7 @@ export { parse, parseStatements, walk, arrowSemantics, ARROWS, THEMES } from './
 export type { ArrowOp, Statement, NodeStmt, EdgeStmt, GroupStmt, LayoutStmt, DirectiveStmt, ParseResult } from './parser.js';
 export { applyEdit, applyEdits, setNodePositions, EditError, isValidId, printNode, printEdge, printAttrs, printLabel } from './edits.js';
 export type { EditOp, AttrPatch, EditResult } from './edits.js';
-export { layoutDiagram, applyPinned, nodeGeometry, layoutBounds, straightRoute } from './layout.js';
+export { layoutDiagram, applyPinned, nodeGeometry, layoutBounds, straightRoute, backEdges } from './layout.js';
 export { renderSvg, THEME_DEFS } from './render.js';
 export type { RenderOptions, Theme } from './render.js';
 export { PALETTE, PALETTE_NAMES, isColor, cssColor } from './colors.js';
