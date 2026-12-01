@@ -1,0 +1,423 @@
+import { existsSync, statSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import { basename, extname, join, normalize, resolve, sep } from 'node:path';
+import { createAdaptorServer } from '@hono/node-server';
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { EXAMPLES } from '@flowdraft/core';
+import { Hono, type Context } from 'hono';
+import { cors } from 'hono/cors';
+import { streamSSE } from 'hono/streaming';
+import { ConflictError, FlowdraftError, NotFoundError } from './errors.js';
+import { defaultIcons, type IconRegistry } from './icons.js';
+import { createMcpServer } from './mcp.js';
+import { defaultWebDir, packageVersion } from './paths.js';
+import { CONTENT_TYPES, EXPORT_FORMATS, exportSource, type ExportFormat } from './rendering.js';
+import { AUTHORS, normalizeName, type Author, type ChangeEvent, type DiagramStore } from './store.js';
+
+export interface AppOptions {
+  store: DiagramStore;
+  icons?: IconRegistry;
+  /** Folder with the built editor (index.html + assets). Default: dist/web or the monorepo's apps/web/dist. */
+  webDir?: string;
+  /** Public base URL (e.g. http://127.0.0.1:5178), for editor links in MCP results and /api/info. Default: the request's origin. */
+  baseUrl?: string | (() => string | undefined);
+  /** Folder that relative export paths in MCP's export_diagram resolve against. */
+  cwd?: string;
+  /**
+   * Host names allowed in requests, against DNS rebinding. Loopback names are always allowed;
+   * pass "*" to allow any (when serving on 0.0.0.0 on purpose).
+   */
+  allowedHosts?: string[];
+  /** SSE keep-alive interval (default 15 s). */
+  keepAliveMs?: number;
+}
+
+export const STARTER_SOURCE = `title "Untitled"
+direction right
+
+start: Start [shape: stadium]
+step: Next step
+start -> step
+`;
+
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.webmanifest': 'application/manifest+json',
+};
+
+function hostAllowed(hostname: string, allowed: string[]): boolean {
+  const h = hostname.toLowerCase();
+  return LOOPBACK.has(h) || h.endsWith('.localhost') || allowed.includes('*') || allowed.map((x) => x.toLowerCase()).includes(h);
+}
+
+function errorBody(e: FlowdraftError) {
+  return { error: e.message, hint: e.hint, code: e.code };
+}
+
+/** The Hono app: HTTP API, SSE events, MCP over Streamable HTTP, and the editor's static files. */
+export function createApp(opts: AppOptions): Hono {
+  const { store } = opts;
+  const icons = opts.icons ?? defaultIcons();
+  const allowed = opts.allowedHosts ?? [];
+  const app = new Hono();
+
+  const baseUrlFor = (c: Context) => {
+    const b = typeof opts.baseUrl === 'function' ? opts.baseUrl() : opts.baseUrl;
+    return (b ?? new URL(c.req.url).origin).replace(/\/$/, '');
+  };
+
+  app.onError((e, c) => {
+    if (e instanceof ConflictError) return c.json({ ...errorBody(e), current: e.current }, 409);
+    if (e instanceof FlowdraftError) return c.json(errorBody(e), e.status);
+    if (e instanceof SyntaxError) return c.json({ error: 'Invalid JSON body', hint: 'Send a JSON object with Content-Type: application/json.', code: 'bad_json' }, 400);
+    console.error('[flowdraft] request failed:', e);
+    return c.json({ error: e instanceof Error ? e.message : String(e), hint: 'This is a bug in FlowDraft; the server log has details.', code: 'internal' }, 500);
+  });
+
+  // DNS-rebinding and cross-site protection: only loopback (or configured) hosts, and no writes from foreign origins.
+  app.use('*', async (c, next) => {
+    const url = new URL(c.req.url);
+    if (!hostAllowed(url.hostname, allowed)) {
+      return c.json({ error: `Host "${url.hostname}" is not allowed`, hint: 'Open FlowDraft via localhost or 127.0.0.1, or start it with --host to serve another name.', code: 'forbidden_host' }, 403);
+    }
+    const origin = c.req.header('origin');
+    if (origin && !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
+      let ok = false;
+      try {
+        ok = hostAllowed(new URL(origin).hostname, allowed);
+      } catch {
+        ok = false;
+      }
+      if (!ok) return c.json({ error: `Requests from ${origin} are not allowed`, hint: 'Only pages on this machine (localhost) may change diagrams.', code: 'forbidden_origin' }, 403);
+    }
+    await next();
+  });
+
+  // Let a dev server on another localhost port (e.g. Vite) call the API directly.
+  app.use(
+    '/api/*',
+    cors({
+      origin: (origin) => {
+        try {
+          return hostAllowed(new URL(origin).hostname, allowed) ? origin : null;
+        } catch {
+          return null;
+        }
+      },
+      allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+      allowHeaders: ['Content-Type'],
+    }),
+  );
+
+  const json = async <T>(c: Context): Promise<T> => {
+    const text = await c.req.text();
+    if (!text.trim()) return {} as T;
+    const body = JSON.parse(text);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new FlowdraftError('Body must be a JSON object', 'Send e.g. {"source": "a -> b"}.');
+    return body as T;
+  };
+  const authorOf = (a: unknown): Author => (AUTHORS.includes(a as Author) ? (a as Author) : 'user');
+  const requireString = (v: unknown, field: string): string => {
+    if (typeof v !== 'string') throw new FlowdraftError(`"${field}" must be a string`, `Send {"${field}": "..."} in the JSON body.`);
+    return v;
+  };
+
+  // --- info ------------------------------------------------------------------
+  app.get('/api/info', (c) => {
+    const base = baseUrlFor(c);
+    return c.json({ app: 'flowdraft', version: packageVersion(), dir: store.dir, mcpUrl: `${base}/mcp`, editorUrl: base });
+  });
+
+  // --- diagrams ----------------------------------------------------------------
+  app.get('/api/diagrams', async (c) => c.json({ diagrams: await store.list() }));
+
+  app.post('/api/diagrams', async (c) => {
+    const body = await json<{ name?: unknown; source?: unknown; template?: unknown; author?: unknown }>(c);
+    let source = body.source === undefined ? undefined : requireString(body.source, 'source');
+    const template = body.template === undefined ? undefined : requireString(body.template, 'template');
+    if (template && !EXAMPLES[template]) {
+      throw new FlowdraftError(`Unknown template "${template}"`, `Use one of: ${Object.keys(EXAMPLES).join(', ')}.`);
+    }
+    source ??= template ? EXAMPLES[template].source : STARTER_SOURCE;
+    let name: string;
+    if (body.name !== undefined) name = normalizeName(requireString(body.name, 'name'));
+    else {
+      const base = template ?? 'untitled';
+      name = base;
+      for (let i = 2; await store.exists(name); i++) name = `${base}-${i}`;
+    }
+    const res = await store.create(name, source, { author: authorOf(body.author) });
+    return c.json({ name: res.name, version: res.version, updatedAt: res.updatedAt }, 201);
+  });
+
+  app.on(['GET', 'PUT', 'POST', 'DELETE'], '/api/diagrams/*', async (c) => {
+    const raw = new URL(c.req.url).pathname.slice('/api/diagrams/'.length).split('/').filter(Boolean);
+    const seg = (s: string) => {
+      try {
+        return decodeURIComponent(s);
+      } catch {
+        return s;
+      }
+    };
+    const nameOf = (segs: string[]) => normalizeName(segs.map(seg).join('/'));
+    const last = raw[raw.length - 1] ?? '';
+    const method = c.req.method;
+
+    const exp = /^export\.([a-z]+)$/.exec(last);
+    if (exp && raw.length > 1 && method === 'GET') {
+      const format = exp[1] as ExportFormat;
+      if (!EXPORT_FORMATS.includes(format)) throw new FlowdraftError(`Unknown export format "${exp[1]}"`, `Use one of: ${EXPORT_FORMATS.join(', ')}.`);
+      const name = nameOf(raw.slice(0, -1));
+      const file = await store.read(name);
+      const scale = c.req.query('scale') ? Number(c.req.query('scale')) : undefined;
+      const out = await exportSource(file.source, format, { icons, theme: c.req.query('theme') || undefined, scale });
+      const download = c.req.query('download') !== '0';
+      return c.body(typeof out.data === 'string' ? out.data : new Uint8Array(out.data), 200, {
+        'Content-Type': out.contentType,
+        ...(download ? { 'Content-Disposition': `attachment; filename="${basename(name)}.${out.extension}"` } : {}),
+        'Cache-Control': 'no-cache',
+        ETag: `"${file.version}-${format}"`,
+      });
+    }
+    if (last === 'history' && raw.length > 1 && method === 'GET') {
+      return c.json({ entries: await store.history(nameOf(raw.slice(0, -1))) });
+    }
+    if (raw.length > 2 && raw[raw.length - 2] === 'history' && /^\d{8}T\d{9}Z-/.test(last) && method === 'GET') {
+      return c.json({ source: await store.historyEntry(nameOf(raw.slice(0, -2)), seg(last)) });
+    }
+    if (last === 'rename' && raw.length > 1 && method === 'POST') {
+      const body = await json<{ newName?: unknown }>(c);
+      return c.json(await store.rename(nameOf(raw.slice(0, -1)), requireString(body.newName, 'newName')));
+    }
+
+    const name = nameOf(raw);
+    if (method === 'GET') {
+      const f = await store.read(name);
+      return c.json({ name: f.name, source: f.source, version: f.version, updatedAt: f.updatedAt, ...(f.lastAuthor ? { lastAuthor: f.lastAuthor } : {}) });
+    }
+    if (method === 'PUT') {
+      const body = await json<{ source?: unknown; baseVersion?: unknown; author?: unknown }>(c);
+      const source = requireString(body.source, 'source');
+      const baseVersion = typeof body.baseVersion === 'string' && body.baseVersion ? body.baseVersion : undefined;
+      const res = await store.write(name, source, { baseVersion, author: authorOf(body.author) });
+      return c.json({ name: res.name, version: res.version, updatedAt: res.updatedAt });
+    }
+    if (method === 'DELETE') {
+      await store.delete(name);
+      return c.json({ ok: true });
+    }
+    throw new NotFoundError(`${method} ${new URL(c.req.url).pathname}`, 'See docs/ARCHITECTURE.md for the HTTP API.');
+  });
+
+  // --- render previews ---------------------------------------------------------
+  const renderRoute = (format: 'svg' | 'png') => async (c: Context) => {
+    const body = await json<{ source?: unknown; theme?: unknown; scale?: unknown }>(c);
+    const source = requireString(body.source, 'source');
+    const out = await exportSource(source, format, {
+      icons,
+      theme: typeof body.theme === 'string' ? body.theme : undefined,
+      scale: typeof body.scale === 'number' ? body.scale : undefined,
+    });
+    const errors = out.result.diagnostics.filter((d) => d.severity === 'error').length;
+    return c.body(typeof out.data === 'string' ? out.data : new Uint8Array(out.data), 200, {
+      'Content-Type': CONTENT_TYPES[format],
+      'X-Flowdraft-Diagnostics': String(out.result.diagnostics.length),
+      'X-Flowdraft-Errors': String(errors),
+    });
+  };
+  app.post('/api/render.svg', renderRoute('svg'));
+  app.post('/api/render.png', renderRoute('png'));
+
+  // --- icons ---------------------------------------------------------------------
+  app.get('/api/icons/search', (c) => {
+    const q = c.req.query('q') ?? '';
+    const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 20) || 20, 1), 100);
+    return c.json({ icons: q.trim() ? icons.search(q, limit) : [] });
+  });
+  app.get('/api/icons/sets', (c) => c.json({ sets: icons.listSets() }));
+  app.get('/api/icons/:prefix/:name', (c) => {
+    const full = `${c.req.param('prefix')}:${c.req.param('name').replace(/\.json$/, '')}`;
+    const icon = icons.resolve(full);
+    if (!icon) {
+      const suggestions = icons.suggest(full, 5);
+      return c.json({ error: `Icon "${full}" not found`, hint: suggestions.length ? `Did you mean ${suggestions.join(', ')}?` : 'Search with /api/icons/search?q=', code: 'not_found', suggestions }, 404);
+    }
+    return c.json(icon, 200, { 'Cache-Control': 'public, max-age=31536000, immutable' });
+  });
+
+  // --- events (SSE) --------------------------------------------------------------
+  app.get('/api/events', (c) =>
+    streamSSE(c, async (stream) => {
+      let open = true;
+      const queue: Array<{ event: string; data: string }> = [];
+      let wake: (() => void) | undefined;
+      const push = (event: string) => (data: unknown) => {
+        queue.push({ event, data: JSON.stringify(data) });
+        wake?.();
+      };
+      const onChange = push('change') as (e: ChangeEvent) => void;
+      const onDelete = push('delete');
+      const onRename = push('rename');
+      store.on('change', onChange);
+      store.on('delete', onDelete);
+      store.on('rename', onRename);
+      stream.onAbort(() => {
+        open = false;
+        wake?.();
+      });
+      try {
+        await stream.write(': connected\n\n');
+        while (open) {
+          if (queue.length) {
+            await stream.writeSSE(queue.shift()!);
+            continue;
+          }
+          const timedOut = await new Promise<boolean>((res) => {
+            const t = setTimeout(() => res(true), opts.keepAliveMs ?? 15_000);
+            wake = () => {
+              clearTimeout(t);
+              res(false);
+            };
+          });
+          wake = undefined;
+          if (timedOut && open) await stream.write(': ping\n\n');
+        }
+      } finally {
+        store.off('change', onChange);
+        store.off('delete', onDelete);
+        store.off('rename', onRename);
+      }
+    }),
+  );
+
+  // --- MCP over Streamable HTTP (stateless: a server per request) ----------------------
+  app.all('/mcp', async (c) => {
+    // Stateless: there is no session to stream server-initiated messages on (GET) or to end (DELETE).
+    // The SDK would otherwise answer GET with an SSE stream that never closes.
+    if (c.req.method !== 'POST') {
+      return c.json(
+        { jsonrpc: '2.0', error: { code: -32000, message: `${c.req.method} is not supported: this MCP endpoint is stateless, send JSON-RPC with POST` }, id: null },
+        405,
+        { Allow: 'POST' },
+      );
+    }
+    const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    const base = baseUrlFor(c);
+    const server = createMcpServer(store, { editorUrl: base, icons, cwd: opts.cwd });
+    try {
+      await server.connect(transport);
+      return await transport.handleRequest(c.req.raw);
+    } finally {
+      // With JSON responses the reply is complete here; drop the per-request server.
+      await server.close().catch(() => {});
+    }
+  });
+
+  app.all('/api/*', (c) =>
+    c.json({ error: `No API route ${c.req.method} ${new URL(c.req.url).pathname}`, hint: 'See docs/ARCHITECTURE.md for the HTTP API.', code: 'not_found' }, 404),
+  );
+
+  // --- the editor (static files with SPA fallback) ---------------------------------
+  app.get('*', async (c) => {
+    const webDir = opts.webDir ?? defaultWebDir();
+    let pathname: string;
+    try {
+      pathname = decodeURIComponent(new URL(c.req.url).pathname);
+    } catch {
+      return c.text('Bad path', 400);
+    }
+    if (webDir && existsSync(join(webDir, 'index.html'))) {
+      const root = resolve(webDir);
+      const file = resolve(root, '.' + normalize('/' + pathname));
+      if ((file === root || file.startsWith(root + sep)) && file !== root && existsSync(file) && statSync(file).isFile()) {
+        const immutable = pathname.startsWith('/assets/');
+        return c.body(new Uint8Array(await readFile(file)), 200, {
+          'Content-Type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
+          'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+        });
+      }
+      if (pathname === '/' || pathname.startsWith('/d/') || !extname(pathname)) {
+        return c.html(await readFile(join(root, 'index.html'), 'utf8'), 200, { 'Cache-Control': 'no-cache' });
+      }
+      return c.text('Not found', 404);
+    }
+    if (pathname === '/' || pathname.startsWith('/d/')) return c.html(await fallbackPage(store, pathname, baseUrlFor(c)));
+    return c.text('Not found', 404);
+  });
+
+  return app;
+}
+
+const escHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** A plain page for when the editor isn't built: lists diagrams, or shows one that live-reloads. */
+async function fallbackPage(store: DiagramStore, pathname: string, base: string): Promise<string> {
+  const name = pathname.startsWith('/d/') ? pathname.slice(3).replace(/\/$/, '') : '';
+  const list = await store.list();
+  const head = `<!doctype html><html><head><meta charset="utf-8"><title>FlowDraft${name ? ` — ${escHtml(name)}` : ''}</title>
+<style>body{font:15px/1.5 system-ui,sans-serif;margin:2rem auto;max-width:960px;padding:0 1rem;color:#0f172a}code{background:#f1f5f9;padding:.1em .3em;border-radius:4px}img{max-width:100%;border:1px solid #e2e8f0;border-radius:8px}a{color:#2563eb}</style></head><body>`;
+  const note = `<p>The FlowDraft server is running, but the editor isn't built here. Build it with <code>pnpm --filter @flowdraft/web build</code> (or pass <code>--web &lt;dir&gt;</code>). MCP endpoint: <code>${escHtml(base)}/mcp</code>.</p>`;
+  const live = `<script>new EventSource('/api/events').addEventListener('change',e=>{const d=JSON.parse(e.data);document.querySelectorAll('img[data-name]').forEach(i=>{if(i.dataset.name===d.name)i.src=i.src.split('?')[0]+'?download=0&v='+d.version})})</script>`;
+  if (name) {
+    const exists = list.some((d) => d.name === name);
+    return `${head}<p><a href="/">← All diagrams</a></p><h1>${escHtml(name)}</h1>${note}${
+      exists ? `<img data-name="${escHtml(name)}" src="/api/diagrams/${name.split('/').map(encodeURIComponent).join('/')}/export.svg?download=0" alt="${escHtml(name)}">` : '<p>No such diagram.</p>'
+    }${live}</body></html>`;
+  }
+  const items = list.length
+    ? `<ul>${list.map((d) => `<li><a href="/d/${d.name}">${escHtml(d.name)}</a>${d.title ? ` — ${escHtml(d.title)}` : ''} (${d.nodeCount} nodes)</li>`).join('')}</ul>`
+    : `<p>No diagrams yet in <code>${escHtml(store.dir)}</code>.</p>`;
+  return `${head}<h1>FlowDraft</h1>${note}<h2>Diagrams</h2>${items}<script>const es=new EventSource('/api/events');['change','delete','rename'].forEach(t=>es.addEventListener(t,()=>location.reload()))</script></body></html>`;
+}
+
+export interface RunningServer {
+  url: string;
+  port: number;
+  host: string;
+  close(): Promise<void>;
+}
+
+/** Start the HTTP server. Rejects with code EADDRINUSE when the port is taken. */
+export function startServer(app: Hono, opts: { port: number; host: string }): Promise<RunningServer> {
+  return new Promise((resolvePromise, reject) => {
+    const server = createAdaptorServer({ fetch: app.fetch });
+    const onError = (e: Error) => reject(e);
+    server.once('error', onError);
+    server.listen(opts.port, opts.host, () => {
+      server.off('error', onError);
+      const addr = server.address() as AddressInfo;
+      const host = opts.host === '0.0.0.0' || opts.host === '::' ? 'localhost' : opts.host.includes(':') ? `[${opts.host}]` : opts.host;
+      resolvePromise({
+        url: `http://${host}:${addr.port}`,
+        port: addr.port,
+        host: opts.host,
+        close: () =>
+          new Promise<void>((res) => {
+            const s = server as unknown as { closeAllConnections?: () => void; close: (cb: () => void) => void };
+            s.closeAllConnections?.();
+            s.close(() => res());
+          }),
+      });
+    });
+  });
+}

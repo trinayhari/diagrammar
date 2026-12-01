@@ -1,0 +1,52 @@
+# flowdraft
+
+Diagrams as code with a live editor, and an MCP server so AI agents draw and edit the same diagrams.
+
+```bash
+npx flowdraft init                 # creates ./diagrams/example.fd and prints MCP config snippets
+npx flowdraft serve --open         # editor + HTTP API on http://127.0.0.1:5178 (MCP at /mcp)
+npx flowdraft render diagrams/example.fd -o example.svg
+npx flowdraft check diagrams       # exit 1 on errors; file:line:col diagnostics
+```
+
+## Connect an agent
+
+```bash
+claude mcp add flowdraft -- npx -y flowdraft mcp --dir ./diagrams
+```
+
+`flowdraft mcp` runs the MCP server over stdio and starts the editor in the same process, so tool
+results link straight to `http://127.0.0.1:5178/d/<name>`. Pass `--no-editor` to skip it. Any client
+that speaks Streamable HTTP can instead use `http://127.0.0.1:5178/mcp` while `flowdraft serve` runs.
+
+| Tool | What it does |
+|---|---|
+| `diagram_syntax` | The language reference and examples (`example: "aws-serverless"`) |
+| `search_icons` | Icon names by product or concept, several at once (`"lambda, dynamodb, s3"`) |
+| `create_diagram` | Validate, save and render; returns diagnostics, summary, editor link and a PNG |
+| `read_diagram` | Source with line numbers, version, last author, summary |
+| `edit_diagram` | Structured edits that keep a person's layout, comments and formatting (preferred) |
+| `update_diagram` | Replace the whole source; requires `baseVersion`, so a person's concurrent edits are never lost |
+| `render_diagram` | PNG or SVG of a saved diagram or unsaved source |
+| `export_diagram` | Write SVG / PNG / draw.io / Mermaid to a file (only files with those extensions) |
+| `list_diagrams`, `delete_diagram`, `diagram_history`, `restore_version` | Workspace and history |
+
+Resources: `flowdraft://syntax`, `flowdraft://diagrams/{name}`. Prompt: `draw_diagram`.
+
+## Workspace
+
+A folder of `.fd` files (`--dir`, `FLOWDRAFT_DIR`, default `./diagrams`). History snapshots live in
+`.flowdraft/history/`. Changes from any process — the editor, an agent, a text editor, `git pull` — are
+picked up and pushed to open editors over `/api/events`. See `docs/ARCHITECTURE.md` for the HTTP API.
+
+## Icons
+
+[Iconify](https://iconify.design) sets: `logos` (full-color product logos, ~65 AWS services), `lucide`
+(generic line icons), `simple-icons` (monochrome brand logos, incl. GCP services) and `mdi`.
+
+## Publishing
+
+`flowdraft` depends on `@flowdraft/core` (`workspace:*` in the monorepo), so publish core first, then
+this package, both with `pnpm publish`, which rewrites `workspace:*` to core's version. `prepack` builds
+from scratch (so `dist/cli.js` and the bundled editor are always included) and refuses `npm pack` /
+`npm publish`, which would ship the `workspace:*` range as is.

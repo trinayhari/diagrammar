@@ -1,0 +1,28 @@
+title "CI/CD: from pull request to production"
+direction down
+
+pr: Pull request opened [shape: stadium, color: blue, icon: logos:github-icon]
+ci: GitHub Actions: lint + unit tests [icon: logos:github-actions]
+green: Checks pass? [shape: diamond]
+fix: Fix and push again (re-runs CI) [color: red]
+review: Code review [shape: person]
+approved: Approved? [shape: diamond]
+merge: Merge to main [color: blue]
+build: Build & push image [icon: logos:docker-icon]
+staging: Deploy to staging [icon: logos:argo-icon]
+smoke: Smoke + e2e tests
+smokeok: Healthy? [shape: diamond]
+rollback: Roll back + open incident [color: red]
+prod: Canary to production [color: green, icon: logos:kubernetes]
+done: Done [shape: stadium, color: green]
+
+pr -> ci -> green
+green -> fix: no
+green -> review: yes
+review -> approved
+approved -> fix: changes requested
+approved -> merge: yes
+merge -> build -> staging -> smoke -> smokeok
+smokeok -> rollback: no
+smokeok -> prod: yes
+prod -> done

@@ -1,0 +1,33 @@
+title "Photo sharing app — serverless on AWS"
+direction right
+
+user: User [shape: person]
+web: Web app [icon: lucide:globe]
+
+group aws "AWS account" [color: orange] {
+  cdn: CloudFront [icon: logos:aws-cloudfront]
+  auth: Cognito [icon: logos:aws-cognito]
+  api: API Gateway [icon: logos:aws-api-gateway]
+  group compute "Lambda functions" [color: amber] {
+    upload: Upload handler [icon: logos:aws-lambda]
+    feed: Feed API [icon: logos:aws-lambda]
+    thumbs: Thumbnailer [icon: logos:aws-lambda]
+  }
+  photos: Photos bucket [icon: logos:aws-s3]
+  table: Photos table [icon: logos:aws-dynamodb]
+  queue: Resize queue [icon: logos:aws-sqs]
+  logs: CloudWatch [icon: logos:aws-cloudwatch]
+}
+
+user -> web
+web -> cdn: static assets
+web -> auth: sign in
+web -> api: REST + JWT
+api -> upload & feed
+upload -> photos: presigned PUT
+photos ..> queue: ObjectCreated
+queue -> thumbs
+thumbs -> photos: thumbnails
+feed -> table: query
+upload -> table: metadata
+upload & feed & thumbs ..> logs

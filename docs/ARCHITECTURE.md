@@ -45,28 +45,58 @@ names are paths without the extension (`payments/checkout`). Every write records
 `.flowdraft/history/<name>/` for the history panel. File changes from any process (editor, MCP over
 stdio in another process, a text editor, git) are picked up by a watcher and pushed to editors.
 
+History snapshots are `.flowdraft/history/<name>/<timestamp>-<author>.fd` (e.g.
+`20261201T185502123Z-user.fd`; the file name without `.fd` is the entry's `id`). A person's rapid saves
+(author `user` or `external`) update one snapshot per 30 s; every agent save is its own snapshot; at
+most 200 are kept per diagram. Deleting a diagram keeps its history, so restoring an entry brings it back.
+
 ## HTTP API (served by `flowdraft serve`, default port 5178)
 All JSON unless noted. `version` is an opaque string (content hash) used for optimistic concurrency.
+Diagram names contain `/`; send them raw (`/api/diagrams/payments/checkout`) or as one encoded segment
+(`/api/diagrams/payments%2Fcheckout`). A trailing `/history`, `/rename` or `/export.*` is always the
+route, so the editor should encode names with `encodeURIComponent`.
 
 | Method & path | Body / query | Response |
 |---|---|---|
 | `GET /api/diagrams` | | `{ diagrams: [{ name, title, updatedAt, nodeCount }] }` |
-| `GET /api/diagrams/:name` | | `{ name, source, version, updatedAt }` (404 if missing) |
-| `PUT /api/diagrams/:name` | `{ source, baseVersion?, author? }` | `{ name, version, updatedAt }`; 409 `{ error, current: {source, version} }` when `baseVersion` is stale |
-| `POST /api/diagrams` | `{ name?, source?, template? }` | creates; 409 if it exists |
+| `GET /api/diagrams/:name` | | `{ name, source, version, updatedAt, lastAuthor? }` (404 if missing) |
+| `PUT /api/diagrams/:name` | `{ source, baseVersion?, author? }` | `{ name, version, updatedAt }` (creates when missing); 409 `{ error, current: {source, version} }` when `baseVersion` is stale |
+| `POST /api/diagrams` | `{ name?, source?, template? }` | 201 `{ name, version, updatedAt }`; 409 if it exists. No name: `untitled`, `untitled-2`… (or the template's name) |
 | `DELETE /api/diagrams/:name` | | `{ ok: true }` |
 | `POST /api/diagrams/:name/rename` | `{ newName }` | `{ name }` |
 | `GET /api/diagrams/:name/history` | | `{ entries: [{ id, at, author, summary }] }` |
 | `GET /api/diagrams/:name/history/:id` | | `{ source }` |
-| `GET /api/diagrams/:name/export.(svg\|png\|drawio\|mermaid)` | `?theme=` `?scale=` | file download |
-| `POST /api/render.(svg\|png)` | `{ source, theme? }` | image (for previews of unsaved source) |
+| `GET /api/diagrams/:name/export.(svg\|png\|drawio\|mermaid)` | `?theme=` `?scale=` `?download=0` | file download (`download=0` drops `Content-Disposition`, for `<img>`); 501 when core lacks the draw.io/Mermaid exporter |
+| `POST /api/render.(svg\|png)` | `{ source, theme?, scale? }` | image (for previews of unsaved source); `X-Flowdraft-Errors` header counts errors |
 | `GET /api/icons/search?q=&limit=` | | `{ icons: [{ name, set }] }` |
-| `GET /api/icons/:prefix/:name` | | `{ body, width, height }` (cached, immutable) |
+| `GET /api/icons/sets` | | `{ sets: [{ prefix, name, total, license, description }] }` |
+| `GET /api/icons/:prefix/:name` | | `{ body, width, height }` (cached, immutable); 404 with `suggestions` |
 | `GET /api/events` | | Server-Sent Events: `change` `{ name, version, author }`, `delete` `{ name }`, `rename` `{ from, to }` |
-| `GET /api/info` | | `{ version, dir, mcpUrl }` |
-| `POST /mcp` | | MCP Streamable HTTP endpoint |
+| `GET /api/info` | | `{ app: "flowdraft", version, dir, mcpUrl, editorUrl }` |
+| `POST /mcp` | | MCP Streamable HTTP endpoint (stateless: no session id) |
 
-`author` is `"user"`, `"agent"` or `"external"` (a change seen on disk). The editor shows who changed what.
+`author` is `"user"`, `"agent"` or `"external"` (a change seen on disk; when another FlowDraft process
+on the same folder made it, its snapshot's author is used instead). The editor shows who changed what.
+Errors are `{ error, hint, code }` with a 4xx/5xx status (`invalid_name`, `not_found`, `exists`, `conflict`,
+`not_implemented`, …). The server only answers loopback host names (DNS-rebinding protection; `--host`
+adds one) and refuses writes whose `Origin` isn't on localhost; CORS allows any localhost origin, so a
+Vite dev server can call the API directly. Other `GET`s serve the built editor, with `index.html` for `/`
+and `/d/*` (or a plain fallback page listing diagrams when the editor isn't built).
+
+## MCP server (packages/cli)
+`flowdraft mcp` speaks MCP over stdio and also starts the editor on port 5178 in the same process (if a
+FlowDraft for the same folder already listens there, its URL is reused, and the process starts its own
+editor when that one stops; a different folder moves to the next port). It watches the folder even with
+`--no-editor`, so edits by other programs get history snapshots. `flowdraft serve` exposes the same server at `/mcp`. Tools: `diagram_syntax`, `search_icons`,
+`create_diagram`, `read_diagram`, `edit_diagram` (core edit ops; preferred for changes), `update_diagram`,
+`render_diagram`, `export_diagram`, `list_diagrams`, `delete_diagram`, `diagram_history`, `restore_version`.
+Results that change a diagram carry diagnostics with line numbers and hints, a `describe()` summary, the
+editor link and a PNG (longest side ≤ 1568 px). `export_diagram` only writes files with an export
+extension matching the format (`.svg`, `.png`, `.drawio`, `.mmd`; none given → the format's is added), never
+through a symlink or into `.flowdraft/`, so a model's arguments can't overwrite sources or other files. Resources: `flowdraft://syntax`,
+`flowdraft://diagrams/{+name}`. Prompt: `draw_diagram`.
+Icons: `logos`, `lucide`, `simple-icons` and `mdi` Iconify sets. PNGs use bundled Inter fonts so text
+renders on machines with no fonts installed.
 
 ## Editor (apps/web)
 - Left: file tree of the workspace (new, rename, delete, templates). Center: CodeMirror with FlowDraft

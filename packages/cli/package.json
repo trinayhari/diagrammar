@@ -1,0 +1,57 @@
+{
+  "name": "flowdraft",
+  "version": "0.1.0",
+  "description": "FlowDraft: diagrams as code with a live editor and an MCP server for AI agents",
+  "type": "module",
+  "bin": {
+    "flowdraft": "dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "fonts"
+  ],
+  "scripts": {
+    "build": "tsup && node scripts/copy-web.mjs",
+    "prepack": "node scripts/prepack.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@flowdraft/core": "workspace:*",
+    "@hono/node-server": "^2.1.11",
+    "@iconify-json/logos": "^1.2.21",
+    "@iconify-json/lucide": "^1.2.163",
+    "@iconify-json/mdi": "^1.2.3",
+    "@iconify-json/simple-icons": "^1.2.105",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@resvg/resvg-js": "^2.6.2",
+    "chokidar": "^4.0.3",
+    "hono": "^4.13.23",
+    "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  },
+  "keywords": [
+    "diagrams",
+    "diagram-as-code",
+    "mcp",
+    "model-context-protocol",
+    "architecture",
+    "flowchart"
+  ]
+}
