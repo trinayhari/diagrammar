@@ -13,6 +13,12 @@ export interface KubernetesImportOptions {
   direction?: Direction;
   /** Also draw RBAC objects (Role, RoleBinding, ClusterRole, ClusterRoleBinding). Default false. */
   rbac?: boolean;
+  /**
+   * Draw a ClusterIP (or headless) Service that fronts exactly one workload as part of that workload: its
+   * ports go on the workload's label and calls to it point at the workload. Halves the nodes of a typical
+   * microservices app. LoadBalancer / NodePort Services stay, as entry points. Default false.
+   */
+  foldServices?: boolean;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -113,6 +119,10 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
   const list: SourceFile[] = typeof files === 'string' ? [{ path: 'manifest.yaml', content: files }] : files;
   const warnings: string[] = [];
   const resources: K8sRes[] = [];
+  const notManifests = new Set<string>();
+  const kustomize = new Set<string>();
+  const firstSeen = new Map<string, string>(); // kind/ns/name → file
+  const duplicates: string[] = [];
   const add = (doc: unknown, path: string) => {
     if (!isObj(doc)) return;
     // List, and typed lists such as ConfigMapList or DeploymentList (what `kubectl get … -o yaml` prints)
@@ -121,12 +131,26 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
       return;
     }
     if (typeof doc.kind !== 'string' || !doc.apiVersion) {
-      warnings.push(`${path}: skipped a document without kind/apiVersion.`);
+      notManifests.add(path);
+      return;
+    }
+    // kustomization.yaml / Component: build instructions for kustomize, not objects in the cluster
+    if (typeof doc.apiVersion === 'string' && doc.apiVersion.startsWith('kustomize.config.k8s.io/')) {
+      kustomize.add(path);
       return;
     }
     const meta = isObj(doc.metadata) ? doc.metadata : {};
     const scoped = CLUSTER_SCOPED.has(doc.kind);
-    resources.push({ kind: doc.kind, name: String(meta.name ?? meta.generateName ?? 'unnamed'), namespace: scoped ? null : String(meta.namespace ?? 'default'), doc });
+    const res: K8sRes = { kind: doc.kind, name: String(meta.name ?? meta.generateName ?? 'unnamed'), namespace: scoped ? null : String(meta.namespace ?? 'default'), doc };
+    // The same object twice (a folder holding both the manifests and a release bundle, or overlays): draw it once.
+    const k = `${res.kind}\u0000${res.namespace ?? ''}\u0000${res.name}`;
+    const first = firstSeen.get(k);
+    if (first !== undefined) {
+      duplicates.push(`${res.kind} ${res.name} (${first}, ${path})`);
+      return;
+    }
+    firstSeen.set(k, path);
+    resources.push(res);
   };
   for (const f of list) {
     if (HELM_ACTION.test(f.content)) {
@@ -154,6 +178,14 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
       }
     }
   }
+  const sample = (xs: string[], n = 5) => `${xs.slice(0, n).join(', ')}${xs.length > n ? `, … ${xs.length - n} more` : ''}`;
+  if (notManifests.size) warnings.push(`Skipped ${notManifests.size === 1 ? 'a file' : `${notManifests.size} files`} that ${notManifests.size === 1 ? "isn't a Kubernetes manifest" : "aren't Kubernetes manifests"} (no kind/apiVersion): ${sample([...notManifests])}.`);
+  if (kustomize.size)
+    warnings.push(`Left out ${sample([...kustomize])}: kustomize build files, not Kubernetes objects. To draw what an overlay deploys, render it (kubectl kustomize <folder>) and import that output.`);
+  if (duplicates.length)
+    warnings.push(
+      `${duplicates.length === 1 ? 'An object is' : `${duplicates.length} objects are`} defined more than once; drew each once, from the first file: ${sample(duplicates, 3)}. The folder likely holds copies or overlays of the same app: import just one of them (a sub-folder or a file).`,
+    );
   if (!resources.length) {
     warnings.push('No Kubernetes resources found.');
     return { source: new SourceBuilder().toString(), warnings };
@@ -210,8 +242,30 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
   if (opts.rbac) for (const r of shown) if (r.kind.endsWith('RoleBinding')) for (const x of arr(r.doc.subjects)) if (x.kind === 'ServiceAccount') boundSa.add(`${x.namespace ?? r.namespace}/${x.name}`);
   const foldedSa = new Set(shown.filter((r) => r.kind === 'ServiceAccount' && saUsers.get(`${r.namespace}/${r.name}`) === 1 && !boundSa.has(`${r.namespace}/${r.name}`)));
 
+  // ClusterIP Services that front exactly one workload (see foldServices).
+  const svcTargets = (svc: K8sRes) => {
+    const sel = svc.doc.spec?.selector;
+    if (!isObj(sel) || !Object.keys(sel).length) return [];
+    const targets = shown.filter((w) => WORKLOADS.has(w.kind) && w.namespace === svc.namespace && matches(sel, podLabels(w)));
+    const controllers = targets.filter((t) => t.kind !== 'Pod' && t.kind !== 'ReplicaSet');
+    return controllers.length ? controllers : targets;
+  };
+  const svcPorts = (svc: K8sRes) =>
+    arr(svc.doc.spec?.ports)
+      .map((p) => (p.targetPort !== undefined && String(p.targetPort) !== String(p.port) ? `${p.port}→${p.targetPort}` : String(p.port ?? '')))
+      .filter(Boolean);
+  const foldable = new Map<K8sRes, K8sRes>(); // Service → its one workload
+  for (const s of shown) {
+    if (s.kind !== 'Service' || !['ClusterIP', undefined].includes(s.doc.spec?.type)) continue;
+    const t = svcTargets(s);
+    if (t.length === 1) foldable.set(s, t[0]);
+  }
+  const foldedSvc = opts.foldServices ? foldable : new Map<K8sRes, K8sRes>();
+  const foldedPorts = new Map<K8sRes, string[]>();
+  for (const [s, w] of foldedSvc) foldedPorts.set(w, [...(foldedPorts.get(w) ?? []), ...svcPorts(s)]);
+
   for (const r of shown) {
-    if (foldedSa.has(r)) continue;
+    if (foldedSa.has(r) || foldedSvc.has(r)) continue;
     r.id = b.uniqueId(`${own(ABBR, r.kind) ?? r.kind.toLowerCase()}.${r.name}`, 'r');
     const spec = isObj(r.doc.spec) ? r.doc.spec : {};
     const attrs: Attrs = {};
@@ -230,6 +284,8 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
       const sa = saOf(r);
       if (sa && [...foldedSa].some((x) => x.name === sa && x.namespace === r.namespace)) notes.push(`serviceAccount: ${sa}`);
       if (notes.length) attrs.note = notes.join('; ');
+      const ports = [...new Set(foldedPorts.get(r) ?? [])];
+      if (ports.length) detail += ` :${ports.slice(0, 3).join(', ')}`;
     } else if (r.kind === 'Service') {
       attrs.shape = 'stadium';
       attrs.color = 'indigo';
@@ -281,6 +337,9 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
     }
   }
 
+  // A folded Service is drawn as its workload: edges to it go to the workload.
+  for (const [s, w] of foldedSvc) s.id = w.id;
+
   const link = (from: K8sRes, kind: string, name: string | undefined, op: '->' | '..>', label?: string) => {
     if (!name) return;
     const to = find(kind, name, from.namespace);
@@ -314,11 +373,9 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
       }
       for (const rule of arr(spec.rules)) for (const be of arr(rule.backendRefs)) link(r, 'Service', be.name, '->');
     }
-    if (r.kind === 'Service' && isObj(spec.selector)) {
-      const targets = shown.filter((w) => WORKLOADS.has(w.kind) && w.namespace === r.namespace && matches(spec.selector, podLabels(w)));
-      // Prefer controllers over bare Pods they own (a Deployment and its Pods share labels).
-      const controllers = targets.filter((t) => t.kind !== 'Pod' && t.kind !== 'ReplicaSet');
-      for (const t of controllers.length ? controllers : targets) b.edge(r.id!, t.id!, { dedupe: true });
+    if (r.kind === 'Service' && isObj(spec.selector) && !foldedSvc.has(r)) {
+      // Controllers rather than bare Pods they own (a Deployment and its Pods share labels).
+      for (const t of svcTargets(r)) b.edge(r.id!, t.id!, { dedupe: true });
     }
     if (WORKLOADS.has(r.kind)) {
       const ps = podSpec(r) ?? {};
@@ -377,10 +434,13 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
     }
   }
 
-  if (calls) b.comments.push(`Workload → Service edges without labels come from env values that name the Service (${calls}).`);
+  if (calls) b.comments.push(`Workload → ${foldedSvc.size ? 'workload' : 'Service'} edges without labels come from env values that name the Service (${calls}).`);
   if (folded.size)
     warnings.push(`Folded ${[...folded].map(([k, n]) => `${n} ${k}${n > 1 ? 's' : ''}`).join(' and ')} into the workloads that own them (ownerReferences).`);
   if (missing.size) warnings.push(`Referenced but not in the manifests (no node drawn): ${[...missing].slice(0, 10).join(', ')}${missing.size > 10 ? ', …' : ''}.`);
+  if (foldedSvc.size) warnings.push(`Drew ${foldedSvc.size} ClusterIP Service${foldedSvc.size > 1 ? 's' : ''} as part of the workload${foldedSvc.size > 1 ? 's' : ''} behind ${foldedSvc.size > 1 ? 'them' : 'it'} (ports on the workload's label).`);
+  else if (foldable.size >= 3)
+    warnings.push(`${foldable.size} ClusterIP Services each front one workload; pass { foldServices: true } to draw each as part of its workload (${foldable.size} fewer nodes, calls then go workload → workload).`);
   if (skippedRbac) warnings.push(`Left out ${skippedRbac} RBAC object${skippedRbac > 1 ? 's' : ''}; pass { rbac: true } to draw them.`);
   b.pruneEmptyGroups();
   b.comments.push(`Imported from ${resources.length} Kubernetes resource${resources.length === 1 ? '' : 's'}${grouped ? ', grouped by namespace' : ''}.`);

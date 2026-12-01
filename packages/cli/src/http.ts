@@ -4,12 +4,14 @@ import type { AddressInfo } from 'node:net';
 import { basename, extname, join, normalize, resolve, sep } from 'node:path';
 import { createAdaptorServer } from '@hono/node-server';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
-import { EXAMPLES } from '@flowdraft/core';
+import { EXAMPLES, parse, type Direction } from '@flowdraft/core';
 import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { ConflictError, FlowdraftError, NotFoundError } from './errors.js';
 import { defaultIcons, type IconRegistry } from './icons.js';
+import { IMPORT_FORMATS, IMPORT_LIMITS, convertImport, isEmptyImport, parseImportFormat } from './importing.js';
 import { createMcpServer } from './mcp.js';
 import { defaultWebDir, packageVersion } from './paths.js';
 import { CONTENT_TYPES, EXPORT_FORMATS, exportSource, type ExportFormat } from './rendering.js';
@@ -24,6 +26,8 @@ export interface AppOptions {
   baseUrl?: string | (() => string | undefined);
   /** Folder that relative export paths in MCP's export_diagram resolve against. */
   cwd?: string;
+  /** Extra folders MCP's import_diagram may read (see McpOptions.allowRead). */
+  allowRead?: string[];
   /**
    * Host names allowed in requests, against DNS rebinding. Loopback names are always allowed;
    * pass "*" to allow any (when serving on 0.0.0.0 on purpose).
@@ -168,6 +172,49 @@ export function createApp(opts: AppOptions): Hono {
     }
     const res = await store.create(name, source, { author: authorOf(body.author) });
     return c.json({ name: res.name, version: res.version, updatedAt: res.updatedAt }, 201);
+  });
+
+  // --- import ------------------------------------------------------------------
+  // Refuse big bodies while they stream in, before they're buffered: JSON escaping can double the source.
+  const importBodyMax = 2 * IMPORT_LIMITS.maxFileBytes + 64 * 1024;
+  app.use(
+    '/api/import',
+    bodyLimit({
+      maxSize: importBodyMax,
+      onError: (c) => c.json({ error: `Request body is over ${importBodyMax >> 20} MB`, hint: `Send source of at most ${IMPORT_LIMITS.maxFileBytes >> 20} MB.`, code: 'too_large' }, 413),
+    }),
+  );
+  app.post('/api/import', async (c) => {
+    const body = await json<{ from?: unknown; source?: unknown; name?: unknown; title?: unknown; direction?: unknown; overwrite?: unknown; author?: unknown }>(c);
+    const fromText = requireString(body.from, 'from');
+    const from = parseImportFormat(fromText);
+    if (!from) throw new FlowdraftError(`Unknown import format "${fromText}"`, `Use one of: ${IMPORT_FORMATS.filter((f) => f !== 'helm').join(', ')}.`);
+    if (from === 'helm') {
+      throw new FlowdraftError('Helm charts can\'t be imported from text', 'Render the chart (helm template <release> <chart>) and send the YAML with from: "kubernetes", or use flowdraft import helm <chart> / the import_diagram MCP tool.');
+    }
+    const source = requireString(body.source, 'source');
+    if (Buffer.byteLength(source) > IMPORT_LIMITS.maxFileBytes) {
+      throw new FlowdraftError(`source is over ${IMPORT_LIMITS.maxFileBytes / 1024 / 1024} MB`, 'Import a smaller file.', 400, 'too_large');
+    }
+    const direction = typeof body.direction === 'string' && ['right', 'down', 'left', 'up'].includes(body.direction) ? (body.direction as Direction) : undefined;
+    const result = await convertImport(from, { text: source }, { title: typeof body.title === 'string' ? body.title : undefined, direction });
+    if (isEmptyImport(result)) {
+      return c.json({ error: 'Nothing to import: the input has nothing to draw', hint: `Check that it is ${from} input.${result.warnings.length ? ` ${result.warnings.join(' ')}` : ''}`, code: 'empty_import', warnings: result.warnings }, 400);
+    }
+    let name: string;
+    if (body.name !== undefined) name = normalizeName(requireString(body.name, 'name'));
+    else {
+      const base = `imported-${from}`;
+      name = base;
+      for (let i = 2; await store.exists(name); i++) name = `${base}-${i}`;
+    }
+    const author = authorOf(body.author);
+    const res =
+      body.overwrite === true && (await store.exists(name))
+        ? await store.write(name, result.source, { author })
+        : await store.create(name, result.source, { author });
+    const diagnostics = parse(result.source).diagram.diagnostics;
+    return c.json({ name: res.name, version: res.version, updatedAt: res.updatedAt, warnings: result.warnings, errors: diagnostics.filter((d) => d.severity === 'error').length }, 201);
   });
 
   app.on(['GET', 'PUT', 'POST', 'DELETE'], '/api/diagrams/*', async (c) => {
@@ -323,7 +370,7 @@ export function createApp(opts: AppOptions): Hono {
     }
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     const base = baseUrlFor(c);
-    const server = createMcpServer(store, { editorUrl: base, icons, cwd: opts.cwd });
+    const server = createMcpServer(store, { editorUrl: base, icons, cwd: opts.cwd, allowRead: opts.allowRead });
     try {
       await server.connect(transport);
       return await transport.handleRequest(c.req.raw);

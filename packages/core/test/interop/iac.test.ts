@@ -94,6 +94,36 @@ describe('importKubernetes', () => {
     const ids = edgeIds(parseClean(more.source));
     expect(ids).toContain('deploy.frontend->svc.redis');
     expect(ids).toContain('netpol.lock->deploy.redis');
+
+    // foldServices: each ClusterIP Service is drawn as its workload, calls go workload → workload
+    const plain = importKubernetes(yaml);
+    expect(plain.warnings.join('\n')).toMatch(/4 ClusterIP Services each front one workload; pass \{ foldServices: true \}/);
+    const folded = importKubernetes(
+      yaml + '---\napiVersion: v1\nkind: Service\nmetadata: {name: public, namespace: shop}\nspec: {type: LoadBalancer, selector: {app: frontend}, ports: [{port: 443, targetPort: 80}]}\n',
+      { foldServices: true },
+    );
+    const fd = parseClean(folded.source);
+    expect(fd.nodes.map((n) => n.id).sort()).toEqual(['deploy.cart', 'deploy.catalog', 'deploy.frontend', 'deploy.redis', 'svc.public']);
+    expect(edgeIds(fd)).toEqual(['deploy.cart->deploy.redis', 'deploy.frontend->deploy.cart', 'deploy.frontend->deploy.catalog', 'svc.public->deploy.frontend']);
+    expect(fd.nodes.find((n) => n.id === 'deploy.cart')!.label).toBe('cart\nDeployment :80');
+    expect(folded.warnings.join('\n')).toMatch(/Drew 4 ClusterIP Services as part of the workloads/);
+  });
+
+  it('skips kustomize files and non-manifests in one note each, and draws objects defined twice once', () => {
+    const dep = 'apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}\nspec: {template: {metadata: {labels: {app: web}}, spec: {containers: [{name: c, image: nginx}]}}}\n';
+    const { source, warnings } = importKubernetes([
+      { path: 'k8s/web.yaml', content: dep },
+      { path: 'k8s/kustomization.yaml', content: 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: [web.yaml]\n' },
+      { path: 'release/all.yaml', content: dep },
+      { path: 'package.json', content: '{"name": "x"}' },
+      { path: 'cloudbuild.yaml', content: 'steps: []\n' },
+    ]);
+    expect(parseClean(source).nodes.map((n) => n.id)).toEqual(['deploy.web']);
+    expect(warnings).toEqual([
+      "Skipped 2 files that aren't Kubernetes manifests (no kind/apiVersion): package.json, cloudbuild.yaml.",
+      'Left out k8s/kustomization.yaml: kustomize build files, not Kubernetes objects. To draw what an overlay deploys, render it (kubectl kustomize <folder>) and import that output.',
+      'An object is defined more than once; drew each once, from the first file: Deployment web (k8s/web.yaml, release/all.yaml). The folder likely holds copies or overlays of the same app: import just one of them (a sub-folder or a file).',
+    ]);
   });
 
   it('imports a kubectl dump: folds owned ReplicaSets and Pods, reads typed Lists, ignores {{ }} in data', () => {
@@ -162,6 +192,25 @@ describe('importTerraform', () => {
     expect(ids.some((e) => e.includes('aws_s3_bucket.nope'))).toBe(false); // references in comments are ignored
     expect(d.nodes.some((n) => n.id.includes('policy_attachment'))).toBe(false);
     expect(d.nodes.find((n) => n.id === 'aws_lb_listener.https')!.shape).toBe('rounded'); // supporting resource
+  });
+
+  it('labels registry and git modules by their name and says why they are single nodes', () => {
+    const { source, warnings } = importTerraform([
+      {
+        path: 'main.tf',
+        content:
+          'module "apis" {\n  source = "terraform-google-modules/project-factory/google//modules/project_services"\n}\nmodule "vpc" {\n  source = "git::https://github.com/org/infra.git//vpc?ref=v1"\n}\nmodule "net" {\n  source = "./modules/net"\n}\n',
+      },
+    ]);
+    const d = parseClean(source);
+    const label = (id: string) => d.nodes.find((n) => n.id === id)!.label;
+    expect(label('module.apis')).toBe('module.apis\nproject-factory › project_services');
+    expect(label('module.vpc')).toBe('module.vpc\ninfra › vpc');
+    expect(label('module.net')).toBe('module.net\n./modules/net');
+    expect(warnings).toEqual([
+      expect.stringMatching(/^Drew 2 registry\/remote modules as single nodes \(module\.apis = terraform-google-modules\/.*, module\.vpc = git::.*\): their resources aren't in these files/),
+      expect.stringMatching(/^Drew a local module as a single node \(module\.net = \.\/modules\/net\): its folder wasn't in the input/),
+    ]);
   });
 
   it('groups by provider when there are several', () => {

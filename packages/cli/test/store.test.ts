@@ -172,6 +172,8 @@ describe('history', () => {
 describe('summarizeChange', () => {
   it('describes moves, relabels and plain edits', () => {
     expect(summarizeChange('a: A\nb', 'a: Alpha\nb')).toBe('relabeled a');
+    // long lists say how many more, so "relabeled a, b, c" isn't read as all of them
+    expect(summarizeChange('a\nb\nc\nd\ne', 'a: 1\nb: 2\nc: 3\nd: 4\ne: 5')).toBe('relabeled a, b, c +2 more');
     expect(summarizeChange('a\nb', 'a\nb\nlayout {\n  a: 10, 20\n}')).toBe('moved a');
     expect(summarizeChange('a\n# c1', 'a\n# c2')).toBe('edited 1 line');
     expect(summarizeChange('a [icon: x]\nb\na -> b', 'a [icon: y, color: red]\nb\na -> b: hi [style: dashed]')).toBe(

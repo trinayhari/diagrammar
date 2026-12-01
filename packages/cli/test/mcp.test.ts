@@ -64,6 +64,7 @@ fn -> db: write
 describe('server metadata', () => {
   it('has instructions, a small tool set, resources and a prompt', async () => {
     expect(client.getInstructions()).toContain('diagram_syntax');
+    expect(client.getInstructions()).toContain('import_diagram');
     expect(client.getServerVersion()?.name).toBe('flowdraft');
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
@@ -74,6 +75,7 @@ describe('server metadata', () => {
         'diagram_syntax',
         'edit_diagram',
         'export_diagram',
+        'import_diagram',
         'list_diagrams',
         'read_diagram',
         'render_diagram',

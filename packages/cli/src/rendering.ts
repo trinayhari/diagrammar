@@ -1,18 +1,17 @@
-import * as core from '@flowdraft/core';
-import { render, type Diagnostic, type Diagram, type Layout, type RenderResult } from '@flowdraft/core';
-import { NotImplementedError } from './errors.js';
+import { THEMES, exportDrawio, exportExcalidraw, exportMermaid, render, type Diagnostic, type RenderResult } from '@flowdraft/core';
 import { defaultIcons, type IconRegistry } from './icons.js';
 import { svgToPng } from './png.js';
 
-export type ExportFormat = 'svg' | 'png' | 'drawio' | 'mermaid';
-export const EXPORT_FORMATS: ExportFormat[] = ['svg', 'png', 'drawio', 'mermaid'];
+export type ExportFormat = 'svg' | 'png' | 'drawio' | 'mermaid' | 'excalidraw';
+export const EXPORT_FORMATS: ExportFormat[] = ['svg', 'png', 'drawio', 'mermaid', 'excalidraw'];
 export const CONTENT_TYPES: Record<ExportFormat, string> = {
   svg: 'image/svg+xml',
   png: 'image/png',
   drawio: 'application/vnd.jgraph.mxfile+xml',
   mermaid: 'text/plain; charset=utf-8',
+  excalidraw: 'application/vnd.excalidraw+json',
 };
-export const EXTENSIONS: Record<ExportFormat, string> = { svg: 'svg', png: 'png', drawio: 'drawio', mermaid: 'mmd' };
+export const EXTENSIONS: Record<ExportFormat, string> = { svg: 'svg', png: 'png', drawio: 'drawio', mermaid: 'mmd', excalidraw: 'excalidraw' };
 
 /** Guess an export format from a file path's extension. */
 export function formatFromPath(path: string): ExportFormat | undefined {
@@ -21,6 +20,7 @@ export function formatFromPath(path: string): ExportFormat | undefined {
   if (p.endsWith('.png')) return 'png';
   if (p.endsWith('.drawio') || p.endsWith('.drawio.xml') || p.endsWith('.dio')) return 'drawio';
   if (p.endsWith('.mmd') || p.endsWith('.mermaid')) return 'mermaid';
+  if (p.endsWith('.excalidraw') || p.endsWith('.excalidraw.json')) return 'excalidraw';
   return undefined;
 }
 
@@ -35,7 +35,7 @@ export interface RenderOpts {
  */
 export async function renderDiagram(source: string, opts: RenderOpts = {}): Promise<RenderResult> {
   const icons = opts.icons ?? defaultIcons();
-  const theme = opts.theme && core.THEMES.includes(opts.theme) ? opts.theme : undefined;
+  const theme = opts.theme && THEMES.includes(opts.theme) ? opts.theme : undefined;
   const result = await render(source, { icons: icons.resolver, theme });
   result.diagnostics = result.diagnostics.map((d) => improveIconDiagnostic(d, icons));
   return result;
@@ -61,35 +61,6 @@ export async function renderPng(source: string, opts: PngRenderOpts = {}): Promi
   return { png: svgToPng(result.svg, { scale: opts.scale, maxSize: opts.maxSize }), result };
 }
 
-type InteropFn = (...args: unknown[]) => unknown;
-const INTEROP: Record<'drawio' | 'mermaid', string> = { drawio: 'exportDrawio', mermaid: 'exportMermaid' };
-
-function interopFn(format: 'drawio' | 'mermaid'): InteropFn | undefined {
-  const fn = (core as unknown as Record<string, unknown>)[INTEROP[format]];
-  return typeof fn === 'function' ? (fn as InteropFn) : undefined;
-}
-
-/** Whether this build of @flowdraft/core has the draw.io / Mermaid exporters. */
-export function interopAvailable(format: ExportFormat): boolean {
-  return format === 'svg' || format === 'png' || !!interopFn(format);
-}
-
-async function callInterop(fn: InteropFn, source: string, diagram: Diagram, layout: Layout): Promise<string> {
-  // Expected signature: exportX(diagram, layout?, opts?) => string. Fall back to exportX(source).
-  let out: unknown;
-  try {
-    out = await fn(diagram, layout);
-  } catch (e) {
-    if (!(e instanceof TypeError)) throw e;
-    out = await fn(source);
-  }
-  if (typeof out === 'string') return out;
-  if (out && typeof out === 'object') {
-    for (const k of ['xml', 'source', 'text', 'content']) if (typeof (out as Record<string, unknown>)[k] === 'string') return (out as Record<string, string>)[k];
-  }
-  throw new Error(`${fn.name || 'exporter'} returned ${typeof out}, expected a string`);
-}
-
 export interface ExportOutput {
   data: string | Buffer;
   contentType: string;
@@ -98,16 +69,21 @@ export interface ExportOutput {
 }
 
 export async function exportSource(source: string, format: ExportFormat, opts: PngRenderOpts = {}): Promise<ExportOutput> {
-  const result = await renderDiagram(source, opts);
+  const icons = opts.icons ?? defaultIcons();
+  const result = await renderDiagram(source, { ...opts, icons });
+  const { diagram, layout } = result;
+  const theme = opts.theme && THEMES.includes(opts.theme) ? opts.theme : undefined;
   const base = { contentType: CONTENT_TYPES[format], extension: EXTENSIONS[format], result };
-  if (format === 'svg') return { ...base, data: result.svg };
-  if (format === 'png') return { ...base, data: svgToPng(result.svg, { scale: opts.scale, maxSize: opts.maxSize }) };
-  const fn = interopFn(format);
-  if (!fn) {
-    throw new NotImplementedError(
-      `${format === 'drawio' ? 'draw.io' : 'Mermaid'} export`,
-      `This version of @flowdraft/core has no ${INTEROP[format]}. Export as svg or png instead.`,
-    );
+  switch (format) {
+    case 'svg':
+      return { ...base, data: result.svg };
+    case 'png':
+      return { ...base, data: svgToPng(result.svg, { scale: opts.scale, maxSize: opts.maxSize }) };
+    case 'drawio':
+      return { ...base, data: exportDrawio(diagram, layout, { icons: icons.resolver, theme }) };
+    case 'mermaid':
+      return { ...base, data: exportMermaid(diagram, { theme }) };
+    case 'excalidraw':
+      return { ...base, data: exportExcalidraw(diagram, layout, { icons: icons.resolver, theme }) };
   }
-  return { ...base, data: await callInterop(fn, source, result.diagram, result.layout) };
 }

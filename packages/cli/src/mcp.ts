@@ -23,6 +23,7 @@ import {
 import { ConflictError, ExistsError, FlowdraftError, NotFoundError } from './errors.js';
 import { defaultIcons, type IconRegistry } from './icons.js';
 import { packageVersion } from './paths.js';
+import { FORMAT_LABEL, IMPORT_FORMATS, IMPORT_LIMITS, ImportError, convertImport, defaultReadRoots, helmTemplate, isEmptyImport, phraseWarning, readImportPath, suggestName, type ImportFormat } from './importing.js';
 import { EXPORT_FORMATS, exportSource, formatFromPath, renderDiagram, type ExportFormat } from './rendering.js';
 import { svgSize, svgToPng } from './png.js';
 import { normalizeName, summarizeChange, type DiagramStore } from './store.js';
@@ -33,6 +34,11 @@ export interface McpOptions {
   icons?: IconRegistry;
   /** Folder relative export paths resolve against (default process.cwd()). */
   cwd?: string;
+  /**
+   * Extra folders import_diagram may read (--allow-read). It always may read cwd (unless that's / or the
+   * home folder) and the workspace; paths are checked after following symlinks.
+   */
+  allowRead?: string[];
 }
 
 /** Longest side of images returned to agents: big enough to read labels, small enough for their context. */
@@ -45,7 +51,8 @@ How to diagram with FlowDraft:
 2. Use search_icons for product logos (logos:aws-lambda, logos:postgresql) — never guess icon names.
 3. create_diagram with a descriptive name ("payments/checkout-flow"). It returns errors with line numbers and hints (fix them and call again), a structure summary, the editor link, and a PNG: look at it and fix what reads badly.
 4. For changes, prefer edit_diagram (structured operations): it keeps a person's layout, comments and formatting. Call read_diagram first when a person may have edited the diagram.
-5. Give the user the editor link; export_diagram writes svg/png/drawio/mermaid files.
+5. Give the user the editor link; export_diagram writes svg/png/drawio/mermaid/excalidraw files.
+To diagram something that already exists, import it instead of retyping it: import_diagram from: "terraform" path: "./infra" (also kubernetes manifests, helm charts, docker compose, mermaid, dot, drawio), then look at the image and tidy it with edit_diagram (shorter labels, drop noise, regroup).
 Never remove the "layout { }" block: it holds positions a person dragged into place.`;
 
 // ---------------------------------------------------------------------------
@@ -175,6 +182,7 @@ export const EXPORT_EXTENSIONS: Record<ExportFormat, string[]> = {
   png: ['.png'],
   drawio: ['.drawio', '.drawio.xml', '.dio'],
   mermaid: ['.mmd', '.mermaid'],
+  excalidraw: ['.excalidraw', '.excalidraw.json'],
 };
 
 const ALL_EXPORT_EXTENSIONS = Object.values(EXPORT_EXTENSIONS)
@@ -205,7 +213,7 @@ async function realTarget(p: string): Promise<string> {
 /**
  * Where export_diagram may write. Arguments come from a model (and possibly a prompt injection), so the
  * file must carry an export extension that matches the format: it can only ever create or replace
- * .svg/.png/.drawio/.mmd files, never a diagram's source, the history folder, a dotfile or a script,
+ * .svg/.png/.drawio/.mmd/.excalidraw files, never a diagram's source, the history folder, a dotfile or a script,
  * and never through a symlink.
  */
 export async function resolveExportTarget(
@@ -226,7 +234,7 @@ export async function resolveExportTarget(
       return { error: `"${path}" has a ${fromPath} extension but format is "${format}". Use a ${EXPORT_EXTENSIONS[format].join(' or ')} file, or drop format.` };
     }
     if (!fromPath) {
-      if (!format) return { error: `Can't tell the format from "${path}". Pass format (${EXPORT_FORMATS.join(', ')}) or use an extension: .svg, .png, .drawio, .mmd.` };
+      if (!format) return { error: `Can't tell the format from "${path}". Pass format (${EXPORT_FORMATS.join(', ')}) or use an extension: .svg, .png, .drawio, .mmd, .excalidraw.` };
       if (extname(target)) {
         return { error: `export_diagram only writes ${ALL_EXPORT_EXTENSIONS} files; "${path}" isn't one. Use e.g. "${path.replace(/\.[^./\\]*$/, '')}${EXPORT_EXTENSIONS[format][0]}".` };
       }
@@ -391,6 +399,7 @@ function safe<A>(fn: (args: A) => Promise<CallToolResult>): (args: A) => Promise
 export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): McpServer {
   const icons = opts.icons ?? defaultIcons();
   const cwd = opts.cwd ?? process.cwd();
+  const readRoots = defaultReadRoots(cwd, store.dir, opts.allowRead);
   const editorBase = () => {
     const u = typeof opts.editorUrl === 'function' ? opts.editorUrl() : opts.editorUrl;
     return u ? u.replace(/\/$/, '') : undefined;
@@ -412,6 +421,7 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
     const { width, height } = svgSize(result.svg);
     const link = editorLink(name);
     const errors = errorsOf(result.diagnostics);
+    const shrink = IMAGE_MAX / Math.max(width, height, 1);
     const text = [
       `${headline} — ${stats(result.diagram)}. Version ${version}.`,
       link ? `Editor: ${link}` : '',
@@ -419,7 +429,7 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
       `\nDiagnostics: ${formatDiagnosticsWithSource(result.diagnostics, source)}`,
       overlapNote(result.diagram, result.layout),
       `\nStructure:\n${summary(result.diagram)}`,
-      `\nThe rendered diagram (${Math.round(width)}×${Math.round(height)} px) is attached. Check that labels are readable, edges go where you meant and the flow reads in one direction; fix problems with edit_diagram (baseVersion "${version}").` +
+      `\nThe rendered diagram (${Math.round(width)}×${Math.round(height)} px${shrink < 1 ? `, shown at ${Math.round(shrink * 100)}% so small text may be hard to read` : ''}) is attached. Check that labels are readable, edges go where you meant and the flow reads in one direction; fix problems with edit_diagram (baseVersion "${version}").` +
         (errors.length ? ` Fix the ${plural(errors.length, 'error')} above first.` : ''),
     ]
       .filter(Boolean)
@@ -532,6 +542,109 @@ Example: {"name": "shop/checkout", "source": "title \\"Checkout\\"\\ndirection r
       }
       const extra = existing ? rewriteWarnings(existing.source, source) : [];
       return { content: await diagramReport(existing ? `Replaced "${name}"` : `Created "${name}"`, name, source, res.version, extra) };
+    }),
+  );
+
+  // --- import_diagram --------------------------------------------------------
+  server.registerTool(
+    'import_diagram',
+    {
+      title: 'Import a diagram from another format',
+      description: `Turn existing infrastructure or diagrams into a FlowDraft diagram: Terraform (.tf), Kubernetes manifests, Helm charts (rendered with helm template), Docker Compose, Mermaid flowcharts, Graphviz DOT or draw.io files. Saves it (like create_diagram) and returns the importer's notes on what it approximated or skipped, diagnostics, a structure summary, the editor URL and a PNG. Then look at the image and tidy it with edit_diagram.
+Pass source (the text) or path (a file or folder, relative to ${cwd} or absolute). path must be inside ${readRoots.join(' or ')} (hidden files and folders are never read); for files elsewhere, read them yourself and pass source. Folders: kubernetes reads every .yaml/.yml/.json below it, terraform every .tf (modules included); compose finds compose.yaml / docker-compose.yml. helm needs path: a chart folder (with Chart.yaml) or .tgz on disk.
+Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "path": "deploy/k8s", "name": "shop/k8s"} · {"from": "helm", "path": "charts/web", "values": ["charts/web/values-prod.yaml"]} · {"from": "mermaid", "source": "flowchart LR\\n  a --> b"}`,
+      inputSchema: {
+        from: z.enum(IMPORT_FORMATS as [ImportFormat, ...ImportFormat[]]).describe('Input format'),
+        name: z.string().optional().describe('Diagram name to save as, e.g. "infra/aws". Default: from the file, folder or chart name'),
+        source: z.string().optional().describe('The input text (a manifest, HCL, compose YAML, Mermaid, DOT or draw.io XML). Or pass path'),
+        path: z.string().optional().describe(`File or folder to read, relative to ${cwd} or absolute, inside ${readRoots.join(' or ')}`),
+        values: z.array(z.string()).optional().describe('helm: values files (--values), in order'),
+        valuesYaml: z.string().optional().describe('helm: inline values YAML applied after the files, e.g. "replicaCount: 3\\ningress:\\n  enabled: true"'),
+        releaseName: z.string().optional().describe('helm: release name (default: the chart\'s name, so objects are named like the chart)'),
+        namespace: z.string().optional().describe('helm: namespace to template into'),
+        rbac: z.boolean().optional().describe('kubernetes/helm: also draw RBAC objects (Roles, RoleBindings…); left out by default'),
+        foldServices: z.boolean().optional().describe('kubernetes/helm: draw each ClusterIP Service that fronts one workload as part of it (ports on its label, calls go workload → workload). Good for an overview of a microservices app'),
+        keepGlue: z.boolean().optional().describe('terraform: keep glue resources (associations, attachments, policies, subnet groups…) as nodes; left out by default'),
+        title: z.string().optional().describe('Diagram title (default: the importer\'s)'),
+        direction: z.enum(['right', 'down', 'left', 'up']).optional().describe('Flow direction (default: the importer\'s)'),
+        overwrite: z.boolean().optional().describe('Replace an existing diagram with this name'),
+      },
+      annotations: { destructiveHint: false, openWorldHint: false },
+    },
+    safe(async (args) => {
+      const { from, source, path, overwrite } = args;
+      if ((source === undefined) === (path === undefined)) {
+        return fail(`Pass exactly one of source (the ${FORMAT_LABEL[from]} text) or path (a file or folder).${from === 'helm' ? ' For helm, pass path: the chart folder or .tgz.' : ''}`);
+      }
+      if (from !== 'helm' && (args.values || args.valuesYaml || args.releaseName || args.namespace)) {
+        return fail(`values, valuesYaml, releaseName and namespace are for from: "helm" only; from is "${from}".`);
+      }
+      if (args.rbac && from !== 'kubernetes' && from !== 'helm') return fail(`rbac is for from: "kubernetes" or "helm"; from is "${from}".`);
+      if (args.foldServices && from !== 'kubernetes' && from !== 'helm') return fail(`foldServices is for from: "kubernetes" or "helm"; from is "${from}".`);
+      if (args.keepGlue && from !== 'terraform') return fail(`keepGlue is for from: "terraform"; from is "${from}".`);
+      const ctx = { cwd, workspace: store.dir, roots: readRoots };
+      let input: { text: string } | { files: { path: string; content: string }[] };
+      let what: string;
+      let notes: string[] = [];
+      let chart: string | undefined;
+      try {
+        if (source !== undefined) {
+          if (from === 'helm') return fail('Helm charts are imported from disk: pass path (a chart folder with Chart.yaml, or a .tgz). To import manifests you already rendered, use from: "kubernetes" with source.');
+          if (!source.trim()) return fail(`source is empty. Pass the ${FORMAT_LABEL[from]} text, or path.`);
+          if (Buffer.byteLength(source) > IMPORT_LIMITS.maxFileBytes) return fail(`source is over ${IMPORT_LIMITS.maxFileBytes >> 20} MB. Import a smaller part, or pass path to a folder (read in files of up to ${IMPORT_LIMITS.maxFileBytes >> 20} MB each).`);
+          input = { text: source };
+          what = `${FORMAT_LABEL[from]} source`;
+        } else if (from === 'helm') {
+          const res = await helmTemplate(path!, ctx, { values: args.values, valuesYaml: args.valuesYaml, releaseName: args.releaseName, namespace: args.namespace });
+          input = { files: res.files };
+          notes = res.notes;
+          chart = res.chart;
+          what = `Helm chart ${res.display} (helm template, release "${res.release}": ${plural(res.files.length, 'template')} rendered)`;
+        } else {
+          const res = await readImportPath(from, path!, ctx);
+          input = { files: res.files };
+          notes = res.notes;
+          what = `${FORMAT_LABEL[from]} ${res.isDir ? `folder ${res.display}/ (${plural(res.files.length, 'file')})` : res.display}`;
+        }
+      } catch (e) {
+        if (e instanceof ImportError) return fail(`Nothing was imported: ${e.message}.\nHint: ${e.hint}`);
+        throw e;
+      }
+      const title = args.title ?? (chart ? `${chart} (Helm chart)` : undefined);
+      const result = await convertImport(from, input, { title, direction: args.direction, rbac: args.rbac, foldServices: args.foldServices, keepGlue: args.keepGlue });
+      const warnings = [...notes, ...result.warnings].map((w) => phraseWarning(w, 'mcp'));
+      const shown = warnings.slice(0, 25).map((w) => `- ${w}`);
+      if (warnings.length > shown.length) shown.push(`- … ${warnings.length - shown.length} more`);
+      if (isEmptyImport(result)) {
+        return fail(`Nothing was imported from the ${what}: it has nothing to draw.${shown.length ? `\n\nImporter notes:\n${shown.join('\n')}` : ''}\nHint: check that from: "${from}" is the right format and the path points at the right files.`);
+      }
+
+      const name = normalizeName(args.name ?? suggestName(from, path, chart));
+      const parsed = parse(result.source).diagram;
+      const sampleId = parsed.nodes.find((n) => /[._-]/.test(n.id))?.id;
+      const big = parsed.nodes.length > 40;
+      const existing = (await store.exists(name)) ? await store.read(name) : undefined;
+      if (existing && !overwrite) {
+        return fail(
+          `A diagram named "${name}" already exists (version ${existing.version}, updated ${relativeTime(existing.updatedAt)}). Nothing was saved.\nHint: pass another name, or overwrite: true to replace it with the import.`,
+        );
+      }
+      let res;
+      try {
+        res = existing
+          ? await store.write(name, result.source, { author: 'agent', baseVersion: existing.version })
+          : await store.create(name, result.source, { author: 'agent' });
+      } catch (e) {
+        if (e instanceof ExistsError) return fail(`A diagram named "${name}" was just created by someone else. Nothing was saved.\nHint: pass another name.`);
+        if (e instanceof ConflictError) return conflictResult(e);
+        throw e;
+      }
+      const extra = [
+        shown.length ? `\nImporter notes (what was approximated or left out):\n${shown.join('\n')}` : '\nImporter notes: none.',
+        ...(existing ? rewriteWarnings(existing.source, result.source) : []),
+        `\nNext: look at the image, then tidy it for the reader with edit_diagram — shorter labels (update_node), drop what doesn't matter (remove_node), regroup (add_group with members), label the important edges. Ids come from the input${sampleId ? ` (e.g. "${sampleId}")` : ''}; the structure below lists them all.${big ? ` With ${parsed.nodes.length} nodes this is a big picture: consider removing detail (volumes, config objects) or importing a smaller part (a sub-folder or one file) for each diagram.` : ''}`,
+      ];
+      return { content: await diagramReport(`${existing ? 'Replaced' : 'Imported'} "${name}" from the ${what}`, name, result.source, res.version, extra) };
     }),
   );
 
@@ -706,7 +819,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
     'export_diagram',
     {
       title: 'Export a diagram to a file',
-      description: `Write a diagram to a file on disk as SVG, PNG, draw.io or Mermaid, e.g. for docs or a README. path is relative to the working directory (${cwd}) or absolute; the format is taken from its extension (.svg .png .drawio .mmd) unless given; a folder path (ending in "/") gets "<name>.<ext>" (SVG unless format is given). Folders are created; an existing file of the same type is replaced. Only .svg, .png, .drawio and .mmd files can be written. Example: {"name": "aws/serverless-api", "path": "docs/diagrams/serverless-api.svg"}`,
+      description: `Write a diagram to a file on disk as SVG, PNG, draw.io, Mermaid or Excalidraw, e.g. for docs or a README, or to open it in draw.io / excalidraw.com. path is relative to the working directory (${cwd}) or absolute; the format is taken from its extension (.svg .png .drawio .mmd .excalidraw) unless given; a folder path (ending in "/") gets "<name>.<ext>" (SVG unless format is given). Folders are created; an existing file of the same type is replaced. Only .svg, .png, .drawio, .mmd and .excalidraw files can be written. Example: {"name": "aws/serverless-api", "path": "docs/diagrams/serverless-api.svg"}`,
       inputSchema: {
         name: diagramName,
         path: z.string().describe('Output file, e.g. "docs/architecture.png"'),

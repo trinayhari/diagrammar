@@ -66,7 +66,8 @@ route, so the editor should encode names with `encodeURIComponent`.
 | `POST /api/diagrams/:name/rename` | `{ newName }` | `{ name }` |
 | `GET /api/diagrams/:name/history` | | `{ entries: [{ id, at, author, summary }] }` |
 | `GET /api/diagrams/:name/history/:id` | | `{ source }` |
-| `GET /api/diagrams/:name/export.(svg\|png\|drawio\|mermaid)` | `?theme=` `?scale=` `?download=0` | file download (`download=0` drops `Content-Disposition`, for `<img>`); 501 when core lacks the draw.io/Mermaid exporter |
+| `GET /api/diagrams/:name/export.(svg\|png\|drawio\|mermaid\|excalidraw)` | `?theme=` `?scale=` `?download=0` | file download (`download=0` drops `Content-Disposition`, for `<img>`); files are named `<name>.svg`, `.png`, `.drawio`, `.mmd`, `.excalidraw` |
+| `POST /api/import` | `{ from, source, name?, title?, direction?, overwrite?, author? }` | 201 `{ name, version, updatedAt, warnings, errors }` — converts `source` (text) with core's importer and creates the diagram (author default `user`). `from`: `mermaid`, `dot`, `drawio`, `kubernetes` (`k8s`), `terraform` (`tf`), `compose`; `helm` is refused (send `helm template` output as `kubernetes`). No name: `imported-<from>`, `-2`…; 409 if it exists unless `overwrite`; 400 `empty_import` (with `warnings`) when nothing could be drawn; `source` ≤ 5 MB. `warnings` are the importer's notes, `errors` counts parse errors in the result (normally 0) |
 | `POST /api/render.(svg\|png)` | `{ source, theme?, scale? }` | image (for previews of unsaved source); `X-Flowdraft-Errors` header counts errors |
 | `GET /api/icons/search?q=&limit=` | | `{ icons: [{ name, set }] }`, `name` being the full `prefix:name` (`logos:aws-lambda`), `set` its prefix |
 | `GET /api/icons/sets` | | `{ sets: [{ prefix, name, total, license, description }] }` |
@@ -88,12 +89,29 @@ and `/d/*` (or a plain fallback page listing diagrams when the editor isn't buil
 FlowDraft for the same folder already listens there, its URL is reused, and the process starts its own
 editor when that one stops; a different folder moves to the next port). It watches the folder even with
 `--no-editor`, so edits by other programs get history snapshots. `flowdraft serve` exposes the same server at `/mcp`. Tools: `diagram_syntax`, `search_icons`,
-`create_diagram`, `read_diagram`, `edit_diagram` (core edit ops; preferred for changes), `update_diagram`,
+`create_diagram`, `import_diagram`, `read_diagram`, `edit_diagram` (core edit ops; preferred for changes), `update_diagram`,
 `render_diagram`, `export_diagram`, `list_diagrams`, `delete_diagram`, `diagram_history`, `restore_version`.
 Results that change a diagram carry diagnostics with line numbers and hints, a `describe()` summary, the
 editor link and a PNG (longest side ≤ 1568 px). `export_diagram` only writes files with an export
-extension matching the format (`.svg`, `.png`, `.drawio`, `.mmd`; none given → the format's is added), never
-through a symlink or into `.flowdraft/`, so a model's arguments can't overwrite sources or other files. Resources: `flowdraft://syntax`,
+extension matching the format (`.svg`, `.png`, `.drawio`, `.mmd`, `.excalidraw`; none given → the format's is added), never
+through a symlink or into `.flowdraft/`, so a model's arguments can't overwrite sources or other files.
+
+`import_diagram {from, source? | path?, name?, overwrite?, title?, direction?, rbac?, foldServices?, keepGlue?, values?, valuesYaml?,
+releaseName?, namespace?}` converts with core's importers and saves like `create_diagram` (author `agent`; its result adds the
+importer's notes). `path` (relative to the server's cwd) must resolve, after symlinks, inside the server's cwd (left out when
+it's `/` or the home folder), the workspace or a `--allow-read <dir>` / `$FLOWDRAFT_ALLOW_READ` folder, with no hidden segment
+(`.ssh`, `.aws`, `.env`…) below that folder; anything else is refused with a hint to pass the text as `source`. It is a file or a folder: `kubernetes` reads `*.yaml|*.yml|*.json` and
+`terraform` `*.tf|*.tf.json` recursively (skipping dot-folders, `node_modules`, folders more than 8 levels down and symlinks that
+leave the folder), `compose` finds `compose.yaml`/`docker-compose.yml`; single files must carry the format's extension (so a
+path can't pull a key into a diagram; a symlink's target must carry it too), nothing inside a `.flowdraft/` folder is read (also
+through symlinks), and reads stop at 500 files, 5 MB per file, 20 MB in total and 20,000 folder entries searched (each skip is
+reported). Inline `source` is capped at 5 MB, and `POST /api/import` bodies at 10 MB (413). `helm` runs `helm template <release> <chart>
+--skip-tests [--values f]… [--namespace ns]` on a local chart folder or `.tgz` (never a repository; release defaults to the
+chart's name) with a 30 s timeout, `HELM_NO_PLUGINS=1` and output capped at 20 MB, and feeds the output to `importKubernetes`.
+Values files must be `.yaml|.yml|.json`, and a chart folder with a symlink pointing outside it is refused (helm follows links,
+so a template could print the linked file); the binary is `$FLOWDRAFT_HELM` or `helm` on
+`PATH`, and without one the error says to install helm or import rendered YAML as `kubernetes`. The CLI's
+`flowdraft import <from> <path|-> [-o file.fd | --name n --dir ws]` shares this code (`src/importing.ts`). Resources: `flowdraft://syntax`,
 `flowdraft://diagrams/{+name}`. Prompt: `draw_diagram`.
 Icons: `logos`, `lucide`, `simple-icons` and `mdi` Iconify sets. PNGs use bundled Inter fonts so text
 renders on machines with no fonts installed.

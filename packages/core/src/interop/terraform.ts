@@ -193,6 +193,24 @@ function providerRegions(files: HclItem[][]): Map<string, string> {
   return out;
 }
 
+/**
+ * A module source short enough for a label: "terraform-google-modules/project-factory/google//modules/project_services"
+ * → "project-factory › project_services", "git::https://github.com/org/repo.git//vpc?ref=v1" → "repo › vpc".
+ */
+function shortModuleSource(source: string): string {
+  if (!source) return 'module';
+  if (/^\.{1,2}\//.test(source)) return source;
+  const forced = /^[a-z0-9]+::/i.test(source) || /^[a-z]+:\/\//i.test(source.replace(/^[a-z0-9]+::/i, ''));
+  const s = source.replace(/^[a-z0-9]+::/i, '').replace(/^[a-z]+:\/\//i, '').replace(/\?.*$/, '');
+  const [main, ...rest] = s.split('//');
+  const segs = main.replace(/\.git$/, '').split('/').filter(Boolean);
+  // registry "namespace/name/provider", or "host/namespace/name/provider": the name is the part before the provider
+  const registry = !forced && ((segs.length === 3 && !segs[0].includes('.')) || (segs.length === 4 && segs[0].includes('.')));
+  const name = (registry ? segs[segs.length - 2] : segs[segs.length - 1]) ?? main;
+  const leaf = rest.join('/').split('/').filter(Boolean).pop();
+  return leaf ? `${name} › ${leaf}` : name;
+}
+
 /** The conventional names that carry no meaning (`resource "aws_vpc" "this"`). */
 function generic(name: string) {
   return /^(this|main|default|primary|self|it|resource|example)$/i.test(name);
@@ -516,7 +534,7 @@ function importTerraformUnsafe(files: SourceFile[] | string, opts: TerraformImpo
     if (moduleGroups.has(c.addr)) continue;
     const parent = containerOf(c.addr);
     if (parent && !b.groups.has(parent)) declareGroup(parent);
-    b.node(c.addr, `module.${c.name}\n${c.source || 'module'}`, { icon: 'logos:terraform-icon', shape: 'rounded', color: 'purple' }, parent);
+    b.node(c.addr, `module.${c.name}\n${shortModuleSource(c.source)}`, { icon: 'logos:terraform-icon', shape: 'rounded', color: 'purple' }, parent);
   }
 
   // Edges
@@ -559,10 +577,17 @@ function importTerraformUnsafe(files: SourceFile[] | string, opts: TerraformImpo
   b.pruneEmptyGroups(new Set([...moduleGroups, ...resources.filter((r) => isContainerType(r.type)).map((r) => r.addr)]));
   const glue = resources.filter(isGlue).length;
   if (glue) warnings.push(`Left out ${glue} glue resource${glue > 1 ? 's' : ''} (associations, attachments, rules, subnet groups, …); pass { keepGlue: true } to draw them.`);
-  const remoteModules = [...callsByAddr.values()].filter((c) => !moduleGroups.has(c.addr));
-  if (remoteModules.length)
+  const unexpanded = [...callsByAddr.values()].filter((c) => !moduleGroups.has(c.addr));
+  const remote = unexpanded.filter((c) => !c.local);
+  const missingLocal = unexpanded.filter((c) => c.local);
+  const callList = (ms: ModCall[]) => ms.map((m) => `${m.addr} = ${m.source || '?'}`).join(', ');
+  if (remote.length)
     warnings.push(
-      `Drew ${remoteModules.length > 1 ? `${remoteModules.length} modules as single nodes` : 'a module as a single node'} (${remoteModules.map((m) => m.addr).join(', ')}); include the module's .tf files to expand ${remoteModules.length > 1 ? 'them' : 'it'}.`,
+      `Drew ${remote.length > 1 ? `${remote.length} registry/remote modules as single nodes` : 'a registry/remote module as a single node'} (${callList(remote)}): ${remote.length > 1 ? 'their' : 'its'} resources aren't in these files. Relabel ${remote.length > 1 ? 'them' : 'it'} for the reader, e.g. by what ${remote.length > 1 ? 'they create' : 'it creates'}.`,
+    );
+  if (missingLocal.length)
+    warnings.push(
+      `Drew ${missingLocal.length > 1 ? `${missingLocal.length} local modules as single nodes` : 'a local module as a single node'} (${callList(missingLocal)}): ${missingLocal.length > 1 ? 'their folders weren\'t' : 'its folder wasn\'t'} in the input. Import the folder that holds both the root and the module's .tf files to expand ${missingLocal.length > 1 ? 'them' : 'it'}.`,
     );
   const provNote = providers.map((p) => own(PROVIDER_NAMES, p) ?? p).join(', ');
   b.comments.push(`Imported from Terraform (${parsed.length} file${parsed.length === 1 ? '' : 's'}, ${resources.length} resources; providers: ${provNote}). Ids are Terraform addresses.`);
