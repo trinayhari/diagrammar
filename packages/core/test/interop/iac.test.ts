@@ -64,6 +64,21 @@ describe('importKubernetes', () => {
     const bad = importKubernetes('kind: [');
     expect(bad.warnings[0]).toMatch(/YAML error/);
   });
+
+  it('imports a kubectl dump: folds owned ReplicaSets and Pods, reads typed Lists, ignores {{ }} in data', () => {
+    const { source, warnings } = importKubernetes(fixtureFiles('k8s-dump'));
+    const d = parseClean(source);
+    expect(d.nodes.map((n) => n.id).sort()).toEqual(['cm.cart-alerts', 'deploy.cart', 'pod.debug', 'svc.cart']);
+    expect(edgeIds(d)).toEqual(['deploy.cart->cm.cart-alerts', 'svc.cart->deploy.cart']);
+    expect(warnings).toEqual(['Folded 1 ReplicaSet and 2 Pods into the workloads that own them (ownerReferences).']);
+    // Go-template text that isn't Helm (Prometheus/Alertmanager templates) doesn't make the file a "Helm template"
+    const prom = importKubernetes('apiVersion: v1\nkind: ConfigMap\nmetadata: {name: am}\ndata:\n  t: |\n    {{ define "slack.title" }}{{ range .Alerts }}{{ .Labels.alertname }}{{ end }}{{ end }}\n');
+    expect(prom.warnings).toEqual([]);
+    expect(parseClean(prom.source).nodes.map((n) => n.id)).toEqual(['cm.am']);
+    // an unquoted template that breaks YAML gets the Helm hint with the YAML error
+    const raw = importKubernetes([{ path: 'templates/svc.yaml', content: 'kind: Service\nmetadata:\n  labels:\n    {{- include "x.labels" . | nindent 4 }}\n' }]);
+    expect(raw.warnings[0]).toMatch(/YAML error.*helm template/);
+  });
 });
 
 describe('importTerraform', () => {

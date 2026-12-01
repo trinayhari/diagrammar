@@ -69,6 +69,13 @@ function podLabels(r: K8sRes): Record<string, string> {
   return r.doc.spec?.template?.metadata?.labels ?? r.doc.metadata?.labels ?? {};
 }
 
+/**
+ * A Go-template action that reads Helm's built-in objects. A bare `{{` is not enough: rendered manifests carry
+ * `{{ $labels.pod }}`, `{{ range .Alerts }}` or `{{ template "slack.title" . }}` in PrometheusRules, Grafana
+ * dashboards, Argo workflows and Alertmanager configs. Other templates show up as YAML errors (see below).
+ */
+const HELM_ACTION = /\{\{-?[^}]*\.(?:Values|Release|Chart|Capabilities|Files)\b/;
+
 function matches(selector: Record<string, unknown>, labels: Record<string, unknown>) {
   const keys = Object.keys(selector);
   return keys.length > 0 && keys.every((k) => String(labels[k]) === String(selector[k]));
@@ -85,7 +92,8 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
   const resources: K8sRes[] = [];
   const add = (doc: unknown, path: string) => {
     if (!isObj(doc)) return;
-    if (doc.kind === 'List' || (Array.isArray(doc.items) && !doc.kind)) {
+    // List, and typed lists such as ConfigMapList or DeploymentList (what `kubectl get … -o yaml` prints)
+    if (Array.isArray(doc.items) && (!doc.kind || (typeof doc.kind === 'string' && /List$/.test(doc.kind)))) {
       for (const it of arr(doc.items)) add(it, path);
       return;
     }
@@ -98,7 +106,7 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
     resources.push({ kind: doc.kind, name: String(meta.name ?? meta.generateName ?? 'unnamed'), namespace: scoped ? null : String(meta.namespace ?? 'default'), doc });
   };
   for (const f of list) {
-    if (/\{\{.*\}\}/.test(f.content)) {
+    if (HELM_ACTION.test(f.content)) {
       warnings.push(`${f.path} looks like a Helm template. Render the chart first (helm template <release> <chart> > out.yaml) and import the rendered YAML.`);
       continue;
     }
@@ -112,7 +120,8 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
     }
     for (const d of parseAllDocuments(f.content, { merge: YAML_OPTIONS.merge })) {
       if (d.errors.length) {
-        warnings.push(`${f.path}: YAML error: ${d.errors[0].message.split('\n')[0]}`);
+        const helm = /\{\{/.test(f.content) ? ' If this is a Helm template, render the chart first (helm template <release> <chart>).' : '';
+        warnings.push(`${f.path}: YAML error: ${d.errors[0].message.split('\n')[0]}${helm}`);
         continue;
       }
       try {
@@ -127,7 +136,29 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
     return { source: new SourceBuilder().toString(), warnings };
   }
 
-  const shown = resources.filter((r) => r.kind !== 'Namespace' && (opts.rbac || !RBAC.has(r.kind)) && r.kind !== 'CustomResourceDefinition');
+  // Live-cluster dumps (`kubectl get all -o yaml`) list each Deployment's ReplicaSets and Pods too: fold objects
+  // whose owner (by ownerReferences, transitively) is in the input into that owner instead of drawing them all.
+  const key = (kind: string, name: string, ns: string | null) => `${kind}\u0000${ns ?? ''}\u0000${name}`;
+  const byKey = new Map(resources.map((r) => [key(r.kind, r.name, r.namespace), r]));
+  const ownerOf = (r: K8sRes): K8sRes | undefined => {
+    for (const o of arr(r.doc.metadata?.ownerReferences)) {
+      if (typeof o.kind !== 'string' || typeof o.name !== 'string') continue;
+      const hit = byKey.get(key(o.kind, o.name, CLUSTER_SCOPED.has(o.kind) ? null : r.namespace));
+      if (hit && hit !== r) return hit;
+    }
+    return undefined;
+  };
+  const folded = new Map<string, number>(); // kind → count
+  const owned = new Set<K8sRes>();
+  for (const r of resources) {
+    if (!WORKLOADS.has(r.kind)) continue;
+    const owner = ownerOf(r);
+    if (owner && WORKLOADS.has(owner.kind)) {
+      owned.add(r);
+      folded.set(r.kind, (folded.get(r.kind) ?? 0) + 1);
+    }
+  }
+  const shown = resources.filter((r) => r.kind !== 'Namespace' && !owned.has(r) && (opts.rbac || !RBAC.has(r.kind)) && r.kind !== 'CustomResourceDefinition');
   const skippedRbac = resources.filter((r) => !opts.rbac && RBAC.has(r.kind)).length;
   const namespaces = [...new Set(resources.map((r) => r.namespace).filter((n): n is string => !!n))];
   for (const r of resources) if (r.kind === 'Namespace' && !namespaces.includes(r.name)) namespaces.push(r.name);
@@ -283,6 +314,8 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
     }
   }
 
+  if (folded.size)
+    warnings.push(`Folded ${[...folded].map(([k, n]) => `${n} ${k}${n > 1 ? 's' : ''}`).join(' and ')} into the workloads that own them (ownerReferences).`);
   if (missing.size) warnings.push(`Referenced but not in the manifests (no node drawn): ${[...missing].slice(0, 10).join(', ')}${missing.size > 10 ? ', …' : ''}.`);
   if (skippedRbac) warnings.push(`Left out ${skippedRbac} RBAC object${skippedRbac > 1 ? 's' : ''}; pass { rbac: true } to draw them.`);
   b.pruneEmptyGroups();
