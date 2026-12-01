@@ -175,6 +175,7 @@ export const EXPORT_EXTENSIONS: Record<ExportFormat, string[]> = {
   png: ['.png'],
   drawio: ['.drawio', '.drawio.xml', '.dio'],
   mermaid: ['.mmd', '.mermaid'],
+  excalidraw: ['.excalidraw', '.excalidraw.json'],
 };
 
 const ALL_EXPORT_EXTENSIONS = Object.values(EXPORT_EXTENSIONS)
@@ -205,7 +206,7 @@ async function realTarget(p: string): Promise<string> {
 /**
  * Where export_diagram may write. Arguments come from a model (and possibly a prompt injection), so the
  * file must carry an export extension that matches the format: it can only ever create or replace
- * .svg/.png/.drawio/.mmd files, never a diagram's source, the history folder, a dotfile or a script,
+ * .svg/.png/.drawio/.mmd/.excalidraw files, never a diagram's source, the history folder, a dotfile or a script,
  * and never through a symlink.
  */
 export async function resolveExportTarget(
@@ -226,7 +227,7 @@ export async function resolveExportTarget(
       return { error: `"${path}" has a ${fromPath} extension but format is "${format}". Use a ${EXPORT_EXTENSIONS[format].join(' or ')} file, or drop format.` };
     }
     if (!fromPath) {
-      if (!format) return { error: `Can't tell the format from "${path}". Pass format (${EXPORT_FORMATS.join(', ')}) or use an extension: .svg, .png, .drawio, .mmd.` };
+      if (!format) return { error: `Can't tell the format from "${path}". Pass format (${EXPORT_FORMATS.join(', ')}) or use an extension: .svg, .png, .drawio, .mmd, .excalidraw.` };
       if (extname(target)) {
         return { error: `export_diagram only writes ${ALL_EXPORT_EXTENSIONS} files; "${path}" isn't one. Use e.g. "${path.replace(/\.[^./\\]*$/, '')}${EXPORT_EXTENSIONS[format][0]}".` };
       }
@@ -706,7 +707,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
     'export_diagram',
     {
       title: 'Export a diagram to a file',
-      description: `Write a diagram to a file on disk as SVG, PNG, draw.io or Mermaid, e.g. for docs or a README. path is relative to the working directory (${cwd}) or absolute; the format is taken from its extension (.svg .png .drawio .mmd) unless given; a folder path (ending in "/") gets "<name>.<ext>" (SVG unless format is given). Folders are created; an existing file of the same type is replaced. Only .svg, .png, .drawio and .mmd files can be written. Example: {"name": "aws/serverless-api", "path": "docs/diagrams/serverless-api.svg"}`,
+      description: `Write a diagram to a file on disk as SVG, PNG, draw.io, Mermaid or Excalidraw, e.g. for docs or a README, or to open it in draw.io / excalidraw.com. path is relative to the working directory (${cwd}) or absolute; the format is taken from its extension (.svg .png .drawio .mmd .excalidraw) unless given; a folder path (ending in "/") gets "<name>.<ext>" (SVG unless format is given). Folders are created; an existing file of the same type is replaced. Only .svg, .png, .drawio, .mmd and .excalidraw files can be written. Example: {"name": "aws/serverless-api", "path": "docs/diagrams/serverless-api.svg"}`,
       inputSchema: {
         name: diagramName,
         path: z.string().describe('Output file, e.g. "docs/architecture.png"'),

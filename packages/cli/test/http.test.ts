@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { EXAMPLES } from '@flowdraft/core';
 import { createApp } from '../src/http.js';
-import { interopAvailable } from '../src/rendering.js';
+
 import { DiagramStore } from '../src/store.js';
 import { SAMPLE, tempDir } from './helpers.js';
 
@@ -119,7 +119,7 @@ describe('diagrams API', () => {
     expect((await req('/api/diagrams/h/history/20200101T000000000Z-user')).status).toBe(404);
   });
 
-  it('exports svg and png (and drawio/mermaid when core has them)', async () => {
+  it('exports svg, png, drawio, mermaid and excalidraw', async () => {
     await store.write('aws/app', EXAMPLES['aws-serverless'].source);
     let res = await req('/api/diagrams/aws/app/export.svg?theme=dark');
     expect(res.status).toBe(200);
@@ -134,14 +134,21 @@ describe('diagrams API', () => {
     const png = Buffer.from(await res.arrayBuffer());
     expect(png.subarray(1, 4).toString()).toBe('PNG');
 
-    for (const format of ['drawio', 'mermaid'] as const) {
-      res = await req(`/api/diagrams/aws/app/export.${format}`);
-      if (interopAvailable(format)) expect(res.status).toBe(200);
-      else {
-        expect(res.status).toBe(501);
-        expect(await res.json()).toMatchObject({ code: 'not_implemented', hint: expect.stringContaining('svg') });
-      }
-    }
+    res = await req('/api/diagrams/aws/app/export.drawio');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-disposition')).toContain('app.drawio');
+    expect(await res.text()).toMatch(/^<mxfile[\s\S]*<mxCell/);
+    res = await req('/api/diagrams/aws/app/export.mermaid');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-disposition')).toContain('app.mmd');
+    expect(await res.text()).toMatch(/^(---[\s\S]*?---\n)?flowchart /);
+    res = await req('/api/diagrams/aws/app/export.excalidraw');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/vnd.excalidraw+json');
+    expect(res.headers.get('content-disposition')).toContain('app.excalidraw');
+    const scene = JSON.parse(await res.text());
+    expect(scene.type).toBe('excalidraw');
+    expect(scene.elements.length).toBeGreaterThan(0);
     expect((await req('/api/diagrams/aws/app/export.pdf')).status).toBe(400);
     expect((await req('/api/diagrams/missing/export.svg')).status).toBe(404);
   });
