@@ -1,0 +1,171 @@
+/** Workspace on disk through `flowdraft serve` (see docs/ARCHITECTURE.md, "HTTP API"). */
+import { ApiIconSource } from './icons';
+import {
+  BackendError,
+  ConflictError,
+  ExistsError,
+  NotFoundError,
+  type Backend,
+  type BackendEvent,
+  type BackendInfo,
+  type DiagramDoc,
+  type DiagramMeta,
+  type HistoryEntry,
+  type IconSource,
+  type SaveResult,
+} from './types';
+
+type Fetch = typeof fetch;
+
+/** Minimal EventSource surface (so tests can pass a fake). */
+export interface EventSourceLike {
+  addEventListener(type: string, fn: (e: MessageEvent) => void): void;
+  onopen: ((e: Event) => void) | null;
+  onerror: ((e: Event) => void) | null;
+  close(): void;
+}
+
+/** Diagram names are paths ("payments/checkout"); keep the slashes, encode each segment. */
+export const encodeName = (name: string) => name.split('/').map(encodeURIComponent).join('/');
+
+export interface ApiBackendOptions {
+  base?: string;
+  fetch?: Fetch;
+  eventSource?: (url: string) => EventSourceLike;
+  info?: Partial<BackendInfo>;
+}
+
+export class ApiBackend implements Backend {
+  readonly info: BackendInfo;
+  readonly icons: IconSource;
+  private base: string;
+  private fetchFn: Fetch;
+  private makeES: (url: string) => EventSourceLike;
+  private es: EventSourceLike | null = null;
+  private listeners = new Set<(e: BackendEvent) => void>();
+
+  constructor(opts: ApiBackendOptions = {}) {
+    this.base = opts.base ?? '';
+    this.fetchFn = opts.fetch ?? ((...a) => fetch(...a));
+    this.makeES = opts.eventSource ?? ((url) => new EventSource(url) as unknown as EventSourceLike);
+    this.info = { kind: 'api', ...opts.info };
+    this.icons = new ApiIconSource(this.base, this.fetchFn);
+  }
+
+  private async req<T>(method: string, path: string, body?: unknown): Promise<T> {
+    let res: Response;
+    try {
+      res = await this.fetchFn(this.base + path, {
+        method,
+        headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+    } catch (e) {
+      throw new BackendError(`Network error: ${(e as Error).message}`, 0, 'Is `flowdraft serve` still running?');
+    }
+    const text = await res.text();
+    let data: unknown = undefined;
+    try {
+      data = text ? JSON.parse(text) : undefined;
+    } catch {
+      data = text;
+    }
+    if (!res.ok) {
+      const d = (data ?? {}) as { error?: string; hint?: string; current?: { source: string; version: string } };
+      if (res.status === 409 && d.current) throw new ConflictError(d.current);
+      const err = new BackendError(d.error ?? `${method} ${path} failed (${res.status})`, res.status, d.hint);
+      throw err;
+    }
+    return data as T;
+  }
+
+  async list(): Promise<DiagramMeta[]> {
+    const r = await this.req<{ diagrams: DiagramMeta[] }>('GET', '/api/diagrams');
+    return r.diagrams ?? [];
+  }
+
+  async get(name: string): Promise<DiagramDoc> {
+    try {
+      return await this.req<DiagramDoc>('GET', `/api/diagrams/${encodeName(name)}`);
+    } catch (e) {
+      if (e instanceof BackendError && e.status === 404) throw new NotFoundError(name);
+      throw e;
+    }
+  }
+
+  async save(name: string, source: string, baseVersion?: string): Promise<SaveResult> {
+    return this.req<SaveResult>('PUT', `/api/diagrams/${encodeName(name)}`, { source, baseVersion, author: 'user' });
+  }
+
+  async create(opts: { name?: string; source?: string; template?: string }): Promise<DiagramDoc> {
+    let r: { name: string; source?: string; version?: string; updatedAt?: string | number };
+    try {
+      r = await this.req('POST', '/api/diagrams', opts);
+    } catch (e) {
+      if (e instanceof BackendError && e.status === 409) throw new ExistsError(opts.name ?? '');
+      throw e;
+    }
+    // The contract doesn't pin the response down beyond the name; read the document back when needed.
+    if (r.source !== undefined && r.version) return { name: r.name, source: r.source, version: r.version, updatedAt: r.updatedAt ?? Date.now() };
+    return this.get(r.name);
+  }
+
+  async remove(name: string): Promise<void> {
+    await this.req('DELETE', `/api/diagrams/${encodeName(name)}`);
+  }
+
+  async rename(name: string, newName: string): Promise<string> {
+    const r = await this.req<{ name: string }>('POST', `/api/diagrams/${encodeName(name)}/rename`, { newName });
+    return r.name;
+  }
+
+  async history(name: string): Promise<HistoryEntry[]> {
+    const r = await this.req<{ entries: HistoryEntry[] }>('GET', `/api/diagrams/${encodeName(name)}/history`);
+    return [...(r.entries ?? [])].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+  }
+
+  async historySource(name: string, id: string): Promise<string> {
+    const r = await this.req<{ source: string }>('GET', `/api/diagrams/${encodeName(name)}/history/${encodeURIComponent(id)}`);
+    return r.source;
+  }
+
+  exportUrl(name: string, format: 'svg' | 'png' | 'drawio' | 'mermaid', theme?: string) {
+    return `${this.base}/api/diagrams/${encodeName(name)}/export.${format}${theme ? `?theme=${encodeURIComponent(theme)}` : ''}`;
+  }
+
+  subscribe(listener: (ev: BackendEvent) => void) {
+    this.listeners.add(listener);
+    if (!this.es) this.connect();
+    return () => {
+      this.listeners.delete(listener);
+      if (!this.listeners.size) {
+        this.es?.close();
+        this.es = null;
+      }
+    };
+  }
+
+  private emit(ev: BackendEvent) {
+    for (const l of this.listeners) l(ev);
+  }
+
+  private connect() {
+    const es = this.makeES(`${this.base}/api/events`);
+    this.es = es;
+    const on = (type: 'change' | 'delete' | 'rename') =>
+      es.addEventListener(type, (e: MessageEvent) => {
+        try {
+          const data = JSON.parse(e.data);
+          this.emit({ type, ...data } as BackendEvent);
+        } catch {
+          /* ignore malformed events */
+        }
+      });
+    on('change');
+    on('delete');
+    on('rename');
+    es.onopen = () => this.emit({ type: 'status', connected: true });
+    // EventSource reconnects by itself; tell the UI meanwhile.
+    es.onerror = () => this.emit({ type: 'status', connected: false });
+  }
+}
