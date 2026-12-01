@@ -39,7 +39,9 @@ another diagram tool, import it instead of retyping it, then edit the result int
    `{"from": "kubernetes", "path": "deploy/k8s"}`, `{"from": "helm", "path": "charts/web", "values": ["charts/web/values-prod.yaml"]}`
    (needs `helm` installed; otherwise run `helm template` yourself and import the YAML as `kubernetes`),
    `{"from": "compose", "path": "."}`, or `{"from": "mermaid", "source": "flowchart LR ..."}`.
-2. Read the importer's notes (what it approximated or left out) and look at the image.
+   For an overview of a microservices app, add `"foldServices": true` (each Service drawn as its workload).
+   `path` must be inside the folder the server runs in or the workspace; for other files, pass their text as `source`.
+2. Read the importer's notes (what it approximated or left out, objects defined twice) and look at the image.
 3. Tidy with `edit_diagram`: shorter labels, remove noise (config maps, volumes, glue), regroup, label the
    main edges, set `direction`. A big import (40+ nodes) usually wants splitting: import a sub-folder or one
    file per diagram.

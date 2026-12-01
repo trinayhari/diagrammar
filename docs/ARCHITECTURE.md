@@ -96,7 +96,7 @@ editor link and a PNG (longest side ≤ 1568 px). `export_diagram` only writes f
 extension matching the format (`.svg`, `.png`, `.drawio`, `.mmd`, `.excalidraw`; none given → the format's is added), never
 through a symlink or into `.flowdraft/`, so a model's arguments can't overwrite sources or other files.
 
-`import_diagram {from, source? | path?, name?, overwrite?, title?, direction?, rbac?, keepGlue?, values?, valuesYaml?,
+`import_diagram {from, source? | path?, name?, overwrite?, title?, direction?, rbac?, foldServices?, keepGlue?, values?, valuesYaml?,
 releaseName?, namespace?}` converts with core's importers and saves like `create_diagram` (author `agent`; its result adds the
 importer's notes). `path` (relative to the server's cwd) must resolve, after symlinks, inside the server's cwd (left out when
 it's `/` or the home folder), the workspace or a `--allow-read <dir>` / `$FLOWDRAFT_ALLOW_READ` folder, with no hidden segment
