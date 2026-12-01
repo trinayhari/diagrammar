@@ -570,8 +570,7 @@ export function parse(source: string): ParseResult {
     }
   }
 
-  // Group cycles are impossible (lexical nesting), but check edges to self.
-  for (const e of diagram.edges) if (e.from === e.to) warn(e.line, `Edge from "${e.from}" to itself`, 'Self-loops are drawn as a small loop.');
+  // Self-loops (a state that stays put) are fine: they're drawn as a small loop, so they get no warning.
 
   diagram.nodes = [...nodes.values()];
   diagram.groups = [...groups.values()];

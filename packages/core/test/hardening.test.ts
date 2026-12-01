@@ -109,3 +109,11 @@ describe('setNodePositions', () => {
     expect(setNodePositions(src, { gone: { x: 1, y: 2 }, a: { x: NaN, y: 0 } })).toBe(src);
   });
 });
+
+describe('self-loops', () => {
+  it('parse without diagnostics, as in a state machine', () => {
+    const { diagram } = parse('idle -> running: start\nrunning -> running: tick\nrunning -> idle: stop\n');
+    expect(diagram.diagnostics).toEqual([]);
+    expect(diagram.edges.map((e) => e.id)).toContain('running->running');
+  });
+});
