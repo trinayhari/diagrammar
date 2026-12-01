@@ -1,0 +1,202 @@
+/**
+ * The render pipeline: parse (sync) → ELK layout (async, in a Web Worker when available) → pins → SVG.
+ * ELK runs without pinned positions and the result is cached by the diagram's layout-relevant structure,
+ * so dragging, recoloring and re-pinning never re-run ELK — `applyPinned` re-routes the affected edges.
+ */
+import { applyPinned, layoutDiagram, parse, renderSvg, type Diagnostic, type Diagram, type IconData, type Layout, type ParseResult, type Point } from '@flowdraft/core';
+
+export interface View {
+  source: string;
+  parsed: ParseResult;
+  diagram: Diagram;
+  /** ELK layout before pins (cached). */
+  base: Layout;
+  /** Layout with pins applied. */
+  layout: Layout;
+}
+
+/** Everything that affects ELK's result (not colors, styles, or pinned positions). */
+export function layoutSignature(d: Diagram): string {
+  return JSON.stringify([
+    d.direction,
+    d.spacing,
+    d.nodes.map((n) => [n.id, n.label, n.parent, n.shape, n.icon ? 1 : 0, n.width, n.height]),
+    d.groups.map((g) => [g.id, g.label, g.parent]),
+    d.edges.map((e) => [e.id, e.from, e.to, e.label]),
+  ]);
+}
+
+export function cloneLayout(l: Layout): Layout {
+  return {
+    width: l.width,
+    height: l.height,
+    nodes: { ...l.nodes },
+    groups: { ...l.groups },
+    edges: { ...l.edges },
+  };
+}
+
+type LayoutFn = (d: Diagram) => Promise<Layout>;
+
+const WORKER_TIMEOUT_MS = 5000;
+
+function workerLayout(): LayoutFn | null {
+  if (typeof Worker === 'undefined' || typeof window === 'undefined') return null;
+  let worker: Worker | null = null;
+  let seq = 0;
+  let failures = 0;
+  const pending = new Map<number, { resolve: (l: Layout) => void; reject: (e: Error) => void }>();
+  const start = () => {
+    try {
+      worker = new Worker(new URL('./layout.worker.ts', import.meta.url), { type: 'module' });
+    } catch {
+      worker = null;
+      return;
+    }
+    worker.addEventListener('message', (e: MessageEvent<{ __fd?: number; layout?: Layout; error?: string }>) => {
+      const id = e.data?.__fd;
+      if (typeof id !== 'number') return; // not ours
+      const p = pending.get(id);
+      if (!p) return;
+      pending.delete(id);
+      if (e.data.layout) p.resolve(e.data.layout);
+      else p.reject(new Error(e.data.error ?? 'Layout failed'));
+    });
+    worker.addEventListener('error', () => restart());
+  };
+  const restart = () => {
+    worker?.terminate();
+    for (const p of pending.values()) p.reject(new Error('Layout worker restarted'));
+    pending.clear();
+    failures++;
+    // A worker that keeps failing is given up on: layout then runs on the main thread.
+    if (failures < 3) start();
+    else worker = null;
+  };
+  start();
+  if (!worker) return null;
+  return (d) => {
+    const w = worker;
+    if (!w) return layoutDiagram(d);
+    const id = ++seq;
+    return new Promise<Layout>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (!pending.has(id)) return;
+        restart();
+      }, WORKER_TIMEOUT_MS);
+      pending.set(id, {
+        resolve: (l) => {
+          clearTimeout(timer);
+          failures = 0;
+          resolve(l);
+        },
+        reject: (e) => {
+          clearTimeout(timer);
+          reject(e);
+        },
+      });
+      w.postMessage({ __fd: id, diagram: d });
+    }).catch(() => layoutDiagram(d));
+  };
+}
+
+export class LayoutEngine {
+  private cache = new Map<string, Layout>();
+  private run: LayoutFn;
+
+  constructor(useWorker = true) {
+    this.run = (useWorker && workerLayout()) || layoutDiagram;
+  }
+
+  /** Lay out a source. Cached by structure, so position-only and style-only edits are instant. */
+  async view(source: string): Promise<View> {
+    const parsed = parse(source);
+    const diagram = parsed.diagram;
+    const sig = layoutSignature(diagram);
+    let base = this.cache.get(sig);
+    if (!base) {
+      base = await this.run({ ...diagram, positions: {} });
+      this.cache.set(sig, base);
+      if (this.cache.size > 24) this.cache.delete(this.cache.keys().next().value!);
+    }
+    const layout = applyPinned(diagram, cloneLayout(base));
+    return { source, parsed, diagram, base, layout };
+  }
+
+  /** Synchronous re-layout for a source whose structure is cached (or null): used right after canvas edits. */
+  viewSync(source: string): View | null {
+    const parsed = parse(source);
+    const base = this.cache.get(layoutSignature(parsed.diagram));
+    if (!base) return null;
+    return { source, parsed, diagram: parsed.diagram, base, layout: applyPinned(parsed.diagram, cloneLayout(base)) };
+  }
+}
+
+/** Layout during a drag: pins plus the in-progress positions, with edges re-routed, no ELK. */
+export function dragLayout(view: View, extra: Record<string, Point>): Layout {
+  return applyPinned(view.diagram, cloneLayout(view.base), extra);
+}
+
+/** Icon cache shared by the preview and exports; the resolver handed to core is synchronous. */
+export class IconCache {
+  private data = new Map<string, IconData | null>();
+  private loading = new Map<string, Promise<void>>();
+
+  constructor(private loader: (names: string[]) => Promise<Record<string, IconData | null>>) {}
+
+  resolver = (name: string): IconData | undefined => this.data.get(name) ?? undefined;
+
+  has(name: string) {
+    return this.data.has(name);
+  }
+  /** Known to be missing (the icon source answered "not found"). */
+  isMissing(name: string) {
+    return this.data.has(name) && this.data.get(name) === null;
+  }
+  /** Names in the diagram that still need fetching. */
+  needed(d: Diagram): string[] {
+    const out = new Set<string>();
+    for (const n of d.nodes) if (n.icon && !this.data.has(n.icon) && /^[a-z0-9-]+:[a-z0-9-]+$/i.test(n.icon)) out.add(n.icon);
+    return [...out];
+  }
+
+  /** Fetch icons not cached yet. Resolves true when something new arrived. */
+  async ensure(names: string[]): Promise<boolean> {
+    const todo = names.filter((n) => !this.data.has(n) && !this.loading.has(n));
+    const waits = names.map((n) => this.loading.get(n)).filter(Boolean) as Promise<void>[];
+    if (todo.length) {
+      const p = this.loader(todo).then((res) => {
+        for (const [k, v] of Object.entries(res)) this.data.set(k, v);
+        for (const n of todo) this.loading.delete(n);
+      });
+      for (const n of todo) this.loading.set(n, p);
+      waits.push(p.catch(() => {}));
+    }
+    if (!waits.length) return false;
+    await Promise.all(waits);
+    return true;
+  }
+}
+
+/** Diagnostics for the editor: the parser's, plus icons the icon source says don't exist. */
+export function viewDiagnostics(d: Diagram, icons: IconCache): Diagnostic[] {
+  const out = [...d.diagnostics];
+  for (const n of d.nodes) {
+    if (n.shape === 'icon' && !n.icon && n.attrs.shape === 'icon')
+      out.push({ severity: 'warning', line: n.line, col: 1, message: `Icon node "${n.id}" has no icon`, hint: 'Add [icon: prefix:name], e.g. [icon: logos:aws-lambda].' });
+    if (n.icon && (icons.isMissing(n.icon) || !/^[a-z0-9-]+:[a-z0-9-]+$/i.test(n.icon)))
+      out.push({
+        severity: 'warning',
+        line: n.line,
+        col: 1,
+        message: `Unknown icon "${n.icon}"`,
+        hint: /:/.test(n.icon) ? 'Search icons with the icon picker, e.g. logos:aws-lambda or lucide:database.' : 'Icon names look like prefix:name, e.g. lucide:database.',
+      });
+  }
+  return out.sort((a, b) => a.line - b.line || a.col - b.col);
+}
+
+/** SVG for the preview (no background: the canvas paints the theme's background) and exports. */
+export function svgFor(view: { diagram: Diagram; layout: Layout }, icons: IconCache, opts: { theme?: string; background?: boolean; padding?: number } = {}) {
+  return renderSvg(view.diagram, view.layout, { icons: icons.resolver, theme: opts.theme, background: opts.background ?? true, padding: opts.padding });
+}

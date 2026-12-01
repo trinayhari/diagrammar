@@ -1,0 +1,48 @@
+import { parse } from '@flowdraft/core';
+import { describe, expect, it } from 'vitest';
+import { IconCache, LayoutEngine, dragLayout, layoutSignature, svgFor, viewDiagnostics } from '../src/lib/engine';
+
+const src = 'a: A\nb: B [color: red]\na -> b\n';
+
+describe('LayoutEngine', () => {
+  it('ignores colors and pins in the layout signature', () => {
+    const s1 = layoutSignature(parse(src).diagram);
+    expect(layoutSignature(parse(src.replace('red', 'blue')).diagram)).toBe(s1);
+    expect(layoutSignature(parse(src + 'layout {\n  a: 5, 5\n}\n').diagram)).toBe(s1);
+    expect(layoutSignature(parse(src.replace('B', 'Bee')).diagram)).not.toBe(s1);
+  });
+  it('re-uses the ELK result for position-only edits (sync, no ELK)', async () => {
+    const eng = new LayoutEngine(false);
+    const v = await eng.view(src);
+    expect(eng.viewSync(src + 'layout {\n  a: 500, 400\n}\n')!.layout.nodes.a).toMatchObject({ x: 500, y: 400 });
+    expect(eng.viewSync(src + 'c\n')).toBeNull();
+    // pins don't leak into the cached base
+    expect(v.base.nodes.a.x).not.toBe(500);
+  });
+  it('re-routes edges for an in-progress drag without touching the view', async () => {
+    const v = await new LayoutEngine(false).view(src);
+    const before = JSON.stringify(v.layout.edges['a->b']);
+    const l = dragLayout(v, { b: { x: 400, y: 300 } });
+    expect(l.nodes.b).toMatchObject({ x: 400, y: 300 });
+    expect(JSON.stringify(l.edges['a->b'])).not.toBe(before);
+    expect(JSON.stringify(v.layout.edges['a->b'])).toBe(before);
+  });
+});
+
+describe('IconCache', () => {
+  it('loads each icon once and reports unknown icons as diagnostics', async () => {
+    let calls = 0;
+    const icons = new IconCache(async (names) => {
+      calls++;
+      return Object.fromEntries(names.map((n) => [n, n === 'lucide:db' ? { body: '<path/>', width: 24, height: 24 } : null]));
+    });
+    const d = parse('x [icon: lucide:db]\ny [icon: nope:zzz]\nz [icon: bad]\n').diagram;
+    expect(icons.needed(d).sort()).toEqual(['lucide:db', 'nope:zzz']);
+    await Promise.all([icons.ensure(icons.needed(d)), icons.ensure(icons.needed(d))]);
+    expect(calls).toBe(1);
+    expect(icons.needed(d)).toEqual([]);
+    expect(viewDiagnostics(d, icons).map((x) => x.message)).toEqual(['Unknown icon "nope:zzz"', 'Unknown icon "bad"']);
+    const v = await new LayoutEngine(false).view('x [icon: lucide:db]\n');
+    expect(svgFor(v, icons)).toContain('<path/>');
+  });
+});

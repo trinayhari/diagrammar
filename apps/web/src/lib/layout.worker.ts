@@ -1,0 +1,20 @@
+/// <reference lib="webworker" />
+// Runs ELK off the main thread so typing stays smooth on big diagrams.
+// elkjs's bundled build installs its own `self.onmessage` when it loads inside a worker (it thinks it *is*
+// the ELK worker) and answers with numeric ids, so our protocol is tagged and uses addEventListener.
+import { layoutDiagram, type Diagram } from '@flowdraft/core';
+
+const scope = self as unknown as DedicatedWorkerGlobalScope;
+scope.addEventListener('message', async (e: MessageEvent<{ __fd?: number; diagram: Diagram }>) => {
+  const id = e.data?.__fd;
+  if (typeof id !== 'number') return;
+  e.stopImmediatePropagation();
+  try {
+    const layout = await layoutDiagram(e.data.diagram);
+    scope.postMessage({ __fd: id, layout });
+  } catch (err) {
+    scope.postMessage({ __fd: id, error: (err as Error).message });
+  }
+});
+// Keep ELK's own handler from answering (and confusing the main thread with) our messages.
+scope.onmessage = null;
