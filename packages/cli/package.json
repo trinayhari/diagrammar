@@ -41,6 +41,7 @@
     "node": ">=20"
   },
   "devDependencies": {
+    "@flowdraft/web": "workspace:*",
     "@types/node": "^26.6.11",
     "tsup": "^8.5.0",
     "typescript": "^5.9.0",

@@ -1,0 +1,137 @@
+import type { Diagnostic } from '@flowdraft/core';
+import { AlertTriangle, ChevronUp, CircleAlert, CircleCheck, Eye, GitMerge, RotateCcw, Trash2, X } from 'lucide-react';
+import { useState } from 'react';
+import type { IncomingChange } from '../lib/session';
+import { timeAgo } from '../lib/util';
+import { AuthorIcon, authorLabel, type HistoryPreview } from './HistoryPanel';
+import { Button, cx } from './ui';
+
+export function MergeBanner(props: { incoming: IncomingChange; onMine: () => void; onTheirs: () => void; onMerge: () => void; onDiff: () => void }) {
+  const who = props.incoming.author === 'someone' ? 'Someone' : authorLabel(props.incoming.author) === 'You' ? 'Another tab' : authorLabel(props.incoming.author);
+  return (
+    <div className="banner warn" role="alert" data-testid="merge-banner">
+      <AuthorIcon author={props.incoming.author} size={15} />
+      <span className="banner-text">
+        <strong>{who}</strong> changed this diagram while you had unsaved edits.
+        {props.incoming.merged !== undefined ? ' The changes don’t overlap, so they can be merged.' : ' The changes overlap.'}
+      </span>
+      <Button variant="ghost" onClick={props.onDiff}>
+        <Eye size={14} /> View diff
+      </Button>
+      {props.incoming.merged !== undefined && (
+        <Button variant="primary" onClick={props.onMerge}>
+          <GitMerge size={14} /> Merge both
+        </Button>
+      )}
+      <Button onClick={props.onMine}>Keep mine</Button>
+      <Button onClick={props.onTheirs}>Take theirs</Button>
+    </div>
+  );
+}
+
+export function DeletedBanner(props: { onRestore: () => void; onClose: () => void }) {
+  return (
+    <div className="banner danger" role="alert">
+      <Trash2 size={15} />
+      <span className="banner-text">This diagram was deleted elsewhere. Your copy is still here.</span>
+      <Button variant="primary" onClick={props.onRestore}>
+        Save it again
+      </Button>
+      <Button variant="ghost" onClick={props.onClose}>
+        Close it
+      </Button>
+    </div>
+  );
+}
+
+export function PreviewBanner(props: { preview: HistoryPreview; onRestore: () => void; onClose: () => void }) {
+  return (
+    <div className="banner info canvas-ui" data-testid="preview-banner">
+      <AuthorIcon author={props.preview.author} size={14} />
+      <span className="banner-text">
+        <strong title={new Date(props.preview.at).toLocaleString()}>Version from {timeAgo(props.preview.at)}</strong>
+      </span>
+      <Button variant="primary" onClick={props.onRestore}>
+        <RotateCcw size={14} /> Restore
+      </Button>
+      <Button variant="ghost" onClick={props.onClose}>
+        <X size={14} /> Back
+      </Button>
+    </div>
+  );
+}
+
+export function ProblemsStrip(props: { diagnostics: Diagnostic[]; onJump: (line: number, col: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const errors = props.diagnostics.filter((d) => d.severity === 'error').length;
+  const warnings = props.diagnostics.length - errors;
+  return (
+    <div className={cx('problems', open && 'open')} data-testid="problems">
+      <button type="button" className="problems-bar" onClick={() => props.diagnostics.length && setOpen((o) => !o)} aria-expanded={open}>
+        {props.diagnostics.length === 0 ? (
+          <span className="ok">
+            <CircleCheck size={13} /> No problems
+          </span>
+        ) : (
+          <>
+            {errors > 0 && (
+              <span className="err">
+                <CircleAlert size={13} /> {errors} error{errors === 1 ? '' : 's'}
+              </span>
+            )}
+            {warnings > 0 && (
+              <span className="warn">
+                <AlertTriangle size={13} /> {warnings} warning{warnings === 1 ? '' : 's'}
+              </span>
+            )}
+            <span className="problems-first">
+              Line {props.diagnostics[0].line}: {props.diagnostics[0].message}
+            </span>
+            <ChevronUp size={13} className={cx('chev', open && 'open')} />
+          </>
+        )}
+      </button>
+      {open && (
+        <ul className="problems-list">
+          {props.diagnostics.map((d, i) => (
+            <li key={i}>
+              <button type="button" onClick={() => props.onJump(d.line, d.col)}>
+                {d.severity === 'error' ? <CircleAlert size={13} className="err" /> : <AlertTriangle size={13} className="warn" />}
+                <span className="problem-loc">
+                  {d.line}:{d.col}
+                </span>
+                <span className="problem-msg">
+                  {d.message}
+                  {d.hint && <span className="problem-hint">{d.hint}</span>}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export function Banners(props: {
+  snap: import('../lib/session').SessionSnapshot | null;
+  onResolve: (c: 'mine' | 'theirs' | 'merge') => void;
+  onDiff: () => void;
+  onRestoreDeleted: () => void;
+  onCloseDeleted: () => void;
+}) {
+  const s = props.snap;
+  if (!s) return null;
+  if (s.deleted) return <DeletedBanner onRestore={props.onRestoreDeleted} onClose={props.onCloseDeleted} />;
+  if (s.incoming)
+    return (
+      <MergeBanner
+        incoming={s.incoming}
+        onMine={() => props.onResolve('mine')}
+        onTheirs={() => props.onResolve('theirs')}
+        onMerge={() => props.onResolve('merge')}
+        onDiff={props.onDiff}
+      />
+    );
+  return null;
+}

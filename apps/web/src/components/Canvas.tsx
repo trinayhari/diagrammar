@@ -1,0 +1,746 @@
+import type { Box, EditOp, Layout, Point } from '@flowdraft/core';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { addNodeOps, connectOps, connectToNewNodeOps, draggedNodes, labelOp, movedPositions } from '../lib/canvasOps';
+import { changedIds, dragLayout, type LayoutPart, type View } from '../lib/engine';
+
+const KINDS: Array<[LayoutPart, string]> = [
+  ['nodes', 'node'],
+  ['groups', 'group'],
+  ['edges', 'edge'],
+];
+import { parseRefKey, refKey, toggleInSelection, type Selection } from '../lib/model';
+import { clamp } from '../lib/util';
+import { cx } from './ui';
+
+export interface Viewport {
+  x: number;
+  y: number;
+  s: number;
+}
+
+export interface CanvasHandle {
+  fit(animate?: boolean): void;
+  zoomTo(s: number): void;
+  zoomBy(f: number): void;
+  /** Pan so an element is visible (selection made in the code pane). */
+  reveal(key: string): void;
+  /** Make sure all these elements are on screen (after someone else's change): pan, or zoom out to fit. */
+  revealAll(keys: string[]): void;
+  editLabel(key: string): void;
+  /** Center of the visible area in diagram coordinates (where toolbar-added nodes go). */
+  center(): Point;
+  getViewport(): Viewport;
+}
+
+export interface CanvasProps {
+  view: View | null;
+  svg: string;
+  /** Identifies the open diagram; the view is fitted to the screen once per diagram. */
+  docKey: string;
+  /** Render a layout to SVG (used for live re-routing while dragging, no ELK). */
+  renderLayout: (layout: Layout) => string;
+  background: string;
+  dark: boolean;
+  selection: Selection;
+  onSelect: (sel: Selection) => void;
+  onApply: (ops: EditOp[], opts?: { select?: Selection; editLabel?: string }) => void;
+  onMove: (positions: Record<string, Point>) => void;
+  flash: { keys: Selection; seq: number };
+  readOnly?: boolean;
+  onViewport?: (v: Viewport) => void;
+  children?: ReactNode;
+  emptyHint?: ReactNode;
+  /** Width covered by floating UI on the right (the inspector); reveals keep elements out from under it. */
+  rightInset?: number;
+}
+
+type Gesture =
+  | { kind: 'pan'; start: Point; vp: Viewport }
+  | { kind: 'drag'; startClient: Point; starts: Record<string, Point>; moved: boolean; key: string; additive: boolean }
+  | { kind: 'connect'; from: string; start: Point; cur: Point; target: string | null; overUi?: boolean }
+  | { kind: 'marquee'; start: Point; cur: Point; additive: boolean; base: Selection }
+  | null;
+
+const MIN_ZOOM = 0.1;
+const MAX_ZOOM = 4;
+
+function parseViewBox(svg: string): Box | null {
+  const m = /viewBox="(-?[\d.]+) (-?[\d.]+) ([\d.]+) ([\d.]+)"/.exec(svg);
+  return m ? { x: +m[1], y: +m[2], w: +m[3], h: +m[4] } : null;
+}
+
+function hitKey(target: EventTarget | null): string | null {
+  const el = (target as Element | null)?.closest?.('[data-fd-kind]');
+  const kind = el?.getAttribute('data-fd-kind');
+  if (!el || !kind || !['node', 'edge', 'group'].includes(kind)) return null;
+  return `${kind}:${el.getAttribute('data-fd-id')}`;
+}
+
+const inside = (b: Box, p: Point, m = 0) => p.x >= b.x - m && p.x <= b.x + b.w + m && p.y >= b.y - m && p.y <= b.y + b.h + m;
+const contains = (outer: Box, b: Box) => b.x >= outer.x && b.y >= outer.y && b.x + b.w <= outer.x + outer.w && b.y + b.h <= outer.y + outer.h;
+
+function rectFrom(a: Point, b: Point): Box {
+  return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
+}
+
+export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(props, ref) {
+  const { view, readOnly } = props;
+  const el = useRef<HTMLDivElement>(null);
+  const [vp, setVp] = useState<Viewport>({ x: 40, y: 40, s: 1 });
+  const vpRef = useRef(vp);
+  vpRef.current = vp;
+  const [animate, setAnimate] = useState(false);
+  const [gesture, setGesture] = useState<Gesture>(null);
+  const gRef = useRef<Gesture>(null);
+  const [drag, setDrag] = useState<{ layout: Layout } | null>(null);
+  const svgHost = useRef<HTMLDivElement>(null);
+  /** Elements of the rendered SVG replaced in place during a drag (React's innerHTML is restored after). */
+  const patched = useRef<Record<LayoutPart, Set<string>>>({ nodes: new Set(), groups: new Set(), edges: new Set() });
+  const [hover, setHover] = useState<string | null>(null);
+  const [space, setSpace] = useState(false);
+  const [editing, setEditing] = useState<{ key: string; value: string; box: Box } | null>(null);
+  const raf = useRef(0);
+  const fitted = useRef<string | null>(null);
+  const pendingFit = useRef(true);
+  const autoFit = useRef(true);
+  const propsRef = useRef(props);
+  propsRef.current = props;
+  const revealRef = useRef<((key: string) => void) | null>(null);
+
+  const layout = drag?.layout ?? view?.layout ?? null;
+  const svg = props.svg;
+  const vb = useMemo(() => parseViewBox(svg), [svg]);
+
+  const setGestureBoth = (g: Gesture) => {
+    gRef.current = g;
+    setGesture(g);
+  };
+
+  const toWorld = useCallback((clientX: number, clientY: number): Point => {
+    const r = el.current!.getBoundingClientRect();
+    const v = vpRef.current;
+    return { x: (clientX - r.left - v.x) / v.s, y: (clientY - r.top - v.y) / v.s };
+  }, []);
+
+  const applyVp = useCallback((next: Viewport, anim = false) => {
+    if (anim) {
+      setAnimate(true);
+      setTimeout(() => setAnimate(false), 220);
+    }
+    setVp(next);
+    propsRef.current.onViewport?.(next);
+  }, []);
+
+  const fit = useCallback(
+    (anim = true) => {
+      autoFit.current = true;
+      const box = parseViewBox(propsRef.current.svg);
+      const host = el.current;
+      if (!box || !host) return;
+      const W = host.clientWidth;
+      const H = host.clientHeight;
+      // Leave room for the toolbar on the left and the zoom controls at the bottom.
+      const m = { l: 76, r: 28, t: 36, b: 64 };
+      const aw = Math.max(80, W - m.l - m.r);
+      const ah = Math.max(80, H - m.t - m.b);
+      const s = clamp(Math.min(aw / box.w, ah / box.h), MIN_ZOOM, 1.25);
+      applyVp({ s, x: m.l + (aw - box.w * s) / 2 - box.x * s, y: m.t + (ah - box.h * s) / 2 - box.y * s }, anim);
+    },
+    [applyVp],
+  );
+
+  const zoomAt = useCallback(
+    (s: number, sx?: number, sy?: number, anim = false) => {
+      const host = el.current;
+      if (!host) return;
+      const v = vpRef.current;
+      const ns = clamp(s, MIN_ZOOM, MAX_ZOOM);
+      const cxp = sx ?? host.clientWidth / 2;
+      const cyp = sy ?? host.clientHeight / 2;
+      const wx = (cxp - v.x) / v.s;
+      const wy = (cyp - v.y) / v.s;
+      applyVp({ s: ns, x: cxp - wx * ns, y: cyp - wy * ns }, anim);
+    },
+    [applyVp],
+  );
+
+  const boxOf = useCallback(
+    (key: string, l: Layout | null = layout): Box | null => {
+      if (!l) return null;
+      const r = parseRefKey(key);
+      if (r.kind === 'node') return l.nodes[r.id] ?? null;
+      if (r.kind === 'group') return l.groups[r.id] ?? null;
+      const route = l.edges[r.id];
+      if (!route?.points.length) return null;
+      if (route.label) return route.label;
+      const xs = route.points.map((p) => p.x);
+      const ys = route.points.map((p) => p.y);
+      return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+    },
+    [layout],
+  );
+
+  const startEdit = useCallback(
+    (key: string) => {
+      const v = propsRef.current.view;
+      if (!v || propsRef.current.readOnly) return;
+      const r = parseRefKey(key);
+      let value = '';
+      let box: Box | null = null;
+      if (r.kind === 'node') {
+        value = v.diagram.nodes.find((n) => n.id === r.id)?.label ?? '';
+        box = v.layout.nodes[r.id] ?? null;
+      } else if (r.kind === 'group') {
+        value = v.diagram.groups.find((g) => g.id === r.id)?.label ?? '';
+        const gb = v.layout.groups[r.id];
+        box = gb ? { x: gb.x + 6, y: gb.y + 4, w: Math.min(gb.w - 12, 260), h: 30 } : null;
+      } else {
+        value = v.diagram.edges.find((e) => e.id === r.id)?.label ?? '';
+        const route = v.layout.edges[r.id];
+        if (route?.label) box = { ...route.label, x: route.label.x - 20, w: route.label.w + 40 };
+        else if (route?.points.length) {
+          const pts = route.points;
+          const mid = pts[Math.floor((pts.length - 1) / 2)];
+          const nxt = pts[Math.floor((pts.length - 1) / 2) + 1] ?? mid;
+          const c = { x: (mid.x + nxt.x) / 2, y: (mid.y + nxt.y) / 2 };
+          box = { x: c.x - 60, y: c.y - 14, w: 120, h: 28 };
+        }
+      }
+      if (!box) return;
+      if (r.kind === 'node') box = { ...box, w: Math.max(box.w, 120), x: box.x - Math.max(0, 120 - box.w) / 2 };
+      setEditing({ key, value, box });
+    },
+    [],
+  );
+
+  const revealImpl = useCallback(
+    (key: string) => {
+        const b = boxOf(key, propsRef.current.view?.layout ?? null);
+        const host = el.current;
+        if (!b || !host) return;
+        const v = vpRef.current;
+        const sx = b.x * v.s + v.x;
+        const sy = b.y * v.s + v.y;
+        const m = 40;
+        const W = host.clientWidth - (propsRef.current.rightInset ?? 0);
+        if (sx >= m && sy >= m && sx + b.w * v.s <= W - m && sy + b.h * v.s <= host.clientHeight - m) return;
+        // Pan as little as needed to bring it into the uncovered area (centering when it doesn't fit).
+        const H = host.clientHeight;
+        const w = b.w * v.s;
+        const h = b.h * v.s;
+        let dx = 0;
+        let dy = 0;
+        if (w > W - 2 * m) dx = W / 2 - (sx + w / 2);
+        else if (sx + w > W - m) dx = W - m - (sx + w);
+        else if (sx < m) dx = m - sx;
+        if (h > H - 2 * m) dy = H / 2 - (sy + h / 2);
+        else if (sy + h > H - m) dy = H - m - (sy + h);
+        else if (sy < m) dy = m - sy;
+        applyVp({ s: v.s, x: v.x + dx, y: v.y + dy }, true);
+      },
+    [boxOf, applyVp],
+  );
+  revealRef.current = revealImpl;
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      fit,
+      zoomTo: (s) => {
+        autoFit.current = false;
+        zoomAt(s, undefined, undefined, true);
+      },
+      zoomBy: (f) => {
+        autoFit.current = false;
+        zoomAt(vpRef.current.s * f, undefined, undefined, true);
+      },
+      reveal(key) {
+        revealImpl(key);
+      },
+      revealAll(keys) {
+        const l = propsRef.current.view?.layout ?? null;
+        const host = el.current;
+        const boxes = keys.map((k) => boxOf(k, l)).filter((b): b is Box => !!b);
+        if (!host || !boxes.length) return;
+        const x0 = Math.min(...boxes.map((b) => b.x));
+        const y0 = Math.min(...boxes.map((b) => b.y));
+        const x1 = Math.max(...boxes.map((b) => b.x + b.w));
+        const y1 = Math.max(...boxes.map((b) => b.y + b.h));
+        const v = vpRef.current;
+        const m = 40;
+        const W = host.clientWidth;
+        const H = host.clientHeight;
+        const sx0 = x0 * v.s + v.x;
+        const sy0 = y0 * v.s + v.y;
+        if (sx0 >= m && sy0 >= m && x1 * v.s + v.x <= W - m && y1 * v.s + v.y <= H - m) return;
+        if ((x1 - x0) * v.s < W - 2 * m - 80 && (y1 - y0) * v.s < H - 2 * m - 80)
+          applyVp({ s: v.s, x: W / 2 - ((x0 + x1) / 2) * v.s, y: H / 2 - ((y0 + y1) / 2) * v.s }, true);
+        else fit(true);
+      },
+      editLabel: (key) => startEdit(key),
+      center() {
+        const host = el.current!;
+        const v = vpRef.current;
+        return { x: (host.clientWidth / 2 - v.x) / v.s, y: (host.clientHeight / 2 - v.y) / v.s };
+      },
+      getViewport: () => vpRef.current,
+    }),
+    [fit, zoomAt, boxOf, applyVp, startEdit, revealImpl],
+  );
+
+  // Fit when a diagram opens, once the pane has a real size; keep it fitted on resize until the user pans or zooms.
+  useLayoutEffect(() => {
+    if (fitted.current !== props.docKey) {
+      fitted.current = props.docKey;
+      autoFit.current = true;
+      pendingFit.current = true;
+    }
+    if (pendingFit.current && view && props.svg && (el.current?.clientWidth ?? 0) > 120) {
+      pendingFit.current = false;
+      fit(false);
+    }
+  }, [view, props.svg, fit, props.docKey]);
+  useEffect(() => {
+    const host = el.current;
+    if (!host || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (host.clientWidth <= 120 || !propsRef.current.view) return;
+      if (pendingFit.current || autoFit.current) {
+        pendingFit.current = false;
+        fit(false);
+      }
+    });
+    ro.observe(host);
+    return () => ro.disconnect();
+  }, [fit]);
+
+  // Space to pan; Escape cancels a drag, connection or box selection in progress.
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.key === 'Escape' && gRef.current) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        cancelAnimationFrame(raf.current);
+        gRef.current = null;
+        setGesture(null);
+        setDrag(null);
+        restoreRef.current();
+        return;
+      }
+      if (e.code === 'Space' && !e.repeat && !t.closest('.cm-editor, input, textarea, [contenteditable]')) {
+        setSpace(true);
+        e.preventDefault();
+      }
+    };
+    const up = (e: KeyboardEvent) => e.code === 'Space' && setSpace(false);
+    window.addEventListener('keydown', down, true);
+    window.addEventListener('keyup', up);
+    return () => {
+      window.removeEventListener('keydown', down, true);
+      window.removeEventListener('keyup', up);
+    };
+  }, []);
+
+  // Wheel: ctrl/⌘ (and trackpad pinch) zooms around the pointer, otherwise pans.
+  useEffect(() => {
+    const host = el.current!;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      autoFit.current = false;
+      const r = host.getBoundingClientRect();
+      if (e.ctrlKey || e.metaKey) {
+        const f = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0022));
+        zoomAt(vpRef.current.s * f, e.clientX - r.left, e.clientY - r.top);
+      } else {
+        const v = vpRef.current;
+        const k = e.deltaMode === 1 ? 16 : 1;
+        applyVp({ ...v, x: v.x - e.deltaX * k, y: v.y - e.deltaY * k });
+      }
+    };
+    host.addEventListener('wheel', wheel, { passive: false });
+    return () => host.removeEventListener('wheel', wheel);
+  }, [zoomAt, applyVp]);
+
+  const nodeAt = useCallback(
+    (p: Point, margin: number): string | null => {
+      const l = propsRef.current.view?.layout;
+      const d = propsRef.current.view?.diagram;
+      if (!l || !d) return null;
+      for (let i = d.nodes.length - 1; i >= 0; i--) {
+        const b = l.nodes[d.nodes[i].id];
+        if (b && inside(b, p, margin)) return d.nodes[i].id;
+      }
+      return null;
+    },
+    [],
+  );
+
+  /**
+   * Show a drag frame by replacing only the elements it moves (the dragged nodes, their edges, the groups
+   * that grow) in the rendered SVG. Re-rendering and re-parsing the whole SVG on every frame took
+   * 50–550 ms per frame on a 150-node diagram.
+   */
+  const patchDrag = useCallback((l: Layout) => {
+    const v = propsRef.current.view;
+    const root = svgHost.current?.querySelector('svg');
+    if (!v || !root) return;
+    const changed = changedIds(v.layout, l);
+    // Elements patched in an earlier frame but back in place now are re-rendered too (to their original look).
+    const ids: Record<LayoutPart, Set<string>> = { nodes: new Set(), groups: new Set(), edges: new Set() };
+    for (const [k] of KINDS) for (const id of [...changed[k], ...patched.current[k]]) ids[k].add(id);
+    if (!ids.nodes.size && !ids.groups.size && !ids.edges.size) return;
+    const pick = <T,>(rec: Record<string, T>, keep: Set<string>) => Object.fromEntries([...keep].filter((id) => rec[id]).map((id) => [id, rec[id]]));
+    const partial: Layout = { ...l, nodes: pick(l.nodes, ids.nodes), groups: pick(l.groups, ids.groups), edges: pick(l.edges, ids.edges) };
+    const tpl = document.createElement('template');
+    tpl.innerHTML = propsRef.current.renderLayout(partial);
+    for (const [k, kind] of KINDS) {
+      for (const el of Array.from(tpl.content.querySelectorAll(`[data-fd-kind="${kind}"][data-fd-id]`))) {
+        const id = el.getAttribute('data-fd-id')!;
+        root.querySelector(`[data-fd-kind="${kind}"][data-fd-id="${CSS.escape(id)}"]`)?.replaceWith(el);
+      }
+      patched.current[k] = changed[k];
+    }
+  }, []);
+
+  /** Put back what React rendered (a drag that ended without changing the source). */
+  const restoreSvg = useCallback(() => {
+    const p = patched.current;
+    if (!p.nodes.size && !p.groups.size && !p.edges.size) return;
+    patched.current = { nodes: new Set(), groups: new Set(), edges: new Set() };
+    if (svgHost.current) svgHost.current.innerHTML = propsRef.current.svg;
+  }, []);
+
+  const restoreRef = useRef(restoreSvg);
+  restoreRef.current = restoreSvg;
+
+  // A new SVG from React replaces the whole content, patched elements included.
+  useLayoutEffect(() => {
+    patched.current = { nodes: new Set(), groups: new Set(), edges: new Set() };
+  }, [props.svg]);
+
+  const renderDrag = useCallback(
+    (positions: Record<string, Point>) => {
+      cancelAnimationFrame(raf.current);
+      raf.current = requestAnimationFrame(() => {
+        const v = propsRef.current.view;
+        if (!v) return;
+        const l = dragLayout(v, positions);
+        patchDrag(l);
+        setDrag({ layout: l });
+      });
+    },
+    [patchDrag],
+  );
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (editing) return;
+    if ((e.target as Element).closest('.canvas-ui')) return;
+    el.current!.focus({ preventScroll: true });
+    const world = toWorld(e.clientX, e.clientY);
+    if (e.button === 1 || space || (e.button === 0 && e.altKey && !hitKey(e.target))) {
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      setGestureBoth({ kind: 'pan', start: { x: e.clientX, y: e.clientY }, vp: vpRef.current });
+      return;
+    }
+    if (e.button !== 0) return;
+    const handle = (e.target as Element).closest('[data-handle]');
+    if (handle && !readOnly) {
+      el.current!.setPointerCapture(e.pointerId);
+      const from = handle.getAttribute('data-handle')!;
+      const start = { x: Number(handle.getAttribute('data-x')), y: Number(handle.getAttribute('data-y')) };
+      setGestureBoth({ kind: 'connect', from, start, cur: world, target: null });
+      return;
+    }
+    const key = hitKey(e.target);
+    const sel = propsRef.current.selection;
+    if (key) {
+      const additive = e.shiftKey || e.metaKey || e.ctrlKey;
+      let next = sel;
+      if (additive) next = toggleInSelection(sel, key);
+      else if (!sel.includes(key)) next = [key];
+      if (next !== sel) props.onSelect(next);
+      const kind = parseRefKey(key).kind;
+      if (!readOnly && kind !== 'edge' && view && (next.includes(key) || !additive)) {
+        const ids = draggedNodes(view.diagram, next.includes(key) ? next : [key]);
+        const starts: Record<string, Point> = {};
+        for (const id of ids) {
+          const b = view.layout.nodes[id];
+          if (b) starts[id] = { x: b.x, y: b.y };
+        }
+        el.current!.setPointerCapture(e.pointerId);
+        setGestureBoth({ kind: 'drag', startClient: { x: e.clientX, y: e.clientY }, starts, moved: false, key, additive });
+      }
+      return;
+    }
+    el.current!.setPointerCapture(e.pointerId);
+    const additive = e.shiftKey || e.metaKey || e.ctrlKey;
+    setGestureBoth({ kind: 'marquee', start: world, cur: world, additive, base: additive ? sel : [] });
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const g = gRef.current;
+    const world = toWorld(e.clientX, e.clientY);
+    if (!g) {
+      if (readOnly || editing) return;
+      const id = nodeAt(world, 16 / vpRef.current.s);
+      if (id !== hover) setHover(id);
+      return;
+    }
+    if (g.kind === 'pan') {
+      autoFit.current = false;
+      applyVp({ ...g.vp, x: g.vp.x + e.clientX - g.start.x, y: g.vp.y + e.clientY - g.start.y });
+    } else if (g.kind === 'drag') {
+      // Deltas in screen space, so a viewport change mid-gesture can't turn a click into a move.
+      const dx = (e.clientX - g.startClient.x) / vpRef.current.s;
+      const dy = (e.clientY - g.startClient.y) / vpRef.current.s;
+      if (!g.moved && Math.hypot(dx, dy) * vpRef.current.s < 4) return;
+      if (!g.moved) {
+        g.moved = true;
+        setHover(null);
+      }
+      renderDrag(movedPositions(g.starts, dx, dy, e.altKey ? 0 : 1));
+    } else if (g.kind === 'connect') {
+      const under = document.elementFromPoint(e.clientX, e.clientY);
+      // Over the inspector or the toolbars, a drop means nothing (it must not add a node hidden under them).
+      const overUi = !!under?.closest('.canvas-ui');
+      let target = overUi ? null : hitKey(under);
+      if (target && (target.startsWith('edge:') || target === `node:${g.from}`)) target = null;
+      const next = { ...g, cur: world, target, overUi };
+      setGestureBoth(next);
+    } else if (g.kind === 'marquee') {
+      setGestureBoth({ ...g, cur: world });
+      const r = rectFrom(g.start, world);
+      if (r.w * vpRef.current.s > 3 || r.h * vpRef.current.s > 3) {
+        const l = propsRef.current.view?.layout;
+        if (!l) return;
+        const keys = [
+          ...Object.entries(l.nodes).filter(([, b]) => contains(r, b)).map(([id]) => `node:${id}`),
+          ...Object.entries(l.groups).filter(([, b]) => contains(r, b)).map(([id]) => `group:${id}`),
+        ];
+        const next = [...g.base, ...keys.filter((k) => !g.base.includes(k))];
+        const cur = propsRef.current.selection;
+        if (next.length !== cur.length || next.some((k, i) => k !== cur[i])) props.onSelect(next);
+      }
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    const g = gRef.current;
+    setGestureBoth(null);
+    if (!g) return;
+    const world = toWorld(e.clientX, e.clientY);
+    if (g.kind === 'drag') {
+      cancelAnimationFrame(raf.current);
+      if (g.moved) {
+        const dx = (e.clientX - g.startClient.x) / vpRef.current.s;
+        const dy = (e.clientY - g.startClient.y) / vpRef.current.s;
+        props.onMove(movedPositions(g.starts, dx, dy, e.altKey ? 0 : 1));
+        // The move re-renders synchronously; if it changed nothing (dropped where it was), undo the patches.
+        requestAnimationFrame(restoreSvg);
+      } else {
+        if (!g.additive && propsRef.current.selection.length > 1) props.onSelect([g.key]);
+        // A click: once the inspector is up, keep the element out from under it.
+        const key = g.key;
+        setTimeout(() => revealRef.current?.(key), 30);
+      }
+      setDrag(null);
+    } else if (g.kind === 'connect' && view) {
+      if (g.target) {
+        const to = parseRefKey(g.target).id;
+        const ops = connectOps(view.diagram, g.from, to);
+        const n = view.diagram.edges.filter((x) => x.from === g.from && x.to === to).length;
+        if (ops.length) props.onApply(ops, { select: [`edge:${g.from}->${to}${n ? `#${n + 1}` : ''}`] });
+      } else if (!g.overUi && Math.hypot(world.x - g.start.x, world.y - g.start.y) * vpRef.current.s > 40) {
+        const { ops, id } = connectToNewNodeOps(view.diagram, g.from, world);
+        props.onApply(ops, { select: [`node:${id}`], editLabel: `node:${id}` });
+      }
+    } else if (g.kind === 'marquee') {
+      const r = rectFrom(g.start, world);
+      if (r.w * vpRef.current.s <= 3 && r.h * vpRef.current.s <= 3 && !g.additive) props.onSelect([]);
+    }
+  };
+
+  const onDoubleClick = (e: React.MouseEvent) => {
+    if (readOnly || (e.target as Element).closest('.canvas-ui, .label-editor')) return;
+    // Pointer capture from the first click retargets this event to the canvas, so hit-test the point itself.
+    const key = hitKey(document.elementFromPoint(e.clientX, e.clientY));
+    if (key && !key.startsWith('group:')) {
+      startEdit(key);
+      return;
+    }
+    if (!view) return;
+    const at = toWorld(e.clientX, e.clientY);
+    if (key) {
+      // On a group: its title bar edits the label; empty space inside adds a node to the group.
+      const gb = view.layout.groups[parseRefKey(key).id];
+      if (gb && at.y - gb.y < 34) {
+        startEdit(key);
+        return;
+      }
+    }
+    const { ops, id } = addNodeOps(view.diagram, { at, group: key ? parseRefKey(key).id : null });
+    props.onApply(ops, { select: [`node:${id}`], editLabel: `node:${id}` });
+  };
+
+  const commitEdit = (value: string | null) => {
+    const ed = editing;
+    setEditing(null);
+    el.current?.focus({ preventScroll: true });
+    if (!ed || value === null || !view) return;
+    const op = labelOp(view.diagram, ed.key, value.trim());
+    if (op) props.onApply([op], { select: [ed.key] });
+  };
+
+  // Overlay ----------------------------------------------------------------------------------
+  const s = vp.s;
+  const overlay: ReactNode[] = [];
+  if (layout) {
+    const outline = (key: string, cls: string) => {
+      const r = parseRefKey(key);
+      if (r.kind === 'edge') {
+        const route = layout.edges[r.id];
+        if (!route?.points.length) return null;
+        const d = route.points.map((p, i) => `${i ? 'L' : 'M'}${p.x},${p.y}`).join('');
+        return (
+          <g key={cls + key} className={cls}>
+            <path d={d} className="ov-edge" />
+            {route.label && <rect x={route.label.x - 3} y={route.label.y - 2} width={route.label.w + 6} height={route.label.h + 4} rx={5} className="ov-edge-label" />}
+          </g>
+        );
+      }
+      const b = r.kind === 'node' ? layout.nodes[r.id] : layout.groups[r.id];
+      if (!b) return null;
+      const pad = 4 / Math.max(s, 0.5);
+      return <rect key={cls + key} className={cx(cls, r.kind === 'group' && 'group')} x={b.x - pad} y={b.y - pad} width={b.w + pad * 2} height={b.h + pad * 2} rx={r.kind === 'group' ? 12 : 9} />;
+    };
+    if (hover && !gesture && !props.selection.includes(`node:${hover}`)) overlay.push(outline(`node:${hover}`, 'ov-hover'));
+    for (const k of props.selection) overlay.push(outline(k, 'ov-sel'));
+    for (const k of props.flash.keys) overlay.push(<g key={`flash-${props.flash.seq}-${k}`}>{outline(k, 'ov-flash')}</g>);
+    if (gesture?.kind === 'connect') {
+      if (gesture.target) overlay.push(outline(gesture.target, 'ov-target'));
+      overlay.push(<line key="connect" className="ov-connect" x1={gesture.start.x} y1={gesture.start.y} x2={gesture.cur.x} y2={gesture.cur.y} />);
+      overlay.push(<circle key="connect-end" className="ov-connect-end" cx={gesture.cur.x} cy={gesture.cur.y} r={4 / s} />);
+    }
+    if (gesture?.kind === 'marquee') {
+      const r = rectFrom(gesture.start, gesture.cur);
+      overlay.push(<rect key="marquee" className="ov-marquee" x={r.x} y={r.y} width={r.w} height={r.h} />);
+    }
+    // Connect handles on the hovered (or single selected) node.
+    const handleFor = !readOnly && !gesture && !editing ? (hover ?? (props.selection.length === 1 && props.selection[0].startsWith('node:') ? props.selection[0].slice(5) : null)) : null;
+    if (handleFor && layout.nodes[handleFor]) {
+      const b = layout.nodes[handleFor];
+      const off = 12 / s;
+      const pts = [
+        { x: b.x + b.w + off, y: b.y + b.h / 2, side: 'r' },
+        { x: b.x + b.w / 2, y: b.y + b.h + off, side: 'b' },
+        { x: b.x - off, y: b.y + b.h / 2, side: 'l' },
+        { x: b.x + b.w / 2, y: b.y - off, side: 't' },
+      ];
+      overlay.push(
+        <g key="handles" className="ov-handles">
+          {pts.map((p) => (
+            <g key={p.side} data-handle={handleFor} data-x={p.x} data-y={p.y} className="ov-handle">
+              <circle cx={p.x} cy={p.y} r={11 / s} className="ov-handle-hit" />
+              <circle cx={p.x} cy={p.y} r={5 / s} className="ov-handle-dot" />
+            </g>
+          ))}
+        </g>,
+      );
+    }
+  }
+
+  const cursor = gesture?.kind === 'pan' || space ? (gesture?.kind === 'pan' ? 'grabbing' : 'grab') : gesture?.kind === 'connect' ? 'crosshair' : gesture?.kind === 'drag' && gesture.moved ? 'grabbing' : undefined;
+  const dotColor = props.dark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.09)';
+  const grid = 20 * s;
+
+  return (
+    <div
+      className={cx('canvas', readOnly && 'read-only', hover && 'hovering')}
+      ref={el}
+      tabIndex={0}
+      role="application"
+      aria-roledescription="diagram canvas"
+      aria-label="Diagram. Click to select, drag to move, double-click to rename or add, Delete to remove, arrow keys to nudge. Moving the cursor in the code selects its element here."
+      data-testid="canvas"
+      style={{
+        backgroundColor: props.background,
+        backgroundImage: `radial-gradient(${dotColor} ${Math.max(0.8, 1.1 * Math.min(s, 1.5))}px, transparent 0)`,
+        backgroundSize: `${grid}px ${grid}px`,
+        backgroundPosition: `${vp.x % grid}px ${vp.y % grid}px`,
+        cursor,
+      }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => {
+        cancelAnimationFrame(raf.current);
+        setGestureBoth(null);
+        setDrag(null);
+        restoreSvg();
+      }}
+      onPointerLeave={() => !gRef.current && setHover(null)}
+      onDoubleClick={onDoubleClick}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <div className={cx('world', animate && 'animate')} style={{ transform: `translate(${vp.x}px, ${vp.y}px) scale(${s})` }}>
+        {vb && <div className="diagram-svg" ref={svgHost} style={{ left: vb.x, top: vb.y, width: vb.w, height: vb.h }} dangerouslySetInnerHTML={{ __html: svg }} />}
+        <svg className="overlay" width="1" height="1" style={{ ['--s' as string]: s }}>
+          {overlay}
+        </svg>
+        {editing && (
+          <LabelEditor
+            box={editing.box}
+            initial={editing.value}
+            multiline={editing.key.startsWith('node:')}
+            kind={parseRefKey(editing.key).kind}
+            onDone={commitEdit}
+          />
+        )}
+      </div>
+      {props.emptyHint}
+      {props.children}
+    </div>
+  );
+});
+
+function LabelEditor(props: { box: Box; initial: string; multiline: boolean; kind: string; onDone: (v: string | null) => void }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const done = useRef(false);
+  const [value, setValue] = useState(props.initial);
+  useLayoutEffect(() => {
+    const t = ref.current!;
+    t.focus();
+    t.select();
+  }, []);
+  const finish = (v: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    props.onDone(v);
+  };
+  const lines = Math.max(1, value.split('\n').length);
+  const h = Math.max(props.box.h, lines * 18 + 12);
+  return (
+    <textarea
+      ref={ref}
+      className={cx('label-editor', props.kind)}
+      style={{ left: props.box.x, top: props.box.y + (props.box.h - h) / 2, width: props.box.w, height: h }}
+      value={value}
+      spellCheck={false}
+      onChange={(e) => setValue(e.target.value)}
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') finish(null);
+        else if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          finish(value);
+        }
+      }}
+      onBlur={() => finish(value)}
+    />
+  );
+}
+
+export { refKey };
