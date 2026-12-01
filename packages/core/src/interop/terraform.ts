@@ -5,7 +5,7 @@
  */
 import type { Direction } from '../types.js';
 import { SourceBuilder, own, safely, type ImportResult, type SourceFile } from './common.js';
-import { HclError, attr, bodyRefs, parseHcl, type HclItem } from './hcl.js';
+import { HclError, attr, bodyRefs, parseHcl, type HclAttr, type HclItem } from './hcl.js';
 import { GENERIC_ICONS, iconForTerraformType } from './icons.js';
 
 export interface TerraformImportOptions {
@@ -35,6 +35,8 @@ interface ModCall {
   local: boolean;
   file: string;
   dir?: string;
+  /** References made by each input (`vpc_id = aws_vpc.main.id`), so `var.vpc_id` inside the module resolves. */
+  inputs: Map<string, string[]>;
 }
 
 const VPC_TYPES = new Set(['aws_vpc', 'google_compute_network', 'azurerm_virtual_network']);
@@ -42,7 +44,7 @@ const SUBNET_TYPES = new Set(['aws_subnet', 'google_compute_subnetwork', 'azurer
 const RG_TYPES = new Set(['azurerm_resource_group']);
 const SUBNET_GROUP = /_subnet_group$/;
 const GLUE =
-  /(_association|_attachment|_event_source_mapping)$|^aws_security_group_rule$|^aws_vpc_security_group_(ingress|egress)_rule$|_subnet_group$|^aws_route$|^aws_iam_role_policy$|^aws_iam_policy_document$|^aws_lambda_permission$|^aws_s3_bucket_(versioning|acl|policy|public_access_block|server_side_encryption_configuration|ownership_controls|lifecycle_configuration|cors_configuration|website_configuration|logging|notification)$|^(random|time|tls|null|local)_|^terraform_data$/;
+  /(_association|_attachment|_event_source_mapping|_route_propagation)$|^aws_network_acl_rule$|^aws_security_group_rule$|^aws_vpc_security_group_(ingress|egress)_rule$|_subnet_group$|^aws_route$|^aws_iam_role_policy$|^aws_iam_policy_document$|^aws_lambda_permission$|^aws_s3_bucket_(versioning|acl|policy|public_access_block|server_side_encryption_configuration|ownership_controls|lifecycle_configuration|cors_configuration|website_configuration|logging|notification)$|^(random|time|tls|null|local)_|^terraform_data$/;
 
 /** Supporting resources drawn as small boxes rather than big service icons. */
 const SECONDARY = /(^|_)iam_|_role$|_policy$|_listener(_rule)?$|_target_group$|_task_definition$|_launch_(template|configuration)$|^aws_eip$|_log_group$|_record$|_key$|_alias$|_parameter$|_secret_version$|_route_table$|_ecr_repository$/;
@@ -132,7 +134,7 @@ const TYPE_NAMES: Record<string, string> = {
   azurerm_key_vault: 'Key Vault',
 };
 
-const ACRONYMS = new Set(['ec2', 's3', 'rds', 'iam', 'vpc', 'lb', 'alb', 'nlb', 'sqs', 'sns', 'ecs', 'eks', 'ecr', 'kms', 'acm', 'waf', 'api', 'dns', 'nat', 'db', 'ebs', 'efs', 'cdn', 'gke', 'aks', 'vm', 'ip', 'sql', 'ssm', 'url', 'http', 'https', 'tls', 'ssl', 'nsg', 'nic']);
+const ACRONYMS = new Set(['dhcp', 'acl', 'vpn', 'eip', 'cidr', 'ipv4', 'ipv6', 'az', 'sg', 'ami', 'ssh', 'oidc', 'saml', 'sso', 'ec2', 's3', 'rds', 'iam', 'vpc', 'lb', 'alb', 'nlb', 'sqs', 'sns', 'ecs', 'eks', 'ecr', 'kms', 'acm', 'waf', 'api', 'dns', 'nat', 'db', 'ebs', 'efs', 'cdn', 'gke', 'aks', 'vm', 'ip', 'sql', 'ssm', 'url', 'http', 'https', 'tls', 'ssl', 'nsg', 'nic']);
 
 /** "aws_db_instance" → "DB instance". */
 export function prettyTerraformType(type: string): string {
@@ -191,6 +193,25 @@ function providerRegions(files: HclItem[][]): Map<string, string> {
   return out;
 }
 
+/** The conventional names that carry no meaning (`resource "aws_vpc" "this"`). */
+function generic(name: string) {
+  return /^(this|main|default|primary|self|it|resource|example)$/i.test(name);
+}
+
+/**
+ * How many instances `count` / `for_each` make, as a short suffix: " ×3" for a literal, " (optional)" for the
+ * `cond ? 1 : 0` toggle every reusable module uses, " ×N" for other expressions and " (each)" for for_each.
+ */
+function multiplicity(body: HclItem[]): string {
+  const count = attr(body, 'count');
+  if (count) {
+    if (count.literal) return count.literal === '1' ? '' : ` ×${count.literal}`;
+    if (/\?\s*1\s*:\s*0\s*$|\?\s*0\s*:\s*1\s*$/.test(count.raw)) return ' (optional)';
+    return ' ×N';
+  }
+  return attr(body, 'for_each') ? ' (each)' : '';
+}
+
 function literalOf(body: HclItem[], name: string): string | undefined {
   return attr(body, name)?.literal;
 }
@@ -244,6 +265,7 @@ function importTerraformUnsafe(files: SourceFile[] | string, opts: TerraformImpo
         dependsOn: attr(it.body, 'depends_on')?.refs ?? [],
         local,
         file,
+        inputs: new Map(it.body.filter((x): x is HclAttr => x.kind === 'attr').map((x) => [x.name, x.refs])),
       };
       if (local) call.dir = joinPath(dirname(file), source.replace(/\/+$/, ''));
       calls.push(call);
@@ -315,9 +337,31 @@ function importTerraformUnsafe(files: SourceFile[] | string, opts: TerraformImpo
       outputs.get(module)!.set(it.labels[0], attr(it.body, 'value')?.refs ?? []);
     }
   }
+  // Locals per module ('' for the root): terraform-aws-modules and most real code route ids through them
+  // (`vpc_id = local.vpc_id`, `local.vpc_id = try(aws_vpc.this[0].id, "")`).
+  const locals = new Map<string, Map<string, string[]>>();
+  for (const p of parsed) {
+    const module = dirModule.get(dirname(p.file.path));
+    if (module === undefined) continue;
+    for (const it of p.items) {
+      if (it.kind !== 'block' || it.type !== 'locals') continue;
+      if (!locals.has(module ?? '')) locals.set(module ?? '', new Map());
+      for (const a of it.body) if (a.kind === 'attr') locals.get(module ?? '')!.set(a.name, a.refs);
+    }
+  }
   /** Resolve a reference made inside `module` to a resource or module call address. */
   const resolve = (ref: string, module: string | null, depth = 0): string | undefined => {
     const prefix = module ? module + '.' : '';
+    if (depth > 8) return undefined;
+    if (ref.startsWith('local.') || ref.startsWith('var.')) {
+      const name = ref.slice(ref.indexOf('.') + 1);
+      // a local's references; an input variable's are the module call's argument, made in the parent module
+      const via = ref.startsWith('local.') ? { refs: locals.get(module ?? '')?.get(name), module } : { refs: module ? callsByAddr.get(module)?.inputs.get(name) : undefined, module: module ? callsByAddr.get(module)?.parentModule ?? null : null };
+      // `try(aws_vpc_ipv4_cidr_block_association.this[0].vpc_id, aws_vpc.this[0].id)`: prefer a real resource
+      // over a glue one that only passes the value through
+      const hits = (via.refs ?? []).map((r) => resolve(r, via.module, depth + 1)).filter((h): h is string => !!h);
+      return hits.find((h) => !GLUE.test(byAddr.get(h)?.type ?? '')) ?? hits[0];
+    }
     if (ref.startsWith('module.')) {
       const [, name, out] = ref.split('.');
       const call = `${prefix}module.${name}`;
@@ -436,9 +480,8 @@ function importTerraformUnsafe(files: SourceFile[] | string, opts: TerraformImpo
     const cidr = literalOf(r.body, 'cidr_block') ?? literalOf(r.body, 'ip_cidr_range');
     const kind = VPC_TYPES.has(r.type) ? (r.type === 'azurerm_virtual_network' ? 'VNet' : 'VPC') : SUBNET_TYPES.has(r.type) ? 'Subnet' : 'Resource group';
     const display = tagName(r.body) ?? literalOf(r.body, 'name') ?? r.name;
-    const count = attr(r.body, 'count');
-    const mult = count ? (count.literal ? ` ×${count.literal}` : ' ×count') : attr(r.body, 'for_each') ? ' (for_each)' : '';
-    const label = `${kind} ${display}${mult}${cidr ? ` (${cidr})` : ''}`;
+    const mult = multiplicity(r.body);
+    const label = `${kind} ${generic(display) ? '' : display}${mult}${cidr ? ` (${cidr})` : ''}`.replace(/  +/g, ' ').trim();
     const color = VPC_TYPES.has(r.type) ? 'orange' : SUBNET_TYPES.has(r.type) ? (/public/i.test(r.name + display) ? 'green' : /private/i.test(r.name + display) ? 'blue' : 'teal') : 'slate';
     b.group(addr, label, { color }, parent && b.groups.has(parent) ? parent : parent ? (declareGroup(parent), parent) : null);
   };
@@ -449,10 +492,10 @@ function importTerraformUnsafe(files: SourceFile[] | string, opts: TerraformImpo
   for (const r of resources) {
     if (isContainerType(r.type) || isGlue(r)) continue;
     const display = tagName(r.body) ?? r.name;
-    const count = attr(r.body, 'count');
-    const forEach = attr(r.body, 'for_each');
-    const mult = count ? (count.literal ? ` ×${count.literal}` : ' ×count') : forEach ? ' (for_each)' : '';
-    const label = `${display}${mult}\n${prettyTerraformType(r.type)}`;
+    const mult = multiplicity(r.body);
+    const type = prettyTerraformType(r.type);
+    // `this` / `main` / `default` say nothing: "aws_lb.this" reads better as just its type
+    const label = generic(display) ? `${type.charAt(0).toUpperCase() + type.slice(1)}${mult}` : `${display}${mult}\n${type}`;
     const icon = iconForTerraformType(r.type);
     const attrs: Record<string, string> = {};
     if (icon) attrs.icon = icon;

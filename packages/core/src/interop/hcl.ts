@@ -11,7 +11,10 @@ export interface HclAttr {
   raw: string;
   /** The value when the expression is a plain string, number or bool literal. */
   literal?: string;
-  /** References to resources, data sources and modules: "aws_vpc.main", "data.aws_ami.x", "module.vpc" or "module.vpc.vpc_id" (an output). */
+  /**
+   * References to resources, data sources and modules: "aws_vpc.main", "data.aws_ami.x", "module.vpc" or
+   * "module.vpc.vpc_id" (an output), and to locals and input variables: "local.vpc_id", "var.subnet_ids".
+   */
   refs: string[];
   line: number;
 }
@@ -190,6 +193,7 @@ function collectRefs(toks: Tok[], out: Set<string>) {
     }
     if (segs[0] === 'module' && segs.length >= 2) out.add(segs.length >= 3 ? `module.${segs[1]}.${segs[2]}` : `module.${segs[1]}`);
     else if (segs[0] === 'data' && segs.length >= 3) out.add(`data.${segs[1]}.${segs[2]}`);
+    else if ((segs[0] === 'local' || segs[0] === 'var') && segs.length >= 2) out.add(`${segs[0]}.${segs[1]}`);
     else if (segs.length >= 2 && segs[0].includes('_') && !NOT_RESOURCES.has(segs[0]) && !(toks[i + 1]?.t === 'punct' && toks[i + 1].v === '(')) out.add(`${segs[0]}.${segs[1]}`);
   }
 }

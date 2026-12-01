@@ -168,9 +168,53 @@ describe('importTerraform', () => {
     expect(attr('count').literal).toBe('2');
     expect(attr('subnet_id').refs).toEqual(['aws_subnet.a']);
     expect(attr('user_data').refs).toEqual(['aws_s3_bucket.cfg']);
-    expect(attr('tags').refs).toEqual([]);
+    expect(attr('tags').refs).toEqual(['var.env']);
     const nested = res.body.find((x) => x.kind === 'block');
     expect(nested && nested.kind === 'block' && nested.body[0]).toMatchObject({ name: 'subnet', refs: ['module.net.subnet'] });
+  });
+
+  it('follows locals and module inputs, and labels count/for_each and generic names readably', () => {
+    const { source } = importTerraform([
+      {
+        path: 'main.tf',
+        content: `
+resource "aws_vpc" "main" { cidr_block = "10.0.0.0/16" }
+module "net" {
+  source = "./net"
+  vpc_id = aws_vpc.main.id
+}`,
+      },
+      {
+        path: 'net/main.tf',
+        content: `
+variable "vpc_id" {}
+locals {
+  vpc_id = try(aws_vpc_ipv4_cidr_block_association.this[0].vpc_id, var.vpc_id, "")
+  create = var.vpc_id != ""
+}
+resource "aws_vpc_ipv4_cidr_block_association" "this" { vpc_id = var.vpc_id }
+resource "aws_subnet" "this" {
+  count  = local.create ? 1 : 0
+  vpc_id = local.vpc_id
+}
+resource "aws_lb" "this" {
+  count   = 3
+  subnets = aws_subnet.this[*].id
+}
+resource "aws_instance" "web" {
+  for_each  = toset(["a", "b"])
+  subnet_id = aws_subnet.this[0].id
+}`,
+      },
+    ]);
+    const d = parseClean(source);
+    // local.vpc_id → (skipping the glue association) var.vpc_id → the module argument → aws_vpc.main
+    expect(parentOf(d, 'module.net.aws_subnet.this')).toBe('aws_vpc.main');
+    expect(parentOf(d, 'module.net.aws_lb.this')).toBe('module.net.aws_subnet.this');
+    const label = (id: string) => (d.nodes.find((n) => n.id === id) ?? d.groups.find((g) => g.id === id))!.label;
+    expect(label('module.net.aws_subnet.this')).toBe('Subnet (optional)');
+    expect(label('module.net.aws_lb.this')).toBe('Load balancer ×3');
+    expect(label('module.net.aws_instance.web')).toBe('web (each)\nEC2 instance');
   });
 
   it('names resource types readably', () => {
