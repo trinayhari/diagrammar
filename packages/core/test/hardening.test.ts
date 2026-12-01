@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyEdit, EditError, parse } from '../src/index.js';
+import { applyEdit, applyPinned, EditError, layoutBounds, layoutDiagram, parse } from '../src/index.js';
 import { closest, editDistance } from '../src/suggest.js';
 
 const diags = (src: string) => parse(src).diagram.diagnostics;
@@ -78,5 +78,22 @@ describe('did you mean', () => {
     expect(editError({ op: 'remove_edge', id: 'retriever -> ranker' })).toBe('No edge "retriever -> ranker" — did you mean "retriever->ranker"?');
     expect(editError({ op: 'remove_edge', id: 'ranker->retriever' })).toBe('No edge "ranker->retriever" — did you mean "retriever->ranker"?');
     expect(editError({ op: 'remove_node', id: 'zzz' })).toBe('No node "zzz"');
+  });
+});
+
+describe('layout size after pins', () => {
+  it('width and height follow pinned nodes, growing and shrinking', async () => {
+    const d = parse('a -> b -> c\nlayout {\n  c: 2000, 900\n}\n').diagram;
+    const layout = await layoutDiagram(d);
+    const b = layoutBounds(layout);
+    expect(layout.nodes.c).toMatchObject({ x: 2000, y: 900 });
+    expect(layout.width).toBe(b.w + 24);
+    expect(layout.height).toBe(b.h + 24);
+    expect(layout.width).toBeGreaterThan(2000);
+    // dragging it back (the editor passes extra pins) shrinks the size again
+    applyPinned(d, layout, { c: { x: 300, y: 12 } });
+    const b2 = layoutBounds(layout);
+    expect([layout.width, layout.height]).toEqual([b2.w + 24, b2.h + 24]);
+    expect(layout.width).toBeLessThan(600);
   });
 });

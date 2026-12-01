@@ -19,7 +19,8 @@ apps/web        @flowdraft/web    the editor (Vite + React + CodeMirror 6), serv
   `add_group`, `update_group`, `remove_group`, `set`, `move`, `unpin`). Throw `EditError(message, hint)`.
 - `setNodePositions(source, {id: {x, y}})` — pins positions in the `layout { }` block (used on drag).
 - `layoutDiagram(diagram)` (async, ELK layered) → `Layout` with absolute boxes for nodes and groups and
-  polyline routes for edges; pinned nodes override ELK and their edges are re-routed.
+  polyline routes for edges; pinned nodes override ELK and their edges are re-routed. `width`/`height` cover what
+  is drawn, pins included (`applyPinned` updates them); take the origin from `layoutBounds(layout)`.
 - `renderSvg(diagram, layout, {icons, theme})` → SVG string. Every node/edge/group is a `<g>` with
   `data-fd-kind` (`node` | `edge` | `group`) and `data-fd-id`; hit areas carry `data-fd-hit`.
 - `render(source, opts)` does all three; `describe(diagram)` gives an agent-friendly summary.

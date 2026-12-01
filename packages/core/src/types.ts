@@ -139,6 +139,11 @@ export interface EdgeRoute {
 }
 
 export interface Layout {
+  /**
+   * Size of the drawing: what layoutBounds covers plus a 12 px margin on each side (kept up to date when
+   * applyPinned moves nodes). Pinned nodes can sit at negative coordinates, so take the origin from
+   * layoutBounds, as renderSvg's viewBox does.
+   */
   width: number;
   height: number;
   nodes: Record<string, Box>;
