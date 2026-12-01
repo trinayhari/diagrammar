@@ -14,6 +14,8 @@ apps/web        @diagrammar/web    the editor (Vite + React + CodeMirror 6), ser
 ## Core (`@diagrammar/core`)
 - `parse(source)` → `{ statements, diagram, lines }`. Never throws; problems are `diagram.diagnostics`
   (`{severity, line, col, message, hint}`), written so an agent can fix them unaided.
+- `stripTrailingComment(line)` — a line (without its indent) up to its trailing `#`/`//` comment; the parser, the
+  editor's highlighter and completion share it so they agree on where code ends.
 - `applyEdit(source, op)` / `applyEdits(source, ops)` — structured, comment- and format-preserving edits
   (`add_node`, `update_node`, `remove_node`, `rename_node`, `add_edge`, `update_edge`, `remove_edge`,
   `add_group`, `update_group`, `remove_group`, `set`, `move`, `unpin`). Throw `EditError(message, hint)`.

@@ -463,3 +463,14 @@ describe('text metrics', () => {
     expect(textWidth('Zürich', 1000)).toBe(textWidth('Zurich', 1000));
   });
 });
+
+describe('trailing comments', () => {
+  it('ends a line at " # " or " // " outside quotes', () => {
+    const { diagram } = parse('a: A [shape: person]  # the user\nb: Issue #42 // note\nc: "x # y"\nd: C# service\ne: E [link: https://x.dev/a]\na -> b: calls # sync');
+    expect(diagram.diagnostics).toEqual([]);
+    expect(diagram.nodes.map((n) => n.label)).toEqual(['A', 'Issue #42', 'x # y', 'C# service', 'E']);
+    expect(diagram.nodes[0].shape).toBe('person');
+    expect(diagram.nodes[4].link).toBe('https://x.dev/a');
+    expect(diagram.edges[0].label).toBe('calls');
+  });
+});
