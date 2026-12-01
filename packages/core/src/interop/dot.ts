@@ -4,7 +4,7 @@
  * subgraph endpoints, rankdir, labels (including simple HTML and record labels).
  */
 import type { ArrowHead, Attrs, Direction, EdgeStyle, Shape } from '../types.js';
-import { SourceBuilder, colorAttrs, edgeOperator, htmlToText, normalizeColor, type ImportResult } from './common.js';
+import { SourceBuilder, colorAttrs, edgeOperator, hasOwn, safely, htmlToText, normalizeColor, own, type ImportResult } from './common.js';
 
 type Tok = { t: 'id' | 'punct' | 'edgeop'; v: string; html?: boolean; quoted?: boolean };
 
@@ -167,6 +167,10 @@ function dotLabel(raw: string, html: boolean, nodeName: string, isRecord: boolea
 
 /** Import Graphviz DOT (digraph/graph) as FlowDraft source. */
 export function importDot(text: string): ImportResult {
+  return safely('DOT', () => importDotUnsafe(text));
+}
+
+function importDotUnsafe(text: string): ImportResult {
   const warnings: string[] = [];
   const seen = new Set<string>();
   const warn = (w: string) => {
@@ -354,7 +358,7 @@ export function importDot(text: string): ImportResult {
 
   // Graph-level settings
   const rankdir = (graphAttrs.rankdir ?? '').toUpperCase();
-  b.direction = ({ LR: 'right', RL: 'left', BT: 'up', TB: 'down' } as Record<string, Direction>)[rankdir] ?? 'down';
+  b.direction = own({ LR: 'right', RL: 'left', BT: 'up', TB: 'down' } as Record<string, Direction>, rankdir) ?? 'down';
   if (graphAttrs.label) b.title = dotLabel(graphAttrs.label, graphLabelHtml, '', false).replace(/\n/g, ' ');
 
   // Clusters → groups (parents first: clusters map is in declaration order, parents precede children)
@@ -375,8 +379,8 @@ export function importDot(text: string): ImportResult {
     const attrs: Attrs = {};
     const shapeName = (a.shape ?? '').toLowerCase();
     const isRecord = shapeName === 'record' || shapeName === 'mrecord';
-    let shape: Shape | undefined = shapeName ? DOT_SHAPES[shapeName] : undefined;
-    if (shapeName && !(shapeName in DOT_SHAPES)) warn(`Graphviz shape "${a.shape}" has no FlowDraft equivalent; drew it as a box.`);
+    let shape: Shape | undefined = own(DOT_SHAPES, shapeName);
+    if (shapeName && !hasOwn(DOT_SHAPES, shapeName)) warn(`Graphviz shape "${a.shape}" has no FlowDraft equivalent; drew it as a box.`);
     if (shape === 'rect' && /rounded/.test(a.style ?? '')) shape = undefined;
     if (shape && shape !== 'rounded') attrs.shape = shape;
     const filled = /filled/.test(a.style ?? '');
@@ -405,8 +409,8 @@ export function importDot(text: string): ImportResult {
     const dir = (a.dir ?? (directed ? 'forward' : 'none')).toLowerCase();
     const headName = (a.arrowhead ?? 'normal').toLowerCase().replace(/^[lr]/, '');
     const tailName = (a.arrowtail ?? 'normal').toLowerCase().replace(/^[lr]/, '');
-    const headKind = DOT_ARROWS[headName] ?? 'arrow';
-    const tailKind = DOT_ARROWS[tailName] ?? 'arrow';
+    const headKind = own(DOT_ARROWS, headName) ?? 'arrow';
+    const tailKind = own(DOT_ARROWS, tailName) ?? 'arrow';
     let start: ArrowHead = 'none';
     let end: ArrowHead = 'none';
     if (dir === 'forward') end = headKind;

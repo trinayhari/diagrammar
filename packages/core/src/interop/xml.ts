@@ -15,7 +15,7 @@ export interface XmlElement {
 export class XmlError extends Error {}
 
 export function parseXml(src: string): XmlElement {
-  const root: XmlElement = { name: '#document', attrs: {}, children: [], text: '' };
+  const root: XmlElement = { name: '#document', attrs: Object.create(null), children: [], text: '' };
   const stack: XmlElement[] = [root];
   let i = 0;
   const n = src.length;
@@ -72,7 +72,8 @@ export function parseXml(src: string): XmlElement {
     // start tag
     let j = lt + 1;
     while (j < n && !/[\s/>]/.test(src[j])) j++;
-    const el: XmlElement = { name: src.slice(lt + 1, j), attrs: {}, children: [], text: '' };
+    // attrs has no prototype: attribute names come from the file (`constructor`, `__proto__`, …)
+    const el: XmlElement = { name: src.slice(lt + 1, j), attrs: Object.create(null), children: [], text: '' };
     if (!el.name) throw new XmlError(`Malformed tag at offset ${lt}`);
     for (;;) {
       while (j < n && /\s/.test(src[j])) j++;
@@ -115,20 +116,23 @@ export function parseXml(src: string): XmlElement {
   return root;
 }
 
-/** Depth-first search for elements with a name. */
+/** Depth-first search for elements with a name (iterative: deeply nested input must not overflow the stack). */
 export function findAll(el: XmlElement, name: string, out: XmlElement[] = []): XmlElement[] {
-  for (const c of el.children) {
+  const stack: XmlElement[] = [...el.children].reverse();
+  while (stack.length) {
+    const c = stack.pop()!;
     if (c.name === name) out.push(c);
-    findAll(c, name, out);
+    for (let i = c.children.length - 1; i >= 0; i--) stack.push(c.children[i]);
   }
   return out;
 }
 
 export function findFirst(el: XmlElement, name: string): XmlElement | undefined {
-  for (const c of el.children) {
+  const stack: XmlElement[] = [...el.children].reverse();
+  while (stack.length) {
+    const c = stack.pop()!;
     if (c.name === name) return c;
-    const f = findFirst(c, name);
-    if (f) return f;
+    for (let i = c.children.length - 1; i >= 0; i--) stack.push(c.children[i]);
   }
   return undefined;
 }

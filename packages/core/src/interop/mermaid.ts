@@ -3,7 +3,7 @@
  * (`flowchart` / `graph`) into FlowDraft source.
  */
 import type { ArrowHead, Attrs, Diagram, DiagramNode, Direction, EdgeStyle, Shape } from '../types.js';
-import { SourceBuilder, colorAttrs, edgeOperator, orient, paletteName, groupColors, groupDepth, nodeColors, normalizeColor, opaque, cssOr, decodeEntities, type ImportResult } from './common.js';
+import { SourceBuilder, codePoint, hasOwn, safely, colorAttrs, edgeOperator, orient, paletteName, groupColors, groupDepth, nodeColors, normalizeColor, opaque, cssOr, decodeEntities, type ImportResult } from './common.js';
 
 // ---------------------------------------------------------------------------
 // Export
@@ -227,7 +227,7 @@ function cleanLabel(raw: string): string {
       .replace(/(^|\W)[*_](.+?)[*_](?=\W|$)/g, '$1$2');
   }
   s = s.replace(/<br\s*\/?>/gi, '\n').replace(/<\/?[a-z][^>]*>/gi, '');
-  s = s.replace(/#(\d+);/g, (_, d) => String.fromCodePoint(Number(d))).replace(/#([a-z]+);/gi, (m, name) => decodeEntities(`&${name};`).replace(/^&.*;$/, m));
+  s = s.replace(/#(\d+);/g, (m, d) => codePoint(Number(d)) ?? m).replace(/#([a-z]+);/gi, (m, name) => decodeEntities(`&${name};`).replace(/^&.*;$/, m));
   s = s.replace(/\bfa[bsrl]?:fa-[a-z0-9-]+\s*/g, '');
   return decodeEntities(s).trim();
 }
@@ -284,6 +284,10 @@ function statements(src: string): string[] {
 
 /** Import a Mermaid flowchart (`flowchart` or `graph`) as FlowDraft source. */
 export function importMermaid(text: string): ImportResult {
+  return safely('Mermaid', () => importMermaidUnsafe(text));
+}
+
+function importMermaidUnsafe(text: string): ImportResult {
   const warnings: string[] = [];
   const warnOnce = new Set<string>();
   const warn = (w: string) => {
@@ -656,7 +660,7 @@ export function importMermaid(text: string): ImportResult {
     if (p.img) warn('Image nodes (@{ img: ... }) were imported as plain boxes.');
     if (p.shape) {
       const s = p.shape.toLowerCase();
-      if (s in NEW_SHAPES) {
+      if (hasOwn(NEW_SHAPES, s)) {
         node.shape = NEW_SHAPES[s];
       } else {
         warn(`Mermaid shape "${p.shape}" has no FlowDraft equivalent; drew it as a box.`);

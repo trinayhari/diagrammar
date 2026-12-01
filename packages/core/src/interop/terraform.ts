@@ -4,7 +4,7 @@
  * modules / providers become groups when that can be told from the code.
  */
 import type { Direction } from '../types.js';
-import { SourceBuilder, type ImportResult, type SourceFile } from './common.js';
+import { SourceBuilder, own, safely, type ImportResult, type SourceFile } from './common.js';
 import { HclError, attr, bodyRefs, parseHcl, type HclItem } from './hcl.js';
 import { GENERIC_ICONS, iconForTerraformType } from './icons.js';
 
@@ -136,7 +136,8 @@ const ACRONYMS = new Set(['ec2', 's3', 'rds', 'iam', 'vpc', 'lb', 'alb', 'nlb', 
 
 /** "aws_db_instance" → "DB instance". */
 export function prettyTerraformType(type: string): string {
-  if (TYPE_NAMES[type]) return TYPE_NAMES[type];
+  const known = own(TYPE_NAMES, type);
+  if (known) return known;
   const rest = type.replace(/^[a-z0-9]+_/, '');
   const words = rest.split('_').map((w) => (ACRONYMS.has(w) ? w.toUpperCase() : w));
   const s = words.join(' ');
@@ -202,6 +203,10 @@ function tagName(body: HclItem[]): string | undefined {
 
 /** Import Terraform configuration files (`.tf`) as FlowDraft source. */
 export function importTerraform(files: SourceFile[] | string, opts: TerraformImportOptions = {}): ImportResult {
+  return safely('Terraform', () => importTerraformUnsafe(files, opts));
+}
+
+function importTerraformUnsafe(files: SourceFile[] | string, opts: TerraformImportOptions): ImportResult {
   const list: SourceFile[] = typeof files === 'string' ? [{ path: 'main.tf', content: files }] : files;
   const warnings: string[] = [];
   const parsed: { file: SourceFile; items: HclItem[] }[] = [];
@@ -382,7 +387,7 @@ export function importTerraform(files: SourceFile[] | string, opts: TerraformImp
   for (const r of resources) b.reserve(r.addr);
   const providerGroup = (prov: string) => {
     const id = `provider.${prov}`;
-    if (!b.groups.has(id)) b.group(id, [PROVIDER_NAMES[prov] ?? prov, regions.get(prov)].filter(Boolean).join(' '), {}, null);
+    if (!b.groups.has(id)) b.group(id, [own(PROVIDER_NAMES, prov) ?? prov, regions.get(prov)].filter(Boolean).join(' '), {}, null);
     return id;
   };
   const soleProvider = providers.length === 1 && wrap(providers[0]) ? providers[0] : null;
@@ -516,7 +521,7 @@ export function importTerraform(files: SourceFile[] | string, opts: TerraformImp
     warnings.push(
       `Drew ${remoteModules.length > 1 ? `${remoteModules.length} modules as single nodes` : 'a module as a single node'} (${remoteModules.map((m) => m.addr).join(', ')}); include the module's .tf files to expand ${remoteModules.length > 1 ? 'them' : 'it'}.`,
     );
-  const provNote = providers.map((p) => PROVIDER_NAMES[p] ?? p).join(', ');
+  const provNote = providers.map((p) => own(PROVIDER_NAMES, p) ?? p).join(', ');
   b.comments.push(`Imported from Terraform (${parsed.length} file${parsed.length === 1 ? '' : 's'}, ${resources.length} resources; providers: ${provNote}). Ids are Terraform addresses.`);
   return { source: b.toString(), warnings };
 }

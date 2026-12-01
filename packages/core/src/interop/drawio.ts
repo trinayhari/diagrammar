@@ -319,7 +319,8 @@ interface Cell {
 }
 
 export function parseDrawioStyle(style: string): { style: Record<string, string>; base: string } {
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = Object.create(null); // keys come from the file
+
   let base = '';
   for (const part of style.split(';')) {
     if (!part) continue;
@@ -332,13 +333,33 @@ export function parseDrawioStyle(style: string): { style: Record<string, string>
   return { style: out, base };
 }
 
+/** Largest inflated page we accept: a few KB of deflate can expand to gigabytes (a "zip bomb"). */
+const MAX_INFLATED = 32 * 1024 * 1024;
+
 /** Raw-inflate a draw.io compressed page (base64 → deflate-raw → URI-encoded XML). */
 async function inflatePage(data: string): Promise<string> {
   const bytes = base64DecodeBytes(data);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const DS = (globalThis as any).DecompressionStream;
-  const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DS('deflate-raw'));
-  const text = await new Response(stream).text();
+  const ds = new DS('deflate-raw') as { writable: WritableStream<Uint8Array>; readable: ReadableStream<Uint8Array> };
+  const writer = ds.writable.getWriter();
+  writer.write(bytes).catch(() => {});
+  writer.close().catch(() => {});
+  const reader = ds.readable.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_INFLATED) {
+      reader.cancel().catch(() => {});
+      throw new Error(`the page inflates to more than ${MAX_INFLATED >> 20} MB`);
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  text += decoder.decode();
   try {
     return decodeURIComponent(text);
   } catch {
@@ -350,6 +371,15 @@ const AUTO_ID = /^[A-Za-z0-9_-]{12,}-\d+$/;
 
 /** Import a draw.io / diagrams.net file into FlowDraft source. Async because compressed pages need DecompressionStream. */
 export async function importDrawio(xml: string, opts: DrawioImportOptions = {}): Promise<ImportResult> {
+  try {
+    return await importDrawioUnsafe(xml, opts);
+  } catch (e) {
+    // Last line of defence: importers never throw on bad input.
+    return { source: '', warnings: [`Could not import the draw.io file: ${(e as Error).message}`] };
+  }
+}
+
+async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promise<ImportResult> {
   const warnings: string[] = [];
   const b = new SourceBuilder();
   let doc: XmlElement;
@@ -412,13 +442,34 @@ export async function importDrawio(xml: string, opts: DrawioImportOptions = {}):
       source: cellEl.attrs.source,
       target: cellEl.attrs.target,
       geo: g
-        ? { x: Number(g.attrs.x ?? 0), y: Number(g.attrs.y ?? 0), w: Number(g.attrs.width ?? 0), h: Number(g.attrs.height ?? 0), relative: g.attrs.relative === '1' }
+        ? { x: finite(g.attrs.x), y: finite(g.attrs.y), w: finite(g.attrs.width), h: finite(g.attrs.height), relative: g.attrs.relative === '1' }
         : undefined,
       tooltip,
       link,
     });
   }
   const byId = new Map(cells.map((c) => [c.id, c]));
+  // Break parent cycles (a → b → a), which draw.io never writes but a hand-edited or hostile file can:
+  // every walk up the parent chain below would loop forever.
+  let cycles = 0;
+  {
+    const state = new Map<string, 1 | 2>(); // 1: on the current chain, 2: known to reach the root
+    for (const c of cells) {
+      const chain: Cell[] = [];
+      let cur: Cell | undefined = c;
+      while (cur && !state.has(cur.id)) {
+        state.set(cur.id, 1);
+        chain.push(cur);
+        cur = byId.get(cur.parent);
+      }
+      if (cur && state.get(cur.id) === 1) {
+        cur.parent = '';
+        cycles++;
+      }
+      for (const x of chain) state.set(x.id, 2);
+    }
+  }
+  if (cycles) warnings.push(`Broke ${cycles} cycle${cycles > 1 ? 's' : ''} in the cells' parent links.`);
   const isLayer = (c: Cell | undefined) => !!c && !c.vertex && !c.edge && (!c.parent || !byId.get(c.parent)?.vertex);
   const text = (c: Cell) => (c.style.html === '1' || /<[a-z][^>]*>|&[a-z#0-9]+;/i.test(c.value) ? htmlToText(c.value) : c.value).trim();
 
@@ -442,24 +493,55 @@ export async function importDrawio(xml: string, opts: DrawioImportOptions = {}):
   for (const v of vertices) childCount.set(v.parent, (childCount.get(v.parent) ?? 0) + 1);
   // Invisible draw.io "group" cells (selection groups) are flattened; containers become groups.
   const invisibleGroup = (c: Cell) => c.base === 'group' && !text(c);
-  const isContainer = (c: Cell) =>
-    !invisibleGroup(c) && ((childCount.get(c.id) ?? 0) > 0 || c.style.container === '1' || c.base === 'swimlane' || c.style.shape === 'swimlane' || /mxgraph\.aws4\.group/.test(c.style.shape ?? ''));
   const effectiveParent = (c: Cell): Cell | undefined => {
     let p = byId.get(c.parent);
     while (p && p.vertex && invisibleGroup(p)) p = byId.get(p.parent);
     return p && p.vertex ? p : undefined;
   };
+  const depthCache = new Map<string, number>();
+  const depthOf = (c: Cell) => {
+    const chain: Cell[] = [];
+    let k = 0;
+    for (let p = effectiveParent(c); p; p = effectiveParent(p)) {
+      const hit = depthCache.get(p.id);
+      if (hit !== undefined) {
+        k = hit + 1;
+        break;
+      }
+      chain.push(p);
+    }
+    for (let i = chain.length - 1; i >= 0; i--) depthCache.set(chain[i].id, k++);
+    return k;
+  };
+  // Containers nested deeper than this are drawn as nodes (real files nest a handful of levels; the
+  // printer, parser and layout all recurse per level).
+  const MAX_NEST = 24;
+  const isContainer = (c: Cell) =>
+    !invisibleGroup(c) &&
+    depthOf(c) < MAX_NEST &&
+    ((childCount.get(c.id) ?? 0) > 0 || c.style.container === '1' || c.base === 'swimlane' || c.style.shape === 'swimlane' || /mxgraph\.aws4\.group/.test(c.style.shape ?? ''));
 
-  // Absolute geometry
+  // Absolute geometry (iterative: nesting can be thousands deep)
   const absCache = new Map<string, Point>();
   const absPos = (c: Cell): Point => {
-    const hit = absCache.get(c.id);
-    if (hit) return hit;
-    const p = byId.get(c.parent);
-    const base = p && p.vertex && !isLayer(p) ? absPos(p) : { x: 0, y: 0 };
-    const pt = { x: base.x + (c.geo?.x ?? 0), y: base.y + (c.geo?.y ?? 0) };
-    absCache.set(c.id, pt);
-    return pt;
+    const chain: Cell[] = [];
+    let base: Point = { x: 0, y: 0 };
+    for (let cur: Cell | undefined = c; cur; ) {
+      const hit = absCache.get(cur.id);
+      if (hit) {
+        base = hit;
+        break;
+      }
+      chain.push(cur);
+      const p = byId.get(cur.parent);
+      cur = p && p.vertex && !isLayer(p) ? p : undefined;
+    }
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const x = chain[i];
+      base = { x: base.x + finite(x.geo?.x), y: base.y + finite(x.geo?.y) };
+      absCache.set(x.id, base);
+    }
+    return base;
   };
 
   // Ids
@@ -478,12 +560,8 @@ export async function importDrawio(xml: string, opts: DrawioImportOptions = {}):
 
   // Declare groups (parents first) and nodes.
   const containers = vertices.filter((v) => !invisibleGroup(v) && isContainer(v));
-  const depthOf = (c: Cell) => {
-    let k = 0;
-    for (let p = effectiveParent(c); p; p = effectiveParent(p)) k++;
-    return k;
-  };
-  for (const g of [...containers].sort((a, c) => depthOf(a) - depthOf(c))) {
+  const depth = new Map(containers.map((g) => [g.id, depthOf(g)]));
+  for (const g of [...containers].sort((a, c) => depth.get(a.id)! - depth.get(c.id)!)) {
     const p = effectiveParent(g);
     const attrs = dropDefaultColors(colorAttrs({ fill: g.style.fillColor ?? g.style.swimlaneFillColor, stroke: g.style.strokeColor }), 'group');
     delete attrs.text;
@@ -557,10 +635,11 @@ export async function importDrawio(xml: string, opts: DrawioImportOptions = {}):
   // whose labels sit below the shape).
   if (opts.positions !== false && nodeCells.length) {
     const parsed = parse(b.toString()).diagram;
+    const parsedNodes = new Map(parsed.nodes.map((n) => [n.id, n]));
     for (const v of nodeCells) {
       if (!v.geo) continue;
       const id = fdId.get(v.id)!;
-      const n = parsed.nodes.find((x) => x.id === id);
+      const n = parsedNodes.get(id);
       if (!n) continue;
       const g = nodeGeometry(n);
       const p = absPos(v);
@@ -570,6 +649,12 @@ export async function importDrawio(xml: string, opts: DrawioImportOptions = {}):
     }
   }
   return { source: b.toString(), warnings };
+}
+
+/** A number from the file, or 0 for missing / NaN / Infinity (which would print as "NaN" in the layout block). */
+function finite(v: string | number | undefined): number {
+  const n = Number(v ?? 0);
+  return Number.isFinite(n) ? n : 0;
 }
 
 /** "logos:aws-api-gateway" → "API Gateway", for icons that come without a label. */

@@ -15,10 +15,43 @@ export interface ImportResult {
   warnings: string[];
 }
 
+/** Run an importer, turning anything it throws (a bug, a stack overflow on absurd input) into a warning. */
+export function safely(format: string, run: () => ImportResult): ImportResult {
+  try {
+    return run();
+  } catch (e) {
+    return { source: '', warnings: [`Could not import the ${format} input: ${(e as Error).message}`] };
+  }
+}
+
+/**
+ * Options for the `yaml` package. Anchors and merge keys (`<<: *defaults`) are common in Compose files
+ * (Sentry's self-hosted compose reuses one anchor 40+ times), so the alias budget is raised from yaml's
+ * default of 100; it still multiplies through nested aliases, so "billion laughs" documents are refused.
+ */
+export const YAML_OPTIONS = { merge: true, maxAliasCount: 10_000 } as const;
+
 /** A file handed to the infrastructure-as-code importers. */
 export interface SourceFile {
   path: string;
   content: string;
+}
+
+// ---------------------------------------------------------------------------
+// Safe lookups
+// ---------------------------------------------------------------------------
+
+/**
+ * `table[key]` for lookup tables indexed by text from the input file. A plain `table[key]` or `key in table`
+ * also finds Object.prototype members, so a shape, color or entity named `constructor` or `__proto__` would
+ * turn into `function Object() { [native code] }` in the output.
+ */
+export function own<T>(table: Record<string, T>, key: string | undefined): T | undefined {
+  return key !== undefined && Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
+}
+
+export function hasOwn(table: object, key: string | undefined): boolean {
+  return key !== undefined && Object.prototype.hasOwnProperty.call(table, key);
 }
 
 // ---------------------------------------------------------------------------
@@ -108,8 +141,8 @@ export function normalizeColor(v: string | undefined): string | undefined {
   if (/^#[0-9a-f]{3}$/.test(low) || /^#[0-9a-f]{6}$/.test(low) || /^#[0-9a-f]{8}$/.test(low)) return low;
   if (/^#[0-9a-f]{4}$/.test(low)) return '#' + [...low.slice(1, 4)].map((c) => c + c).join('');
   if (/^(rgb|hsl)a?\(/.test(low)) return low.replace(/\s+/g, '');
-  if (low in PALETTE) return low;
-  if (low in CSS_COLORS) return CSS_COLORS[low];
+  if (hasOwn(PALETTE, low)) return low;
+  if (hasOwn(CSS_COLORS, low)) return CSS_COLORS[low];
   return undefined;
 }
 
@@ -124,7 +157,7 @@ export function colorAttrs(c: { fill?: string; stroke?: string; text?: string })
     ([, p]) => hex(stroke) === p.accent && (!fill || hex(fill) === p.light),
   );
   if (match) out.color = match[0];
-  else if (stroke && stroke in PALETTE && (!fill || fill === stroke)) out.color = stroke;
+  else if (stroke && hasOwn(PALETTE, stroke) && (!fill || fill === stroke)) out.color = stroke;
   else {
     if (fill) out.fill = fill;
     if (stroke) out.stroke = stroke;
@@ -363,14 +396,20 @@ export class SourceBuilder {
       (n) => (!n.parent || !this.groups.has(n.parent)) && !(this.omitBareNodes && n.label === undefined && !Object.keys(n.attrs).length && inEdge.has(n.id)),
     );
     if (topNodes.length) blocks.push(topNodes.map((n) => printNodeLine(n)));
+    const membersOf = new Map<string, BNode[]>();
+    for (const n of this.nodes.values()) if (n.parent && this.groups.has(n.parent)) membersOf.set(n.parent, [...(membersOf.get(n.parent) ?? []), n]);
+    const subgroupsOf = new Map<string, BGroup[]>();
+    for (const x of this.groups.values()) if (x.parent && this.groups.has(x.parent)) subgroupsOf.set(x.parent, [...(subgroupsOf.get(x.parent) ?? []), x]);
+    const printing = new Set<string>();
     const printGroup = (g: BGroup, indent: string): string[] => {
       const lines: string[] = [];
       let head = `group ${g.id}`;
       if (g.label !== undefined) head += ' ' + quoteAlways(g.label);
       const a = printAttrs(g.attrs);
       if (a) head += ' ' + a;
-      const members = [...this.nodes.values()].filter((n) => n.parent === g.id);
-      const subgroups = [...this.groups.values()].filter((x) => x.parent === g.id);
+      printing.add(g.id); // a parent cycle (g inside itself) prints each group once
+      const members = membersOf.get(g.id) ?? [];
+      const subgroups = (subgroupsOf.get(g.id) ?? []).filter((x) => !printing.has(x.id));
       if (!members.length && !subgroups.length) return [`${indent}${head} {}`];
       lines.push(`${indent}${head} {`);
       for (const n of members) lines.push(indent + '  ' + printNodeLine(n));
@@ -421,12 +460,14 @@ const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quo
 
 export function decodeEntities(s: string): string {
   return s.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (m, e: string) => {
-    if (e[0] === '#') {
-      const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : m;
-    }
-    return NAMED_ENTITIES[e.toLowerCase()] ?? m;
+    if (e[0] === '#') return codePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) ?? m;
+    return own(NAMED_ENTITIES, e.toLowerCase()) ?? m;
   });
+}
+
+/** The character for a numeric entity, or undefined when it isn't a valid code point (String.fromCodePoint would throw). */
+export function codePoint(code: number): string | undefined {
+  return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : undefined;
 }
 
 /** Convert an HTML label (draw.io, Graphviz) to plain text with newlines. */

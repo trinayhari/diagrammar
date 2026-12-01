@@ -5,7 +5,7 @@
  */
 import { parse as parseYaml } from 'yaml';
 import type { Direction } from '../types.js';
-import { SourceBuilder, type ImportResult } from './common.js';
+import { SourceBuilder, YAML_OPTIONS, safely, type ImportResult } from './common.js';
 import { iconForImage } from './icons.js';
 
 export interface ComposeImportOptions {
@@ -39,10 +39,14 @@ function shortImage(image: string): string {
 
 /** Import a docker-compose / compose.yaml file as FlowDraft source. */
 export function importDockerCompose(text: string, opts: ComposeImportOptions = {}): ImportResult {
+  return safely('Docker Compose', () => importComposeUnsafe(text, opts));
+}
+
+function importComposeUnsafe(text: string, opts: ComposeImportOptions): ImportResult {
   const warnings: string[] = [];
   let doc: unknown;
   try {
-    doc = parseYaml(text, { merge: true, uniqueKeys: false });
+    doc = parseYaml(text, { ...YAML_OPTIONS, uniqueKeys: false });
   } catch (e) {
     return { source: '', warnings: [`Could not parse the compose file: ${(e as Error).message.split('\n')[0]}`] };
   }

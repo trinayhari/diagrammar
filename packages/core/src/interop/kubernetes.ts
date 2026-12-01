@@ -5,7 +5,7 @@
  */
 import { parseAllDocuments } from 'yaml';
 import type { Attrs, Direction } from '../types.js';
-import { SourceBuilder, type ImportResult, type SourceFile } from './common.js';
+import { SourceBuilder, YAML_OPTIONS, own, safely, type ImportResult, type SourceFile } from './common.js';
 import { iconForImage } from './icons.js';
 
 export interface KubernetesImportOptions {
@@ -76,6 +76,10 @@ function matches(selector: Record<string, unknown>, labels: Record<string, unkno
 
 /** Import Kubernetes manifests. Accepts a list of files or a single YAML string. */
 export function importKubernetes(files: SourceFile[] | string, opts: KubernetesImportOptions = {}): ImportResult {
+  return safely('Kubernetes', () => importKubernetesUnsafe(files, opts));
+}
+
+function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesImportOptions): ImportResult {
   const list: SourceFile[] = typeof files === 'string' ? [{ path: 'manifest.yaml', content: files }] : files;
   const warnings: string[] = [];
   const resources: K8sRes[] = [];
@@ -106,12 +110,16 @@ export function importKubernetes(files: SourceFile[] | string, opts: KubernetesI
       }
       continue;
     }
-    for (const d of parseAllDocuments(f.content)) {
+    for (const d of parseAllDocuments(f.content, { merge: YAML_OPTIONS.merge })) {
       if (d.errors.length) {
         warnings.push(`${f.path}: YAML error: ${d.errors[0].message.split('\n')[0]}`);
         continue;
       }
-      add(d.toJS(), f.path);
+      try {
+        add(d.toJS({ maxAliasCount: YAML_OPTIONS.maxAliasCount }), f.path);
+      } catch (e) {
+        warnings.push(`${f.path}: skipped a document: ${(e as Error).message}`);
+      }
     }
   }
   if (!resources.length) {
@@ -136,7 +144,7 @@ export function importKubernetes(files: SourceFile[] | string, opts: KubernetesI
   const missing = new Set<string>();
 
   for (const r of shown) {
-    r.id = b.uniqueId(`${ABBR[r.kind] ?? r.kind.toLowerCase()}.${r.name}`, 'r');
+    r.id = b.uniqueId(`${own(ABBR, r.kind) ?? r.kind.toLowerCase()}.${r.name}`, 'r');
     const spec = isObj(r.doc.spec) ? r.doc.spec : {};
     const attrs: Attrs = {};
     let detail = r.kind;
