@@ -312,11 +312,25 @@ export function createApp(opts: AppOptions): Hono {
 
   // --- MCP over Streamable HTTP (stateless: a server per request) ----------------------
   app.all('/mcp', async (c) => {
+    // Stateless: there is no session to stream server-initiated messages on (GET) or to end (DELETE).
+    // The SDK would otherwise answer GET with an SSE stream that never closes.
+    if (c.req.method !== 'POST') {
+      return c.json(
+        { jsonrpc: '2.0', error: { code: -32000, message: `${c.req.method} is not supported: this MCP endpoint is stateless, send JSON-RPC with POST` }, id: null },
+        405,
+        { Allow: 'POST' },
+      );
+    }
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     const base = baseUrlFor(c);
     const server = createMcpServer(store, { editorUrl: base, icons, cwd: opts.cwd });
-    await server.connect(transport);
-    return transport.handleRequest(c.req.raw);
+    try {
+      await server.connect(transport);
+      return await transport.handleRequest(c.req.raw);
+    } finally {
+      // With JSON responses the reply is complete here; drop the per-request server.
+      await server.close().catch(() => {});
+    }
   });
 
   app.all('/api/*', (c) =>

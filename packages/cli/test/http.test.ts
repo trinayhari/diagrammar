@@ -290,4 +290,29 @@ describe('MCP over HTTP', () => {
     const list = await res.json();
     expect(list.result.tools.map((t: { name: string }) => t.name)).toContain('edit_diagram');
   });
+
+  it('answers GET and DELETE with 405 instead of an SSE stream that never ends', async () => {
+    for (const method of ['GET', 'DELETE']) {
+      const res = await Promise.race([
+        app.request('/mcp', { method, headers: { Accept: 'text/event-stream' } }),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`${method} /mcp hung`)), 2000)),
+      ]);
+      expect(res.status).toBe(405);
+      expect(res.headers.get('allow')).toBe('POST');
+      expect((await res.json()).error.message).toContain('stateless');
+    }
+  });
+
+  it('serves the official SDK client over Streamable HTTP', async () => {
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+    const client = new Client({ name: 't', version: '1' });
+    const transport = new StreamableHTTPClientTransport(new URL('http://localhost/mcp'), {
+      fetch: (url, init) => app.request(String(url), init as RequestInit) as unknown as Promise<Response>,
+    });
+    await client.connect(transport);
+    const r = await client.callTool({ name: 'list_diagrams', arguments: {} });
+    expect(JSON.stringify(r.content)).toContain('diagram');
+    await client.close();
+  });
 });
