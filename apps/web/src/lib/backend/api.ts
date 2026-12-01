@@ -25,8 +25,12 @@ export interface EventSourceLike {
   close(): void;
 }
 
-/** Diagram names are paths ("payments/checkout"); keep the slashes, encode each segment. */
-export const encodeName = (name: string) => name.split('/').map(encodeURIComponent).join('/');
+/**
+ * Diagram names are paths ("payments/checkout"). Send them as one encoded segment ("payments%2Fcheckout"):
+ * the server treats a trailing /history, /rename or /export.* as the route, so a raw "notes/history" would
+ * read the history of "notes" instead of the diagram "notes/history" (docs/ARCHITECTURE.md, HTTP API).
+ */
+export const encodeName = (name: string) => encodeURIComponent(name);
 
 export interface ApiBackendOptions {
   base?: string;
@@ -52,13 +56,16 @@ export class ApiBackend implements Backend {
     this.icons = new ApiIconSource(this.base, this.fetchFn);
   }
 
-  private async req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async req<T>(method: string, path: string, body?: unknown, opts: { keepalive?: boolean } = {}): Promise<T> {
     let res: Response;
     try {
+      const json = body !== undefined ? JSON.stringify(body) : undefined;
       res = await this.fetchFn(this.base + path, {
         method,
-        headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
+        headers: json !== undefined ? { 'content-type': 'application/json' } : undefined,
+        body: json,
+        // keepalive lets a save started while the tab closes finish; browsers cap such bodies at 64 KB.
+        ...(opts.keepalive && (json?.length ?? 0) < 60_000 ? { keepalive: true } : {}),
       });
     } catch (e) {
       throw new BackendError(`Network error: ${(e as Error).message}`, 0, 'Is `flowdraft serve` still running?');
@@ -93,20 +100,21 @@ export class ApiBackend implements Backend {
     }
   }
 
-  async save(name: string, source: string, baseVersion?: string): Promise<SaveResult> {
-    return this.req<SaveResult>('PUT', `/api/diagrams/${encodeName(name)}`, { source, baseVersion, author: 'user' });
+  async save(name: string, source: string, baseVersion?: string, opts: { keepalive?: boolean } = {}): Promise<SaveResult> {
+    return this.req<SaveResult>('PUT', `/api/diagrams/${encodeName(name)}`, { source, baseVersion, author: 'user' }, opts);
   }
 
   async create(opts: { name?: string; source?: string; template?: string }): Promise<DiagramDoc> {
-    let r: { name: string; source?: string; version?: string; updatedAt?: string | number };
+    // 201 { name, version, updatedAt }: the server picks the name when none is given (untitled-2, a template's name).
+    let r: SaveResult;
     try {
-      r = await this.req('POST', '/api/diagrams', opts);
+      r = await this.req<SaveResult>('POST', '/api/diagrams', opts);
     } catch (e) {
       if (e instanceof BackendError && e.status === 409) throw new ExistsError(opts.name ?? '');
       throw e;
     }
-    // The contract doesn't pin the response down beyond the name; read the document back when needed.
-    if (r.source !== undefined && r.version) return { name: r.name, source: r.source, version: r.version, updatedAt: r.updatedAt ?? Date.now() };
+    // The source is ours unless it came from a template or the server's starter, which we read back.
+    if (opts.source !== undefined && !opts.template) return { name: r.name, source: opts.source, version: r.version, updatedAt: r.updatedAt };
     return this.get(r.name);
   }
 

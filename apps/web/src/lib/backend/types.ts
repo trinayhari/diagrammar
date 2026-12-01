@@ -56,8 +56,11 @@ export interface Backend {
   readonly icons: IconSource;
   list(): Promise<DiagramMeta[]>;
   get(name: string): Promise<DiagramDoc>;
-  /** Save; throws ConflictError when baseVersion is stale. */
-  save(name: string, source: string, baseVersion?: string): Promise<SaveResult>;
+  /**
+   * Save; throws ConflictError when baseVersion is stale. `keepalive` lets a save started as the tab closes
+   * finish; `author` is for tests and tools that simulate another writer (the editor always saves as "user").
+   */
+  save(name: string, source: string, baseVersion?: string, opts?: { keepalive?: boolean; author?: string }): Promise<SaveResult>;
   /** Create a diagram; throws ExistsError if the name is taken. Returns the created document. */
   create(opts: { name?: string; source?: string; template?: string }): Promise<DiagramDoc>;
   remove(name: string): Promise<void>;

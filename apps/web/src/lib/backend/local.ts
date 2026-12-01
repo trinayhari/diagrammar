@@ -178,7 +178,8 @@ export class LocalBackend implements Backend {
     return { name, source: s.source, version: s.version, updatedAt: s.updatedAt };
   }
 
-  async save(name: string, source: string, baseVersion?: string, author = 'user'): Promise<SaveResult> {
+  async save(name: string, source: string, baseVersion?: string, opts: { author?: string; keepalive?: boolean } = {}): Promise<SaveResult> {
+    const author = opts.author ?? 'user';
     const cur = this.read(name);
     if (cur && baseVersion && cur.version !== baseVersion) throw new ConflictError({ source: cur.source, version: cur.version });
     const version = hashString(source);

@@ -8,8 +8,7 @@ connect, delete, restyle) is a core edit op applied to the `.fd` source, so the 
 ```bash
 pnpm --filter @flowdraft/web dev        # http://localhost:5173 (proxies /api and /mcp to :5178)
 pnpm --filter @flowdraft/web build      # static site in dist/
-pnpm --filter @flowdraft/web test       # vitest: backends, sync/merge, canvas → edit ops
-node apps/web/scripts/fake-api.mjs      # a tiny in-memory fake of `flowdraft serve` on :5178
+pnpm --filter @flowdraft/web test       # vitest: backends (ApiBackend against the real server), sync/merge, canvas → edit ops
 ```
 
 ## Storage
