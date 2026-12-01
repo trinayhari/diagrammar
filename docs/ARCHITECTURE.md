@@ -108,6 +108,8 @@ renders on machines with no fonts installed.
   `update_node {group}` / `update_group {parent}`; the drop position is pinned when the layout is hand-placed
   (every other node pinned), otherwise auto-layout places them in their new group.
   Every canvas action is a core edit op applied to the source, so the code view stays the truth.
+- Keyboard on the focused canvas: Tab / Shift+Tab step through nodes in source order (focus leaves past the
+  ends), Alt+arrows select the nearest node in that direction, Enter renames, Escape clears, arrows nudge.
 - Two-way sync: clicking a node highlights and scrolls to its line; moving the cursor in the code selects
   the node under it (like SyncTeX in Overleaf).
 - Autosave (debounced) with `baseVersion`; agent changes arrive over SSE and are applied live when the

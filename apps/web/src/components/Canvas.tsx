@@ -2,6 +2,7 @@ import type { Box, EditOp, Layout, Point } from '@flowdraft/core';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { addNodeOps, connectOps, connectToNewNodeOps, dragParent, dragRoots, draggedNodes, dropTargetGroup, labelOp, movedPositions, reparentOps, withParent } from '../lib/canvasOps';
 import { changedIds, dragLayout, type LayoutPart, type View } from '../lib/engine';
+import { ARROW_DIRECTIONS, currentNode, cycleNode, nearestInDirection, nearestTo } from '../lib/keynav';
 
 const KINDS: Array<[LayoutPart, string]> = [
   ['nodes', 'node'],
@@ -591,6 +592,34 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
     }
   };
 
+  /**
+   * Keyboard selection while the canvas itself has focus: Tab / Shift+Tab step through nodes, Alt+arrows go to
+   * the nearest node that way. (Enter renames and Escape clears, app-wide.)
+   */
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.target !== el.current || readOnly || editing || gRef.current || !view) return;
+    const select = (id: string | null) => {
+      if (!id) return;
+      props.onSelect([`node:${id}`]);
+      // Pan once the selection (and the inspector it opens) is on screen.
+      setTimeout(() => revealRef.current?.(`node:${id}`), 30);
+    };
+    if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const id = cycleNode(view.diagram, props.selection, e.shiftKey ? -1 : 1);
+      if (!id) return; // past the last (or first) node: let focus leave the canvas
+      e.preventDefault();
+      select(id);
+    } else if (e.altKey && !e.ctrlKey && !e.metaKey && ARROW_DIRECTIONS[e.key]) {
+      e.preventDefault();
+      const from = currentNode(props.selection);
+      if (!from || !view.layout.nodes[from]) {
+        const host = el.current!;
+        const v = vpRef.current;
+        select(nearestTo(view.layout.nodes, { x: (host.clientWidth / 2 - v.x) / v.s, y: (host.clientHeight / 2 - v.y) / v.s }));
+      } else select(nearestInDirection(view.layout.nodes, from, ARROW_DIRECTIONS[e.key]));
+    }
+  };
+
   const onDoubleClick = (e: React.MouseEvent) => {
     if (readOnly || (e.target as Element).closest('.canvas-ui, .label-editor')) return;
     // Pointer capture from the first click retargets this event to the canvas, so hit-test the point itself.
@@ -692,7 +721,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       tabIndex={0}
       role="application"
       aria-roledescription="diagram canvas"
-      aria-label="Diagram. Click to select, drag to move, double-click to rename or add, Delete to remove, arrow keys to nudge. Moving the cursor in the code selects its element here."
+      aria-label="Diagram. Tab and Shift+Tab step through nodes, Alt+arrow keys go to the nearest node in that direction, Enter renames, Escape clears the selection, arrow keys nudge, Delete removes. Click to select, drag to move, double-click to rename or add. Moving the cursor in the code selects its element here."
       data-testid="canvas"
       style={{
         backgroundColor: props.background,
@@ -712,6 +741,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       }}
       onPointerLeave={() => !gRef.current && setHover(null)}
       onDoubleClick={onDoubleClick}
+      onKeyDown={onKeyDown}
       onContextMenu={(e) => e.preventDefault()}
     >
       <div className={cx('world', animate && 'animate')} style={{ transform: `translate(${vp.x}px, ${vp.y}px) scale(${s})` }}>
@@ -736,11 +766,23 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
             : <>Move out of <strong>{view.diagram.groups.find((x) => x.id === gesture.parent)?.label ?? gesture.parent}</strong></>}
         </div>
       )}
+      <div className="sr-only" aria-live="polite">
+        {view && props.selection.length === 1 ? selectionLabel(view, props.selection[0]) : props.selection.length > 1 ? `${props.selection.length} selected` : ''}
+      </div>
       {props.emptyHint}
       {props.children}
     </div>
   );
 });
+
+/** What a screen reader hears for a selected element. */
+function selectionLabel(view: View, key: string): string {
+  const r = parseRefKey(key);
+  if (r.kind === 'node') return `Node ${view.diagram.nodes.find((n) => n.id === r.id)?.label ?? r.id}`;
+  if (r.kind === 'group') return `Group ${view.diagram.groups.find((g) => g.id === r.id)?.label ?? r.id}`;
+  const e = view.diagram.edges.find((x) => x.id === r.id);
+  return e ? `Edge from ${e.from} to ${e.to}${e.label ? `, ${e.label}` : ''}` : '';
+}
 
 function LabelEditor(props: { box: Box; initial: string; multiline: boolean; kind: string; onDone: (v: string | null) => void }) {
   const ref = useRef<HTMLTextAreaElement>(null);

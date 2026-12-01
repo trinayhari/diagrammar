@@ -640,7 +640,7 @@ export function App() {
       } else if (mod && k === 'g') {
         e.preventDefault();
         addGroup();
-      } else if (e.key.startsWith('Arrow') && selRef.current.length) {
+      } else if (e.key.startsWith('Arrow') && !e.altKey && selRef.current.length) {
         e.preventDefault();
         const step = e.shiftKey ? 10 : 1;
         const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key]!;
