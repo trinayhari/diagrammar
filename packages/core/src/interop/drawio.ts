@@ -679,8 +679,10 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
       dangling++;
       continue;
     }
-    if (from === to && e.source !== e.target) {
-      inner++; // between two parts of one shape (e.g. ports of a switch drawn as child cells)
+    // between two parts of one shape (ports of a switch drawn as child cells), or a headless line from one
+    // side of a shape to another: drawing, not a connection
+    if (from === to && (e.source !== e.target || (e.style.endArrow === 'none' && (e.style.startArrow ?? 'none') === 'none'))) {
+      inner++;
       continue;
     }
     const s = e.style;

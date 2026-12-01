@@ -35,7 +35,6 @@ describe('importKubernetes', () => {
         'svc.api->deploy.api',
         'deploy.api->secret.db-credentials',
         'deploy.api->cm.flags',
-        'deploy.api->sa.api',
         'hpa.api->deploy.api',
         'cronjob.nightly-report->secret.db-credentials',
         'svc.postgres->sts.postgres',
@@ -50,6 +49,9 @@ describe('importKubernetes', () => {
     expect(n('sts.postgres').icon).toBe('logos:postgresql');
     expect(n('deploy.api').icon).toBe('logos:kubernetes'); // unknown image
     expect(n('hpa.api').label).toBe('api\nHPA 3–12');
+    // a ServiceAccount only one workload uses is noted on it rather than drawn
+    expect(d.nodes.some((x) => x.id === 'sa.api')).toBe(false);
+    expect(n('deploy.api').note).toMatch(/serviceAccount: api/);
     expect(d.nodes.some((x) => x.id.includes('reader'))).toBe(false);
     expect(warnings.join(' ')).toMatch(/RBAC/);
     expect(importKubernetes(fixtureFiles('k8s-multi'), { rbac: true }).source).toContain('reader');
@@ -63,6 +65,27 @@ describe('importKubernetes', () => {
     expect(helm.warnings[0]).toMatch(/helm template/);
     const bad = importKubernetes('kind: [');
     expect(bad.warnings[0]).toMatch(/YAML error/);
+  });
+
+  it('draws calls to Services named in env values', () => {
+    const svc = (name: string, app: string) => `---\napiVersion: v1\nkind: Service\nmetadata: {name: ${name}, namespace: shop}\nspec: {selector: {app: ${app}}, ports: [{port: 80}]}\n`;
+    const dep = (name: string, env: Record<string, string>) =>
+      `---\napiVersion: apps/v1\nkind: Deployment\nmetadata: {name: ${name}, namespace: shop}\nspec:\n  template:\n    metadata: {labels: {app: ${name}}}\n    spec:\n      containers:\n      - name: c\n        image: x\n        env:\n${Object.entries(env)
+        .map(([k, v]) => `        - {name: ${k}, value: "${v}"}`)
+        .join('\n')}\n`;
+    const yaml =
+      svc('frontend', 'frontend') +
+      svc('cart', 'cart') +
+      svc('catalog', 'catalog') +
+      svc('redis', 'redis') +
+      dep('frontend', { CART_ADDR: 'cart:7070', CATALOG_URL: 'http://catalog.shop.svc.cluster.local/v1', SELF: 'frontend:80', MODE: 'redis' }) +
+      dep('cart', { REDIS_HOST: 'redis', GREETING: 'cart' }) +
+      dep('catalog', {}) +
+      dep('redis', {});
+    const d = parseClean(importKubernetes(yaml).source);
+    const calls = edgeIds(d).filter((e) => e.startsWith('deploy.'));
+    // MODE=redis isn't an address variable; GREETING=cart neither; SELF points at its own Service
+    expect(calls).toEqual(['deploy.cart->svc.redis', 'deploy.frontend->svc.cart', 'deploy.frontend->svc.catalog']);
   });
 
   it('imports a kubectl dump: folds owned ReplicaSets and Pods, reads typed Lists, ignores {{ }} in data', () => {

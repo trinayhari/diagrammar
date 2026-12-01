@@ -81,6 +81,29 @@ function matches(selector: Record<string, unknown>, labels: Record<string, unkno
   return keys.length > 0 && keys.every((k) => String(labels[k]) === String(selector[k]));
 }
 
+/** Env var names that hold an address (so a bare "redis" value is taken as a Service name). */
+const ADDRESS_VAR = /(ADDR|ADDRESS|HOST|HOSTNAME|URL|URI|ENDPOINT|SERVICE|SERVER|DSN|BROKERS?|UPSTREAM|BACKEND)S?$/i;
+
+/**
+ * Services named by an env value: "cartservice:7070", "redis-cart", "http://api.shop.svc.cluster.local/v1",
+ * "postgres://u@db:5432/app", "a:1,b:2". Returns candidate {name, namespace} pairs (the caller checks they exist).
+ */
+function serviceRefs(name: string, value: string, ns: string | null): { name: string; namespace: string | null }[] {
+  const out: { name: string; namespace: string | null }[] = [];
+  if (value.length > 2000) return out;
+  for (const raw of value.split(/[\s,;]+/)) {
+    const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw);
+    const hostPort = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/^[^@/]*@/, '').split('/')[0];
+    const m = /^([a-z0-9]([-a-z0-9]*[a-z0-9])?)(?:\.([a-z0-9]([-a-z0-9]*[a-z0-9])?))?(?:\.svc(?:\.cluster\.local)?)?(?::(\d{1,5}))?$/.exec(hostPort);
+    if (!m) continue;
+    const qualified = m[3] !== undefined;
+    if (!(scheme || m[5] || qualified || ADDRESS_VAR.test(name))) continue;
+    out.push({ name: m[1], namespace: qualified ? m[3] : ns });
+    if (qualified) out.push({ name: m[1], namespace: ns }); // "redis.cache" may also be a dotted name in ns
+  }
+  return out;
+}
+
 /** Import Kubernetes manifests. Accepts a list of files or a single YAML string. */
 export function importKubernetes(files: SourceFile[] | string, opts: KubernetesImportOptions = {}): ImportResult {
   return safely('Kubernetes', () => importKubernetesUnsafe(files, opts));
@@ -174,7 +197,21 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
   const find = (kind: string, name: string, ns: string | null) => shown.find((r) => r.kind === kind && r.name === name && r.namespace === ns);
   const missing = new Set<string>();
 
+  // A ServiceAccount used by one workload and nothing else (no RBAC drawn) is a detail of that workload:
+  // most charts make one per Deployment, which doubles the node count. Note it on the workload instead.
+  const saOf = (w: K8sRes): string | undefined => {
+    const ps = podSpec(w);
+    const sa = ps?.serviceAccountName ?? ps?.serviceAccount;
+    return typeof sa === 'string' ? sa : undefined;
+  };
+  const saUsers = new Map<string, number>();
+  for (const w of shown) if (WORKLOADS.has(w.kind) && saOf(w)) saUsers.set(`${w.namespace}/${saOf(w)}`, (saUsers.get(`${w.namespace}/${saOf(w)}`) ?? 0) + 1);
+  const boundSa = new Set<string>();
+  if (opts.rbac) for (const r of shown) if (r.kind.endsWith('RoleBinding')) for (const x of arr(r.doc.subjects)) if (x.kind === 'ServiceAccount') boundSa.add(`${x.namespace ?? r.namespace}/${x.name}`);
+  const foldedSa = new Set(shown.filter((r) => r.kind === 'ServiceAccount' && saUsers.get(`${r.namespace}/${r.name}`) === 1 && !boundSa.has(`${r.namespace}/${r.name}`)));
+
   for (const r of shown) {
+    if (foldedSa.has(r)) continue;
     r.id = b.uniqueId(`${own(ABBR, r.kind) ?? r.kind.toLowerCase()}.${r.name}`, 'r');
     const spec = isObj(r.doc.spec) ? r.doc.spec : {};
     const attrs: Attrs = {};
@@ -187,9 +224,12 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
       attrs.color = 'blue';
       const replicas = spec.replicas;
       if (r.kind === 'CronJob' && spec.schedule) detail = `CronJob ${spec.schedule}`;
-      else if (typeof replicas === 'number') detail = `${r.kind} ×${replicas}`;
-      const img = containers[0]?.image;
-      if (img) attrs.note = `image: ${containers.map((c) => c.image).join(', ')}`;
+      else if (typeof replicas === 'number' && replicas !== 1) detail = `${r.kind} ×${replicas}`;
+      const notes: string[] = [];
+      if (containers[0]?.image) notes.push(`image: ${containers.map((c) => c.image).join(', ')}`);
+      const sa = saOf(r);
+      if (sa && [...foldedSa].some((x) => x.name === sa && x.namespace === r.namespace)) notes.push(`serviceAccount: ${sa}`);
+      if (notes.length) attrs.note = notes.join('; ');
     } else if (r.kind === 'Service') {
       attrs.shape = 'stadium';
       attrs.color = 'indigo';
@@ -248,6 +288,8 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
     b.edge(from.id!, to.id, { op, label, dedupe: true });
   };
 
+  const selects = (svc: K8sRes, w: K8sRes) => isObj(svc.doc.spec?.selector) && svc.namespace === w.namespace && matches(svc.doc.spec.selector, podLabels(w));
+  let calls = 0;
   for (const r of shown) {
     const spec = isObj(r.doc.spec) ? r.doc.spec : {};
     if (r.kind === 'Ingress') {
@@ -297,8 +339,20 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
         }
       }
       for (const s of arr(ps.imagePullSecrets)) if (find('Secret', s.name, r.namespace)) link(r, 'Secret', s.name, '..>');
-      const sa = ps.serviceAccountName ?? ps.serviceAccount;
-      if (sa && find('ServiceAccount', sa, r.namespace)) link(r, 'ServiceAccount', sa, '..>');
+      const sa = saOf(r);
+      const saRes = sa ? find('ServiceAccount', sa, r.namespace) : undefined;
+      if (sa && saRes && !foldedSa.has(saRes)) link(r, 'ServiceAccount', sa, '..>');
+      // Calls to other Services, read from env values ("cartservice:7070", "http://api.shop.svc:80/v1")
+      for (const c of [...arr(ps.containers), ...arr(ps.initContainers)])
+        for (const e of arr(c.env)) {
+          if (typeof e.value !== 'string' || typeof e.name !== 'string') continue;
+          for (const target of serviceRefs(e.name, e.value, r.namespace)) {
+            const svc = find('Service', target.name, target.namespace);
+            if (!svc?.id || selects(svc, r)) continue; // not its own Service
+            b.edge(r.id!, svc.id, { dedupe: true });
+            calls++;
+          }
+        }
     }
     if (r.kind === 'HorizontalPodAutoscaler' && spec.scaleTargetRef?.name) link(r, spec.scaleTargetRef.kind ?? 'Deployment', spec.scaleTargetRef.name, '..>', 'scales');
     if (r.kind === 'PodDisruptionBudget' && isObj(spec.selector?.matchLabels)) {
@@ -314,6 +368,7 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
     }
   }
 
+  if (calls) b.comments.push(`Workload → Service edges without labels come from env values that name the Service (${calls}).`);
   if (folded.size)
     warnings.push(`Folded ${[...folded].map(([k, n]) => `${n} ${k}${n > 1 ? 's' : ''}`).join(' and ')} into the workloads that own them (ownerReferences).`);
   if (missing.size) warnings.push(`Referenced but not in the manifests (no node drawn): ${[...missing].slice(0, 10).join(', ')}${missing.size > 10 ? ', …' : ''}.`);
