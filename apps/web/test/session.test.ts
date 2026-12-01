@@ -39,7 +39,7 @@ async function setup(source = 'a: A\nb: B\na -> b\n') {
 /** Simulate another writer (an agent): save behind the session's back and send the change event. */
 async function agentWrites(backend: LocalBackend, s: DiagramSession, source: string) {
   const cur = await backend.get('d');
-  const r = await backend.save('d', source, cur.version, 'agent');
+  const r = await backend.save('d', source, cur.version, { author: 'agent' });
   await s.handleEvent({ type: 'change', name: 'd', version: r.version, author: 'agent' });
   return r;
 }
@@ -112,7 +112,7 @@ describe('DiagramSession remote changes', () => {
     const { s, backend, t } = await setup('x: 1\ny: 2\n');
     // someone saves without the session hearing about it (no event)
     const cur = await backend.get('d');
-    await backend.save('d', 'x: 1\ny: 2\nz: 3\n', cur.version, 'agent');
+    await backend.save('d', 'x: 1\ny: 2\nz: 3\n', cur.version, { author: 'agent' });
     s.edit('x: one\ny: 2\n');
     await t.flush();
     expect(s.incoming).toMatchObject({ reason: 'conflict', merged: 'x: one\ny: 2\nz: 3\n' });
@@ -124,11 +124,56 @@ describe('DiagramSession remote changes', () => {
   it('adopts the server version when a 409 carries identical content', async () => {
     const { s, backend, t } = await setup('x\n');
     const cur = await backend.get('d');
-    await backend.save('d', 'y\n', cur.version, 'agent');
+    await backend.save('d', 'y\n', cur.version, { author: 'agent' });
     s.edit('y\n');
     await t.flush();
     expect(s.incoming).toBeUndefined();
     expect(s.state).toBe('saved');
+  });
+
+  it('merges what was typed after their change arrived (not a stale merge)', async () => {
+    const { s, backend, t } = await setup('a: A\nb: B\n\na -> b\n');
+    s.edit('a: A\nb: B\nc: R\n\na -> b\n');
+    await agentWrites(backend, s, 'a: Agent\nb: B\n\na -> b\n');
+    expect(s.incoming?.merged).toBe('a: Agent\nb: B\nc: R\n\na -> b\n');
+    // the person keeps typing while the banner is up
+    s.edit('a: A\nb: B\nc: Redis\n\na -> b\n');
+    expect(s.incoming?.merged).toBe('a: Agent\nb: B\nc: Redis\n\na -> b\n');
+    expect(s.resolve('merge')).toBe('a: Agent\nb: B\nc: Redis\n\na -> b\n');
+    await t.flush();
+    expect((await backend.get('d')).source).toBe('a: Agent\nb: B\nc: Redis\n\na -> b\n');
+  });
+
+  it('keeps the banner when later typing makes the merge overlap', async () => {
+    const { s, backend, t } = await setup('a: A\nb: B\n');
+    s.edit('a: A\nb: B\nc: C\n');
+    await agentWrites(backend, s, 'a: Agent\nb: B\n');
+    expect(s.incoming?.merged).toBeDefined();
+    s.edit('a: Mine\nb: B\nc: C\n'); // now touches the agent's line
+    expect(s.incoming?.merged).toBeUndefined();
+    expect(s.resolve('merge')).toBe('a: Mine\nb: B\nc: C\n');
+    expect(s.incoming).toBeDefined();
+    await t.flush();
+    expect((await backend.get('d')).source).toBe('a: Agent\nb: B\n'); // nothing overwritten
+  });
+
+  it('applies a remote change back to content this editor saved before (restore_version)', async () => {
+    const { s, backend, t, events } = await setup('v1\n');
+    s.edit('v2\n');
+    await t.flush();
+    // an agent restores v1: its version (a content hash) is one this session once held
+    await agentWrites(backend, s, 'v1\n');
+    expect(events.filter((e) => e.type === 'applied').length).toBe(1);
+    expect(s.source).toBe('v1\n');
+  });
+
+  it('resync picks up a change whose event was missed', async () => {
+    const { s, backend, events } = await setup('x\n');
+    const cur = await backend.get('d');
+    await backend.save('d', 'x\ny\n', cur.version, { author: 'agent' }); // no event delivered
+    await s.resync();
+    expect(events.some((e) => e.type === 'applied')).toBe(true);
+    expect(s.source).toBe('x\ny\n');
   });
 
   it('follows renames and flags deletes', async () => {

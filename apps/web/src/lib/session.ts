@@ -56,8 +56,8 @@ export class DiagramSession {
 
   private timer: unknown = null;
   private inflight: Promise<void> | null = null;
-  /** Versions this editor produced, so their SSE echoes are ignored. */
-  private ownVersions = new Set<string>();
+  /** Live events are handled one at a time, in order (each may wait for a save and a fetch). */
+  private eventChain: Promise<void> = Promise.resolve();
   private listeners = new Set<(e: SessionEvent) => void>();
   private disposed = false;
   private opts: Required<SessionOptions>;
@@ -71,7 +71,6 @@ export class DiagramSession {
     this.source = doc.source;
     this.savedSource = doc.source;
     this.version = doc.version;
-    if (doc.version) this.ownVersions.add(doc.version);
     this.opts = {
       autosaveMs: opts.autosaveMs ?? 600,
       setTimer: opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms)),
@@ -115,8 +114,17 @@ export class DiagramSession {
   edit(source: string) {
     if (this.disposed || source === this.source) return;
     this.source = source;
+    // Keep the offered merge in step with what's typed while the banner is up.
+    if (this.incoming) this.incoming = this.withMerge(this.incoming);
     if (this.state !== 'saving') this.setState(this.dirty ? 'dirty' : 'saved');
+    else if (this.incoming) this.emit({ type: 'state' });
     this.schedule();
+  }
+
+  /** The three-way merge of the base, the buffer as it is now, and their version. */
+  private withMerge(inc: IncomingChange): IncomingChange {
+    const m = merge3(this.savedSource, this.source, inc.source);
+    return { ...inc, merged: m.ok ? m.source : undefined };
   }
 
   private schedule(ms = this.opts.autosaveMs) {
@@ -132,7 +140,7 @@ export class DiagramSession {
   }
 
   /** Save now (Cmd+S, or the autosave timer). Resolves when the buffer is saved or the save failed. */
-  async save(): Promise<void> {
+  async save(opts: { keepalive?: boolean } = {}): Promise<void> {
     if (this.disposed) return;
     if (this.timer) {
       this.opts.clearTimer(this.timer);
@@ -148,8 +156,7 @@ export class DiagramSession {
     this.setState('saving');
     this.inflight = (async () => {
       try {
-        const res = await this.backend.save(this.name, sending, this.version);
-        this.ownVersions.add(res.version);
+        const res = await this.backend.save(this.name, sending, this.version, opts.keepalive ? { keepalive: true } : undefined);
         this.version = res.version;
         this.savedSource = sending;
         this.setState(this.dirty ? 'dirty' : 'saved');
@@ -174,17 +181,29 @@ export class DiagramSession {
       // Same content on both sides: just adopt their version.
       this.version = current.version;
       this.savedSource = current.source;
-      this.ownVersions.add(current.version);
       this.setState('saved');
       return;
     }
-    const m = merge3(this.savedSource, this.source, current.source);
-    this.incoming = { source: current.source, version: current.version, author: 'someone', reason: 'conflict', merged: m.ok ? m.source : undefined };
+    this.incoming = this.withMerge({ source: current.source, version: current.version, author: 'someone', reason: 'conflict' });
     this.setState('dirty');
   }
 
-  /** A live event from the backend. */
-  async handleEvent(ev: BackendEvent) {
+  /** A live event from the backend. Events are processed in arrival order. */
+  handleEvent(ev: BackendEvent): Promise<void> {
+    const run = this.eventChain.then(() => this.processEvent(ev));
+    this.eventChain = run.catch(() => {});
+    return run;
+  }
+
+  /**
+   * Catch up after missed events (the live connection dropped and came back): read the diagram and apply or
+   * offer it like a change event.
+   */
+  resync(): Promise<void> {
+    return this.handleEvent({ type: 'change', name: this.name, version: '', author: 'external' });
+  }
+
+  private async processEvent(ev: BackendEvent) {
     if (this.disposed) return;
     if (ev.type === 'rename' && ev.from === this.name) {
       const from = this.name;
@@ -200,14 +219,17 @@ export class DiagramSession {
     if (ev.type !== 'change' || ev.name !== this.name) return;
     // Let a save in flight finish first, so our own echo is recognized by its version.
     if (this.inflight) await this.inflight;
-    if (this.ownVersions.has(ev.version) || ev.version === this.version) return;
+    // Only the version we hold is ours to skip. Versions are content hashes, so an older version of ours can
+    // come back (an agent's restore_version or undo) and must be applied like any other change.
+    if (ev.version === this.version) return;
     let doc;
     try {
       doc = await this.backend.get(this.name);
     } catch {
       return;
     }
-    if (this.disposed || this.ownVersions.has(doc.version) || doc.version === this.version) return;
+    if (this.inflight) await this.inflight;
+    if (this.disposed || doc.version === this.version) return;
     this.receive({ source: doc.source, version: doc.version, author: ev.author });
   }
 
@@ -232,20 +254,26 @@ export class DiagramSession {
       this.setState('saved');
       return;
     }
-    const m = merge3(this.savedSource, this.source, remote.source);
-    this.incoming = { source: remote.source, version: remote.version, author: remote.author, reason: 'remote', merged: m.ok ? m.source : undefined };
+    this.incoming = this.withMerge({ source: remote.source, version: remote.version, author: remote.author, reason: 'remote' });
     this.emit({ type: 'state' });
   }
 
   /** Resolve an incoming change. Returns the new buffer the editor should show. */
   resolve(choice: 'mine' | 'theirs' | 'merge'): string {
-    const inc = this.incoming;
-    if (!inc) return this.source;
+    if (!this.incoming) return this.source;
+    // Merge against the buffer as it is now, not as it was when their change arrived.
+    const inc = this.withMerge(this.incoming);
+    if (choice === 'merge' && inc.merged === undefined) {
+      // What was typed since now overlaps their change: keep the banner up (it now offers keep / take only).
+      this.incoming = inc;
+      this.emit({ type: 'state' });
+      return this.source;
+    }
     this.incoming = undefined;
     this.version = inc.version;
     this.savedSource = inc.source;
     if (choice === 'theirs') this.source = inc.source;
-    else if (choice === 'merge' && inc.merged !== undefined) this.source = inc.merged;
+    else if (choice === 'merge') this.source = inc.merged!;
     // 'mine' keeps the buffer, now based on their version, so the next save overwrites theirs.
     this.setState(this.dirty ? 'dirty' : 'saved');
     this.schedule(0);
@@ -258,7 +286,6 @@ export class DiagramSession {
       this.deleted = false;
       this.version = doc.version;
       this.savedSource = doc.source;
-      this.ownVersions.add(doc.version);
       this.setState(this.dirty ? 'dirty' : 'saved');
     });
   }
