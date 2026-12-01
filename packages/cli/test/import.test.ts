@@ -9,7 +9,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { parse } from '@flowdraft/core';
 import { createApp } from '../src/http.js';
-import { findHelm, readImportPath, splitHelmOutput, suggestName } from '../src/importing.js';
+import { defaultReadRoots, findHelm, readImportPath, splitHelmOutput, suggestName } from '../src/importing.js';
 import { createMcpServer } from '../src/mcp.js';
 import { DiagramStore } from '../src/store.js';
 import { tempDir } from './helpers.js';
@@ -25,7 +25,7 @@ let client: Client;
 beforeAll(async () => {
   ({ dir, cleanup } = await tempDir());
   store = new DiagramStore(join(dir, 'diagrams'));
-  const server = createMcpServer(store, { editorUrl: 'http://127.0.0.1:5178', cwd: dir });
+  const server = createMcpServer(store, { editorUrl: 'http://127.0.0.1:5178', cwd: dir, allowRead: [FIXTURES] });
   const [a, b] = InMemoryTransport.createLinkedPair();
   client = new Client({ name: 'test', version: '1.0.0' });
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -159,11 +159,20 @@ describe('import_diagram', () => {
   it('only reads files of the format and never FlowDraft\'s history folder', async () => {
     await writeFile(join(dir, '.env'), 'SECRET=1');
     await writeFile(join(dir, 'id_rsa'), 'KEY');
+    await writeFile(join(dir, 'notes.txt'), 'x');
     let r = await call('import_diagram', { from: 'mermaid', path: '.env', name: 'x' });
     expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/hidden file/);
+    r = await call('import_diagram', { from: 'mermaid', path: 'notes.txt', name: 'x' });
     expect(r.text).toMatch(/isn't a Mermaid file[\s\S]*\.mmd or \.mermaid/);
     r = await call('import_diagram', { from: 'kubernetes', path: 'id_rsa', name: 'x' });
     expect(r.isError).toBe(true);
+    // a file named like a manifest that links to a key file
+    await symlink(join(dir, 'id_rsa'), join(dir, 'k8s.yaml'));
+    r = await call('import_diagram', { from: 'kubernetes', path: 'k8s.yaml', name: 'x' });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/isn't a Kubernetes file/);
+    expect(r.text).not.toContain('KEY');
 
     await call('import_diagram', { from: 'mermaid', source: 'flowchart LR\n  a --> b', name: 'hist' });
     r = await call('import_diagram', { from: 'kubernetes', path: 'diagrams/.flowdraft', name: 'x' });
@@ -176,6 +185,62 @@ describe('import_diagram', () => {
     r = await call('import_diagram', { from: 'kubernetes', path: 'sneaky', name: 'x' });
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/history folder/);
+  });
+});
+
+describe('import_diagram only reads inside its folders', () => {
+  it('refuses paths outside cwd, the workspace and --allow-read folders, also through symlinks', async () => {
+    const { dir: outside, cleanup: done } = await tempDir();
+    try {
+      await writeFile(join(outside, 'main.tf'), 'resource "aws_s3_bucket" "b" {}');
+      await mkdir(join(outside, '.aws'), { recursive: true });
+      await writeFile(join(outside, '.aws', 'creds.json'), '{"secret": "SHHH"}');
+      let r = await call('import_diagram', { from: 'terraform', path: join(outside, 'main.tf'), name: 'x' });
+      expect(r.isError).toBe(true);
+      expect(r.text).toMatch(/outside the folders this server may read[\s\S]*pass its text as source[\s\S]*--allow-read/);
+      r = await call('import_diagram', { from: 'terraform', path: '../' + outside.split('/').pop() + '/main.tf', name: 'x' });
+      expect(r.text).toMatch(/outside the folders/);
+      await symlink(outside, join(dir, 'elsewhere'));
+      r = await call('import_diagram', { from: 'terraform', path: 'elsewhere', name: 'x' });
+      expect(r.text).toMatch(/outside the folders/);
+      r = await call('import_diagram', { from: 'helm', path: 'elsewhere', name: 'x' });
+      expect(r.isError).toBe(true);
+
+      // with the folder allowed, its files are read, but hidden ones still aren't
+      const s2 = new DiagramStore(join(dir, 'diagrams2'));
+      const server = createMcpServer(s2, { cwd: dir, allowRead: [outside] });
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      const c2 = new Client({ name: 'test', version: '1.0.0' });
+      await Promise.all([server.connect(a), c2.connect(b)]);
+      const call2 = async (args: Record<string, unknown>) => {
+        const res = (await c2.callTool({ name: 'import_diagram', arguments: args })) as CallToolResult;
+        return res.content.filter((x) => x.type === 'text').map((x) => (x as { text: string }).text).join('\n');
+      };
+      expect(await call2({ from: 'terraform', path: join(outside, 'main.tf'), name: 'ok' })).toMatch(/^Imported "ok"/);
+      expect(await call2({ from: 'kubernetes', path: join(outside, '.aws', 'creds.json'), name: 'x' })).toMatch(/hidden folder \(\.aws\)/);
+      const tools = await c2.listTools();
+      expect(tools.tools.find((t) => t.name === 'import_diagram')!.description).toContain(outside);
+      await c2.close();
+    } finally {
+      await done();
+    }
+  });
+
+  it('leaves the working directory out when it is / or the home folder', () => {
+    expect(defaultReadRoots('/', '/srv/diagrams')).toEqual(['/srv/diagrams']);
+    expect(defaultReadRoots(homedir(), join(homedir(), 'diagrams'))).toEqual([join(homedir(), 'diagrams')]);
+    expect(defaultReadRoots('/work/app', '/work/app/diagrams', ['../infra'])).toEqual(['/work/app', '/work/app/diagrams', '/work/infra']);
+  });
+
+  it('stops a walk of a huge tree after maxEntries', async () => {
+    const root = join(dir, 'wide');
+    await mkdir(root, { recursive: true });
+    for (let i = 0; i < 30; i++) await writeFile(join(root, `f${String(i).padStart(2, '0')}.tf`), `resource "aws_s3_bucket" "b${i}" {}\n`);
+    await mkdir(join(root, 'zz'), { recursive: true });
+    await writeFile(join(root, 'zz', 'late.tf'), 'resource "aws_s3_bucket" "late" {}');
+    const res = await readImportPath('terraform', 'wide', { cwd: dir, limits: { maxEntries: 31 } });
+    expect(res.files).toHaveLength(30);
+    expect(res.notes.join('\n')).toMatch(/Stopped searching after 31 folder entries/);
   });
 });
 
@@ -313,6 +378,35 @@ describe('import_diagram from: helm', () => {
     expect(r.text).toMatch(/pass path/);
   });
 
+  it('runs helm without plugins and passes only values files', async () => {
+    // A stand-in helm that prints its plugin setting and arguments as a ConfigMap.
+    const fake = join(dir, 'fake-helm.sh');
+    await writeFile(fake, '#!/bin/sh\necho "# Source: c/templates/x.yaml"\necho "apiVersion: v1"\necho "kind: ConfigMap"\necho "metadata:"\necho "  name: plugins-off-$HELM_NO_PLUGINS"\n', { mode: 0o755 });
+    process.env.FLOWDRAFT_HELM = fake;
+    await writeChart(join(dir, 'chart-fake'));
+    let r = await call('import_diagram', { from: 'helm', path: 'chart-fake', name: 'fake' });
+    expect(r.isError).toBe(false);
+    expect((await store.read('fake')).source).toContain('plugins-off-1');
+    await writeFile(join(dir, 'id_ed25519'), 'KEY');
+    r = await call('import_diagram', { from: 'helm', path: 'chart-fake', values: ['id_ed25519'], name: 'fake2' });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/isn't a values file/);
+  });
+
+  it('refuses a chart with a symlink that leaves it (helm would render the linked file)', async () => {
+    process.env.FLOWDRAFT_HELM = helmBin ?? join(dir, 'fake-helm.sh');
+    await writeChart(join(dir, 'chart-link'));
+    await writeFile(join(dir, 'secret.txt'), 'TOPSECRET');
+    await mkdir(join(dir, 'chart-link', 'files'), { recursive: true });
+    await symlink(join(dir, 'secret.txt'), join(dir, 'chart-link', 'files', 'key'));
+    await writeFile(join(dir, 'chart-link', 'templates', 'leak.yaml'), 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Files.Get "files/key" | trim | lower }}\n');
+    const r = await call('import_diagram', { from: 'helm', path: 'chart-link', name: 'leak' });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/symbolic link that leaves the chart \(files\/key\)/);
+    expect(r.text.toLowerCase()).not.toContain('topsecret');
+    expect(await store.exists('leak')).toBe(false);
+  });
+
   it.skipIf(!helmBin)('renders a chart with helm template, values and a release name', async () => {
     process.env.FLOWDRAFT_HELM = helmBin!;
     await writeChart(join(dir, 'chart'));
@@ -368,6 +462,11 @@ describe('POST /api/import', () => {
     expect((await store.read('imported-compose')).lastAuthor).toBe('user');
     res = await post({ from: 'compose', source: await readFile(fixture('compose/docker-compose.yml'), 'utf8') });
     expect((await res.json()).name).toBe('imported-compose-2');
+
+    // a body over the limit is refused while it streams in
+    const huge = await app.request('/api/import', { method: 'POST', body: JSON.stringify({ from: 'mermaid', source: 'x'.repeat(11 * 1024 * 1024) }), headers: { 'Content-Type': 'application/json' } });
+    expect(huge.status).toBe(413);
+    expect(await huge.json()).toMatchObject({ code: 'too_large', hint: expect.stringMatching(/at most 5 MB/) });
 
     res = await post({ from: 'k8s', source: await readFile(fixture('k8s/deployment.yaml'), 'utf8'), name: 'web/k8s' });
     expect(res.status).toBe(201);

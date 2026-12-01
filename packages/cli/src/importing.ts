@@ -5,7 +5,7 @@
  */
 import { execFile } from 'node:child_process';
 import { lstat, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   importDockerCompose,
@@ -84,9 +84,11 @@ export interface ImportLimits {
   maxTotalBytes: number;
   /** Deepest folder level searched below the given folder. */
   maxDepth: number;
+  /** Most folder entries looked at while searching a folder (bounds a walk of a huge tree such as / or ~). */
+  maxEntries: number;
 }
 
-export const IMPORT_LIMITS: ImportLimits = { maxFiles: 500, maxFileBytes: 5 * 1024 * 1024, maxTotalBytes: 20 * 1024 * 1024, maxDepth: 8 };
+export const IMPORT_LIMITS: ImportLimits = { maxFiles: 500, maxFileBytes: 5 * 1024 * 1024, maxTotalBytes: 20 * 1024 * 1024, maxDepth: 8, maxEntries: 20_000 };
 
 const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(n % (1024 * 1024) ? 1 : 0)} MB` : `${Math.round(n / 1024)} KB`);
 
@@ -101,7 +103,23 @@ export interface PathContext {
   cwd: string;
   /** The diagrams workspace; its `.flowdraft/` folder is never read. */
   workspace?: string;
+  /**
+   * Folders reads must stay inside (after following symlinks), with no hidden file or folder (.ssh, .aws,
+   * .env…) below them. Set when a model picks the path (MCP); left out for a person at the CLI.
+   */
+  roots?: string[];
   limits?: Partial<ImportLimits>;
+}
+
+/**
+ * The folders an MCP server may import from: its working directory, the diagrams workspace and any
+ * --allow-read folders. The working directory is left out when it's / or the home folder (Claude Desktop
+ * starts servers in /), which would open every file on the machine to a prompt-injected model.
+ */
+export function defaultReadRoots(cwd: string, workspace: string, extra: string[] = []): string[] {
+  const broad = new Set([resolve('/'), resolve(homedir())]);
+  const roots = [...(broad.has(resolve(cwd)) ? [] : [resolve(cwd)]), resolve(workspace), ...extra.map((x) => resolve(cwd, x))];
+  return [...new Set(roots)];
 }
 
 /** What was read for an import: the files (paths relative to `root`) and notes on what was left out. */
@@ -124,9 +142,13 @@ async function realOrSelf(p: string) {
   return realpath(p).catch(() => resolve(p));
 }
 
-/** Resolve a user/model-given path and refuse FlowDraft's own history folder (also through symlinks). */
+/**
+ * Resolve a user/model-given path and refuse FlowDraft's own history folder (also through symlinks) and,
+ * when ctx.roots is set, anything whose real path is outside the roots or hidden below them.
+ */
 export async function resolveInputPath(path: string, ctx: PathContext): Promise<{ abs: string; real: string; display: string }> {
   if (!path.trim()) throw new ImportError('Empty path', 'Pass a file or folder, e.g. "./infra" or "k8s/deployment.yaml".', 'bad_path');
+  if (path.includes('\0')) throw new ImportError('Invalid path', 'Pass a plain file or folder path.', 'bad_path');
   const abs = isAbsolute(path) ? resolve(path) : resolve(ctx.cwd, path);
   const real = await realOrSelf(abs);
   if (ctx.workspace) {
@@ -137,6 +159,25 @@ export async function resolveInputPath(path: string, ctx: PathContext): Promise<
   }
   if (real.split(sep).includes('.flowdraft')) {
     throw new ImportError(`"${path}" is inside a .flowdraft history folder`, 'Import from your project files instead, e.g. "./k8s" or "infra/main.tf".', 'forbidden_path');
+  }
+  if (ctx.roots) {
+    const roots = await Promise.all(ctx.roots.map(realOrSelf));
+    const root = roots.filter((r) => isInside(real, r)).sort((a, b) => b.length - a.length)[0];
+    if (!root) {
+      throw new ImportError(
+        `"${path}" is outside the folders this server may read (${ctx.roots.join(', ')})`,
+        `Import from a path inside ${ctx.roots.length === 1 ? 'that folder' : 'one of them'}, or read the file yourself and pass its text as source. To let the server read another folder, add --allow-read <folder> to its command (e.g. flowdraft mcp --allow-read ~/src/infra).`,
+        'forbidden_path',
+      );
+    }
+    const hidden = relative(root, real).split(sep).find((s) => s.startsWith('.'));
+    if (hidden) {
+      throw new ImportError(
+        `"${path}" is in a hidden ${real.endsWith(sep + hidden) ? 'file or folder' : 'folder'} (${hidden})`,
+        'Hidden files and folders (.env, .ssh, .aws, .terraform…) aren\'t imported. Pass the project\'s own manifests or .tf files, or read the file yourself and pass its text as source.',
+        'forbidden_path',
+      );
+    }
   }
   const rel = relative(ctx.cwd, abs);
   return { abs, real, display: rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : abs };
@@ -170,7 +211,8 @@ export async function readImportPath(format: Exclude<ImportFormat, 'helm'>, path
   };
 
   if (st.isFile()) {
-    if (!pattern.test(abs)) {
+    // Both the name given and, for a symlink, its target: "k8s.yaml" linking to ~/.ssh/id_rsa is refused.
+    if (!pattern.test(abs) || !pattern.test(real)) {
       throw new ImportError(
         `"${display}" isn't a ${FORMAT_LABEL[format]} file`,
         `from: "${format}" reads ${EXTENSIONS_TEXT[format]} files${FOLDER_FORMATS.has(format) ? ' (or a folder of them)' : ''}. Pass the right file, another "from", or the text itself as source.`,
@@ -202,8 +244,16 @@ export async function readImportPath(format: Exclude<ImportFormat, 'helm'>, path
   const charts: string[] = [];
   let overCount = 0;
   let deep = 0;
+  let seen = 0;
+  let truncated = false;
   const walk = async (dir: string, rel: string, depth: number): Promise<void> => {
-    const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
+    if (truncated) return;
+    const entries = (await readdir(dir, { withFileTypes: true }).catch(() => [])).sort((a, b) => a.name.localeCompare(b.name));
+    seen += entries.length;
+    if (seen > limits.maxEntries) {
+      truncated = true;
+      return;
+    }
     // A Helm chart's templates aren't YAML until helm renders them: leave the chart out and say how to import it.
     if (format === 'kubernetes' && entries.some((e) => e.name === 'Chart.yaml' && e.isFile())) {
       charts.push(rel);
@@ -211,13 +261,17 @@ export async function readImportPath(format: Exclude<ImportFormat, 'helm'>, path
     }
     // Files before sub-folders, so the folder's own manifests win when the file limit is hit.
     for (const e of entries.filter((x) => !x.isDirectory())) {
-      if (!pattern.test(e.name)) continue;
+      if (!pattern.test(e.name) || e.name.startsWith('.')) continue;
       const p = join(dir, e.name);
       const relPath = rel ? `${rel}/${e.name}` : e.name;
       if (e.isSymbolicLink()) {
         const target = await realOrSelf(p);
         if (!isInside(target, real) || !(await stat(target).catch(() => undefined))?.isFile()) {
           notes.push(`Skipped ${relPath}: a symbolic link to outside the folder.`);
+          continue;
+        }
+        if (!pattern.test(target) || relative(real, target).split(sep).some((s) => s.startsWith('.'))) {
+          notes.push(`Skipped ${relPath}: a symbolic link to a file that isn't ${EXTENSIONS_TEXT[format]}, or is hidden.`);
           continue;
         }
       } else if (!e.isFile()) continue;
@@ -247,6 +301,7 @@ export async function readImportPath(format: Exclude<ImportFormat, 'helm'>, path
   }
   if (overCount) notes.push(`Read the first ${limits.maxFiles} files; ${overCount} more were skipped (limit ${limits.maxFiles} files). Import a smaller folder to see the rest.`);
   if (deep) notes.push(`Didn't look in ${deep} folder${deep === 1 ? '' : 's'} more than ${limits.maxDepth} levels deep.`);
+  if (truncated) notes.push(`Stopped searching after ${limits.maxEntries} folder entries: "${display}" is very big. Import a smaller folder (the one with the manifests or .tf files) to be sure nothing is missing.`);
   if (!files.length) {
     throw new ImportError(
       `No ${EXTENSIONS_TEXT[format]} files in "${display}"`,
@@ -292,8 +347,10 @@ export async function findHelm(explicit?: string): Promise<string | undefined> {
 }
 
 function run(cmd: string, args: string[], opts: { timeoutMs: number; maxBuffer: number; cwd: string }) {
+  // HELM_NO_PLUGINS: `helm template` of a local chart needs no plugin, so none (downloaders, post-renderers) may run.
+  const env = { ...process.env, HELM_NO_PLUGINS: '1' };
   return new Promise<{ stdout: string; stderr: string; code: number | null; timedOut: boolean; tooBig: boolean }>((res, rej) => {
-    execFile(cmd, args, { timeout: opts.timeoutMs, maxBuffer: opts.maxBuffer, killSignal: 'SIGKILL', cwd: opts.cwd, windowsHide: true, encoding: 'utf8' }, (err, stdout, stderr) => {
+    execFile(cmd, args, { timeout: opts.timeoutMs, maxBuffer: opts.maxBuffer, killSignal: 'SIGKILL', cwd: opts.cwd, env, windowsHide: true, encoding: 'utf8' }, (err, stdout, stderr) => {
       if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') return rej(err);
       const e = err as (Error & { code?: number | string; killed?: boolean; signal?: string }) | null;
       res({
@@ -324,6 +381,29 @@ export function splitHelmOutput(out: string): SourceFile[] {
     }
   }
   return files;
+}
+
+/**
+ * A symlink in a chart folder that points outside it, if any. Helm follows symlinks when it loads a chart,
+ * so a template could print a file such as ~/.ssh/id_rsa (`.Files.Get`) into the rendered YAML.
+ */
+async function chartLinkOutside(root: string, maxEntries: number): Promise<string | undefined> {
+  let seen = 0;
+  const walk = async (dir: string): Promise<string | undefined> => {
+    for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      if (++seen > maxEntries) return undefined;
+      const p = join(dir, e.name);
+      if (e.isSymbolicLink()) {
+        const target = await realOrSelf(p);
+        if (!isInside(target, root)) return relative(root, p);
+      } else if (e.isDirectory()) {
+        const hit = await walk(p);
+        if (hit) return hit;
+      }
+    }
+    return undefined;
+  };
+  return walk(root);
 }
 
 /**
@@ -359,6 +439,16 @@ export async function helmTemplate(
   if (st.isFile() && !/\.(tgz|tar\.gz)$/i.test(abs)) {
     throw new ImportError(`"${display}" isn't a chart`, 'Pass a chart folder (with Chart.yaml) or a packaged chart (.tgz).', 'bad_path');
   }
+  if (st.isDirectory()) {
+    const link = await chartLinkOutside(await realOrSelf(abs), limits.maxEntries);
+    if (link) {
+      throw new ImportError(
+        `"${display}" has a symbolic link that leaves the chart (${link})`,
+        'Helm follows links when it renders, so charts that link outside their folder aren\'t rendered. Replace the link with a copy of the file, or render the chart yourself (helm template) and import the YAML with from: "kubernetes" and source.',
+        'forbidden_path',
+      );
+    }
+  }
   // Default the release to the chart's name: helm then names objects "<chart>" rather than "release-<chart>".
   const chartName = st.isDirectory()
     ? /^name:\s*["']?([A-Za-z0-9._-]+)/m.exec(await readFile(join(abs, 'Chart.yaml'), 'utf8').catch(() => ''))?.[1]
@@ -377,6 +467,10 @@ export async function helmTemplate(
     for (const v of opts.values ?? []) {
       const r = await resolveInputPath(v, ctx);
       if (!(await stat(r.abs).catch(() => undefined))?.isFile()) throw new ImportError(`Values file "${r.display}" doesn't exist`, `Paths are relative to ${ctx.cwd}.`, 'not_found');
+      // helm echoes bits of a file it can't parse: only values files may be passed, not any file.
+      if (!/\.(ya?ml|json)$/i.test(r.abs) || !/\.(ya?ml|json)$/i.test(r.real)) {
+        throw new ImportError(`"${r.display}" isn't a values file`, 'Values files are .yaml, .yml or .json. Or pass the values inline as valuesYaml.', 'bad_path');
+      }
       args.push('--values', r.abs);
     }
     if (opts.valuesYaml?.trim()) {

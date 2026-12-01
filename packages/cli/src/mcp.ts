@@ -23,7 +23,7 @@ import {
 import { ConflictError, ExistsError, FlowdraftError, NotFoundError } from './errors.js';
 import { defaultIcons, type IconRegistry } from './icons.js';
 import { packageVersion } from './paths.js';
-import { FORMAT_LABEL, IMPORT_FORMATS, ImportError, convertImport, helmTemplate, isEmptyImport, phraseWarning, readImportPath, suggestName, type ImportFormat } from './importing.js';
+import { FORMAT_LABEL, IMPORT_FORMATS, IMPORT_LIMITS, ImportError, convertImport, defaultReadRoots, helmTemplate, isEmptyImport, phraseWarning, readImportPath, suggestName, type ImportFormat } from './importing.js';
 import { EXPORT_FORMATS, exportSource, formatFromPath, renderDiagram, type ExportFormat } from './rendering.js';
 import { svgSize, svgToPng } from './png.js';
 import { normalizeName, summarizeChange, type DiagramStore } from './store.js';
@@ -34,6 +34,11 @@ export interface McpOptions {
   icons?: IconRegistry;
   /** Folder relative export paths resolve against (default process.cwd()). */
   cwd?: string;
+  /**
+   * Extra folders import_diagram may read (--allow-read). It always may read cwd (unless that's / or the
+   * home folder) and the workspace; paths are checked after following symlinks.
+   */
+  allowRead?: string[];
 }
 
 /** Longest side of images returned to agents: big enough to read labels, small enough for their context. */
@@ -394,6 +399,7 @@ function safe<A>(fn: (args: A) => Promise<CallToolResult>): (args: A) => Promise
 export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): McpServer {
   const icons = opts.icons ?? defaultIcons();
   const cwd = opts.cwd ?? process.cwd();
+  const readRoots = defaultReadRoots(cwd, store.dir, opts.allowRead);
   const editorBase = () => {
     const u = typeof opts.editorUrl === 'function' ? opts.editorUrl() : opts.editorUrl;
     return u ? u.replace(/\/$/, '') : undefined;
@@ -545,13 +551,13 @@ Example: {"name": "shop/checkout", "source": "title \\"Checkout\\"\\ndirection r
     {
       title: 'Import a diagram from another format',
       description: `Turn existing infrastructure or diagrams into a FlowDraft diagram: Terraform (.tf), Kubernetes manifests, Helm charts (rendered with helm template), Docker Compose, Mermaid flowcharts, Graphviz DOT or draw.io files. Saves it (like create_diagram) and returns the importer's notes on what it approximated or skipped, diagnostics, a structure summary, the editor URL and a PNG. Then look at the image and tidy it with edit_diagram.
-Pass source (the text) or path (a file or folder, relative to ${cwd} or absolute). Folders: kubernetes reads every .yaml/.yml/.json below it, terraform every .tf (modules included); compose finds compose.yaml / docker-compose.yml. helm needs path: a chart folder (with Chart.yaml) or .tgz on disk.
+Pass source (the text) or path (a file or folder, relative to ${cwd} or absolute). path must be inside ${readRoots.join(' or ')} (hidden files and folders are never read); for files elsewhere, read them yourself and pass source. Folders: kubernetes reads every .yaml/.yml/.json below it, terraform every .tf (modules included); compose finds compose.yaml / docker-compose.yml. helm needs path: a chart folder (with Chart.yaml) or .tgz on disk.
 Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "path": "deploy/k8s", "name": "shop/k8s"} · {"from": "helm", "path": "charts/web", "values": ["charts/web/values-prod.yaml"]} · {"from": "mermaid", "source": "flowchart LR\\n  a --> b"}`,
       inputSchema: {
         from: z.enum(IMPORT_FORMATS as [ImportFormat, ...ImportFormat[]]).describe('Input format'),
         name: z.string().optional().describe('Diagram name to save as, e.g. "infra/aws". Default: from the file, folder or chart name'),
         source: z.string().optional().describe('The input text (a manifest, HCL, compose YAML, Mermaid, DOT or draw.io XML). Or pass path'),
-        path: z.string().optional().describe(`File or folder to read, relative to ${cwd} or absolute`),
+        path: z.string().optional().describe(`File or folder to read, relative to ${cwd} or absolute, inside ${readRoots.join(' or ')}`),
         values: z.array(z.string()).optional().describe('helm: values files (--values), in order'),
         valuesYaml: z.string().optional().describe('helm: inline values YAML applied after the files, e.g. "replicaCount: 3\\ningress:\\n  enabled: true"'),
         releaseName: z.string().optional().describe('helm: release name (default: the chart\'s name, so objects are named like the chart)'),
@@ -574,7 +580,7 @@ Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "pa
       }
       if (args.rbac && from !== 'kubernetes' && from !== 'helm') return fail(`rbac is for from: "kubernetes" or "helm"; from is "${from}".`);
       if (args.keepGlue && from !== 'terraform') return fail(`keepGlue is for from: "terraform"; from is "${from}".`);
-      const ctx = { cwd, workspace: store.dir };
+      const ctx = { cwd, workspace: store.dir, roots: readRoots };
       let input: { text: string } | { files: { path: string; content: string }[] };
       let what: string;
       let notes: string[] = [];
@@ -583,6 +589,7 @@ Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "pa
         if (source !== undefined) {
           if (from === 'helm') return fail('Helm charts are imported from disk: pass path (a chart folder with Chart.yaml, or a .tgz). To import manifests you already rendered, use from: "kubernetes" with source.');
           if (!source.trim()) return fail(`source is empty. Pass the ${FORMAT_LABEL[from]} text, or path.`);
+          if (Buffer.byteLength(source) > IMPORT_LIMITS.maxFileBytes) return fail(`source is over ${IMPORT_LIMITS.maxFileBytes >> 20} MB. Import a smaller part, or pass path to a folder (read in files of up to ${IMPORT_LIMITS.maxFileBytes >> 20} MB each).`);
           input = { text: source };
           what = `${FORMAT_LABEL[from]} source`;
         } else if (from === 'helm') {

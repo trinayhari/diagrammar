@@ -25,6 +25,11 @@ claude mcp add flowdraft -- npx -y flowdraft mcp --dir ./diagrams
 results link straight to `http://127.0.0.1:5178/d/<name>`. Pass `--no-editor` to skip it. Any client
 that speaks Streamable HTTP can instead use `http://127.0.0.1:5178/mcp` while `flowdraft serve` runs.
 
+`import_diagram` reads files only inside the folder the server was started in (unless that's `/` or your
+home folder), the workspace, and folders you add with `--allow-read <dir>` (repeatable, or
+`$FLOWDRAFT_ALLOW_READ`), and never hidden files or folders, so a prompt-injected model can't import
+`~/.ssh` or `~/.aws` into a diagram. For other files the agent can pass their text as `source`.
+
 | Tool | What it does |
 |---|---|
 | `diagram_syntax` | The language reference and examples (`example: "aws-serverless"`) |

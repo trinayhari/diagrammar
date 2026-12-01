@@ -98,13 +98,18 @@ through a symlink or into `.flowdraft/`, so a model's arguments can't overwrite 
 
 `import_diagram {from, source? | path?, name?, overwrite?, title?, direction?, rbac?, keepGlue?, values?, valuesYaml?,
 releaseName?, namespace?}` converts with core's importers and saves like `create_diagram` (author `agent`; its result adds the
-importer's notes). `path` (relative to the server's cwd) is a file or a folder: `kubernetes` reads `*.yaml|*.yml|*.json` and
+importer's notes). `path` (relative to the server's cwd) must resolve, after symlinks, inside the server's cwd (left out when
+it's `/` or the home folder), the workspace or a `--allow-read <dir>` / `$FLOWDRAFT_ALLOW_READ` folder, with no hidden segment
+(`.ssh`, `.aws`, `.env`…) below that folder; anything else is refused with a hint to pass the text as `source`. It is a file or a folder: `kubernetes` reads `*.yaml|*.yml|*.json` and
 `terraform` `*.tf|*.tf.json` recursively (skipping dot-folders, `node_modules`, folders more than 8 levels down and symlinks that
 leave the folder), `compose` finds `compose.yaml`/`docker-compose.yml`; single files must carry the format's extension (so a
-path can't pull `.env` or a key into a diagram), nothing inside a `.flowdraft/` folder is read (also through symlinks), and reads
-stop at 500 files, 5 MB per file and 20 MB in total (each skip is reported). `helm` runs `helm template <release> <chart>
+path can't pull a key into a diagram; a symlink's target must carry it too), nothing inside a `.flowdraft/` folder is read (also
+through symlinks), and reads stop at 500 files, 5 MB per file, 20 MB in total and 20,000 folder entries searched (each skip is
+reported). Inline `source` is capped at 5 MB, and `POST /api/import` bodies at 10 MB (413). `helm` runs `helm template <release> <chart>
 --skip-tests [--values f]… [--namespace ns]` on a local chart folder or `.tgz` (never a repository; release defaults to the
-chart's name) with a 30 s timeout and feeds the output to `importKubernetes`; the binary is `$FLOWDRAFT_HELM` or `helm` on
+chart's name) with a 30 s timeout, `HELM_NO_PLUGINS=1` and output capped at 20 MB, and feeds the output to `importKubernetes`.
+Values files must be `.yaml|.yml|.json`, and a chart folder with a symlink pointing outside it is refused (helm follows links,
+so a template could print the linked file); the binary is `$FLOWDRAFT_HELM` or `helm` on
 `PATH`, and without one the error says to install helm or import rendered YAML as `kubernetes`. The CLI's
 `flowdraft import <from> <path|-> [-o file.fd | --name n --dir ws]` shares this code (`src/importing.ts`). Resources: `flowdraft://syntax`,
 `flowdraft://diagrams/{+name}`. Prompt: `draw_diagram`.

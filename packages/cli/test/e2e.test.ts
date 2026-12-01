@@ -286,10 +286,14 @@ describe('flowdraft import / export', () => {
   });
 
   it('import_diagram works through the built server over stdio', async () => {
-    const { client } = await connect(['mcp', '--dir', 'mcp-import', '--no-editor'], dir);
+    const { client } = await connect(['mcp', '--dir', 'mcp-import', '--no-editor', '--allow-read', FIXTURES], dir);
     clients.push(client);
     const res = (await client.callTool({ name: 'import_diagram', arguments: { from: 'kubernetes', path: join(FIXTURES, 'k8s-multi'), name: 'cluster' } })) as CallToolResult;
     expect(res.isError).toBeFalsy();
+    // folders that weren't allowed stay closed
+    const outside = (await client.callTool({ name: 'import_diagram', arguments: { from: 'kubernetes', path: join(FIXTURES, '..'), name: 'x' } })) as CallToolResult;
+    expect(outside.isError).toBe(true);
+    expect((outside.content[0] as { text: string }).text).toMatch(/outside the folders this server may read/);
     expect((res.content[0] as { text: string }).text).toMatch(/^Imported "cluster" from the Kubernetes folder/);
     expect(res.content.some((c) => c.type === 'image')).toBe(true);
     const exp = (await client.callTool({ name: 'export_diagram', arguments: { name: 'cluster', path: 'out/' , format: 'excalidraw' } })) as CallToolResult;

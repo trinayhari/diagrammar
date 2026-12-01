@@ -6,6 +6,7 @@ import { createAdaptorServer } from '@hono/node-server';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { EXAMPLES, parse, type Direction } from '@flowdraft/core';
 import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { ConflictError, FlowdraftError, NotFoundError } from './errors.js';
@@ -25,6 +26,8 @@ export interface AppOptions {
   baseUrl?: string | (() => string | undefined);
   /** Folder that relative export paths in MCP's export_diagram resolve against. */
   cwd?: string;
+  /** Extra folders MCP's import_diagram may read (see McpOptions.allowRead). */
+  allowRead?: string[];
   /**
    * Host names allowed in requests, against DNS rebinding. Loopback names are always allowed;
    * pass "*" to allow any (when serving on 0.0.0.0 on purpose).
@@ -172,6 +175,15 @@ export function createApp(opts: AppOptions): Hono {
   });
 
   // --- import ------------------------------------------------------------------
+  // Refuse big bodies while they stream in, before they're buffered: JSON escaping can double the source.
+  const importBodyMax = 2 * IMPORT_LIMITS.maxFileBytes + 64 * 1024;
+  app.use(
+    '/api/import',
+    bodyLimit({
+      maxSize: importBodyMax,
+      onError: (c) => c.json({ error: `Request body is over ${importBodyMax >> 20} MB`, hint: `Send source of at most ${IMPORT_LIMITS.maxFileBytes >> 20} MB.`, code: 'too_large' }, 413),
+    }),
+  );
   app.post('/api/import', async (c) => {
     const body = await json<{ from?: unknown; source?: unknown; name?: unknown; title?: unknown; direction?: unknown; overwrite?: unknown; author?: unknown }>(c);
     const fromText = requireString(body.from, 'from');
@@ -358,7 +370,7 @@ export function createApp(opts: AppOptions): Hono {
     }
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     const base = baseUrlFor(c);
-    const server = createMcpServer(store, { editorUrl: base, icons, cwd: opts.cwd });
+    const server = createMcpServer(store, { editorUrl: base, icons, cwd: opts.cwd, allowRead: opts.allowRead });
     try {
       await server.connect(transport);
       return await transport.handleRequest(c.req.raw);
