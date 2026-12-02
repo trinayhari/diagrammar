@@ -1,0 +1,17 @@
+@diagrammar/icons
+=================
+
+The code in this package (scripts/, test/, index.js, index.d.ts) is MIT licensed, like the rest of Diagrammar
+(see ../../LICENSE).
+
+The icons in sets/ belong to their vendors and are redistributed under each vendor's terms, for the use those
+terms permit (drawing architecture diagrams). They are unmodified except for SVG optimization (SVGO: metadata and
+titles removed, styles inlined, ids prefixed), which does not change how they look.
+
+- sets/aws.json — AWS Architecture Icons, © Amazon Web Services, Inc. or its affiliates. Terms: LICENSES/AWS.md
+- sets/azure.json — Azure Architecture Icons, © Microsoft Corporation. Terms: LICENSES/Microsoft-Azure.md
+- sets/gcp.json — Google Cloud icons, © Google LLC. Terms: LICENSES/Google-Cloud.md
+- sets/k8s.json — Kubernetes icons, © The Kubernetes Authors, Apache License 2.0: LICENSES/Kubernetes-Apache-2.0.txt
+  (from https://github.com/kubernetes/community/tree/master/icons)
+
+All product names, logos and brands are property of their respective owners. Using them doesn't imply endorsement.
