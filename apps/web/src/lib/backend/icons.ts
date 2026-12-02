@@ -1,4 +1,4 @@
-import { darkIconVariant, type IconData } from '@diagrammar/core';
+import { darkIconVariant, placeholderIcon, type IconData } from '@diagrammar/core';
 import type { IconSource } from './types';
 
 type Fetch = typeof fetch;
@@ -99,6 +99,8 @@ export class ApiIconSource implements IconSource {
           const res = await this.fetchFn(`${this.base}/api/icons/${encodeURIComponent(p[0])}/${encodeURIComponent(p[1])}`);
           if (res.status === 404) out[full] = null;
           else if (res.ok) {
+            // AWS and Google Cloud icons the server couldn't download come as a placeholder carrying a notice (core's
+            // placeholderIcon), which the editor shows as a note on the node.
             const d = (await res.json()) as IconData & { dark?: IconData };
             out[full] = d?.body ? { body: d.body, width: d.width ?? 24, height: d.height ?? 24 } : null;
             // The server sends AWS's dark-background variant along; a dark theme draws it (see darkIconVariant).
@@ -149,10 +151,11 @@ const kebab = (s: string) =>
     .replace(/^-|-$/g, '');
 
 /**
- * The official AWS, Azure, Google Cloud and Kubernetes icons (@diagrammar/icons), which Iconify's public API doesn't
- * have, served from the editor's own build: each set's JSON is fetched the first time a diagram (or a search) needs
- * it. Everything else goes to `fallback` (the Iconify API). `logos:aws-*` draw as the official AWS icons, as on the
- * server.
+ * The official Azure and Kubernetes icons (@diagrammar/icons), which Iconify's public API doesn't have, served from
+ * the editor's own build: each set's JSON is fetched the first time a diagram (or a search) needs it. Everything else
+ * goes to `fallback` (the Iconify API). `logos:aws-*` draw as the official AWS icons where `urls` has AWS's set, as
+ * on the server. Sets in `serverOnly` (AWS and Google Cloud, which may not be redistributed in the build) draw as
+ * placeholders carrying that note.
  */
 export class OfficialIconSource implements IconSource {
   private sets = new Map<string, Promise<IconifyJSON | null>>();
@@ -162,6 +165,7 @@ export class OfficialIconSource implements IconSource {
     private urls: Record<string, OfficialSetUrls>,
     private fallback: IconSource,
     private fetchFn: Fetch = (...a) => fetch(...a),
+    private serverOnly: Record<string, string> = {},
   ) {}
 
   private fetchJson<T>(cache: Map<string, Promise<T | null>>, key: string, url: string): Promise<T | null> {
@@ -206,6 +210,10 @@ export class OfficialIconSource implements IconSource {
           const icon = aws && resolveIconify(aws, p[1].slice(4));
           if (icon) withDark(aws, p[1].slice(4), icon);
           else rest.push(full);
+          return;
+        }
+        if (p && this.serverOnly[p[0]] && !this.urls[p[0]]) {
+          out[full] = placeholderIcon(full, this.serverOnly[p[0]]);
           return;
         }
         if (!p || !this.urls[p[0]]) {
