@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
+import { userInfo } from 'node:os';
 import { basename, extname, join, normalize, resolve, sep } from 'node:path';
 import { createAdaptorServer } from '@hono/node-server';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
@@ -54,6 +55,15 @@ start -> step
 export const API_BODY_MAX = 2 * 1024 * 1024;
 /** Largest body for POST /api/import and /mcp: 5 MB of source, JSON-escaped. */
 export const IMPORT_BODY_MAX = 2 * IMPORT_LIMITS.maxFileBytes + 64 * 1024;
+
+/** The OS account name, for the editor's avatar initials (served on loopback only). */
+function osUser(): string | undefined {
+  try {
+    return userInfo().username || undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
@@ -170,7 +180,7 @@ export function createApp(opts: AppOptions): Hono {
   // --- info ------------------------------------------------------------------
   app.get('/api/info', (c) => {
     const base = baseUrlFor(c);
-    return c.json({ app: 'diagrammar', version: packageVersion(), dir: store.dir, mcpUrl: `${base}/mcp`, editorUrl: base, launch: launchCommand(), agents: activity.list() });
+    return c.json({ app: 'diagrammar', version: packageVersion(), dir: store.dir, mcpUrl: `${base}/mcp`, editorUrl: base, launch: launchCommand(), user: osUser(), agents: activity.list() });
   });
 
   // A `diagrammar mcp` process that reuses this editor reports its agent's activity here (presence only).
