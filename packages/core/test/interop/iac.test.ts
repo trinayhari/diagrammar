@@ -8,7 +8,7 @@ describe('importKubernetes', () => {
     expect(warnings).toEqual([]);
     const d = parseClean(source);
     expect(d.title).toBe('Kubernetes: production');
-    expect(d.groups.map((g) => [g.id, g.label])).toEqual([['ns.production', 'namespace production']]);
+    expect(d.groups.map((g) => [g.id, g.label, g.kind])).toEqual([['ns.production', 'production', 'namespace']]);
     expect(d.nodes.map((n) => n.id).sort()).toEqual(['cm.web-config', 'deploy.web-app', 'ing.web-ingress', 'pvc.web-pvc', 'secret.web-secrets', 'svc.web-service']);
     for (const n of d.nodes) expect(n.parent).toBe('ns.production');
     expect(edgeIds(d)).toEqual(
@@ -22,7 +22,7 @@ describe('importKubernetes', () => {
     expect(n('ing.web-ingress').icon).toBe('k8s:ing');
     expect(n('cm.web-config').icon).toBe('k8s:cm');
     expect(n('secret.web-secrets').icon).toBe('k8s:secret');
-    expect(d.groups[0].icon).toBe('k8s:ns');
+    expect(d.groups[0].icon).toBeUndefined(); // a namespace's kind draws its "ns" chip
     expect(n('svc.web-service').label).toBe('web-service\nClusterIP :80');
     expect(d.edges.find((e) => e.to === 'cm.web-config')!.style).toBe('dashed');
   });
@@ -158,8 +158,8 @@ describe('importTerraform', () => {
     const d = parseClean(source);
     expect(d.groups.map((g) => [g.id, g.label, g.parent])).toEqual([
       ['provider.aws', 'AWS us-east-1', null],
-      ['aws_vpc.main', 'VPC main-vpc (10.0.0.0/16)', 'provider.aws'],
-      ['aws_subnet.public', 'Subnet public-subnet (10.0.1.0/24)', 'aws_vpc.main'],
+      ['aws_vpc.main', 'VPC main-vpc 10.0.0.0/16', 'provider.aws'],
+      ['aws_subnet.public', 'Subnet public-subnet 10.0.1.0/24', 'aws_vpc.main'],
     ]);
     expect(parentOf(d, 'aws_instance.web')).toBe('aws_subnet.public');
     expect(parentOf(d, 'aws_db_instance.main')).toBe('aws_subnet.public'); // via aws_db_subnet_group
@@ -174,10 +174,10 @@ describe('importTerraform', () => {
     expect(n('aws_lambda_function.processor').icon).toBe('aws:lambda');
     expect(n('aws_db_instance.main').icon).toBe('aws:rds');
     expect(n('aws_s3_bucket.data').icon).toBe('aws:s3');
-    // VPCs and subnets carry AWS's group icons
+    // VPCs and subnets are drawn as AWS's boundaries, by their kind (which implies the group icon)
     const g = (id: string) => d.groups.find((x) => x.id === id)!;
-    expect(g('aws_vpc.main').icon).toBe('aws:group-vpc');
-    expect(g('aws_subnet.public').icon).toBe('aws:group-public-subnet');
+    expect([g('aws_vpc.main').kind, g('aws_vpc.main').icon]).toEqual(['vpc', undefined]);
+    expect([g('aws_subnet.public').kind, g('aws_subnet.public').icon]).toEqual(['public-subnet', undefined]);
     expect(d.nodes.some((x) => x.id === 'aws_db_subnet_group.main')).toBe(false);
     expect(warnings.join(' ')).toMatch(/glue/);
     expect(warnings.join(' ')).toMatch(/module\.vpc_endpoints/);

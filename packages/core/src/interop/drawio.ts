@@ -27,8 +27,10 @@ import {
   cssOr,
   type ImportResult,
 } from './common.js';
-import { iconForAwsGroup, iconForAwsShape, iconForK8sShape, iconForVendorImage } from './icons.js';
+import { groupKindAttrs, iconForAwsGroup, iconForAwsShape, iconForK8sShape, iconForVendorImage } from './icons.js';
 import { tint } from '../colors.js';
+import { edgeColor } from '../style.js';
+import { isGroupKind } from '../kinds.js';
 import { findAll, parseXml, type XmlElement } from './xml.js';
 
 export interface DrawioExportOptions {
@@ -98,6 +100,16 @@ const DRAWIO_ARROW: Record<ArrowHead, [string, string]> = {
   circle: ['oval', '0'],
 };
 
+/** draw.io's AWS group shapes for the AWS kinds (its group icons, in its `mxgraph.aws4` stencils). */
+const AWS_GROUP_STYLE: Record<string, string> = {
+  'aws-cloud': 'group_aws_cloud_alt',
+  region: 'group_region',
+  vpc: 'group_vpc2',
+  'public-subnet': 'group_security_group',
+  'private-subnet': 'group_security_group',
+};
+const AWS_GROUP_POINTS = '[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]]';
+
 /** Export a laid-out diagram as draw.io XML. Groups become containers; coordinates of members are relative to them. */
 export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExportOptions = {}): string {
   const theme = opts.theme ?? diagram.theme;
@@ -129,10 +141,12 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
     const c = groupColors(g, groupDepth(diagram.groups, g.id), theme);
     const p = parentBox(g.parent && layout.groups[g.parent] ? g.parent : null);
     const a = abs(box);
+    const aws = AWS_GROUP_STYLE[c.kind ?? ''];
     const style = styleString({
-      rounded: 1,
-      absoluteArcSize: 1,
-      arcSize: 20,
+      ...(aws
+        ? // AWS boundaries as draw.io's own AWS group shapes, which draw the group icon in the corner.
+          { shape: 'mxgraph.aws4.group', grIcon: `mxgraph.aws4.${aws}`, points: AWS_GROUP_POINTS, spacingLeft: 30, spacingTop: 4 }
+        : { rounded: c.radius ? 1 : 0, absoluteArcSize: 1, arcSize: c.radius * 2, spacingLeft: 10, spacingTop: 6 }),
       whiteSpace: 'wrap',
       html: 1,
       container: 1,
@@ -140,15 +154,14 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
       recursiveResize: 0,
       verticalAlign: 'top',
       align: 'left',
-      spacingLeft: 10,
-      spacingTop: 2,
-      fontStyle: 1,
-      fontSize: 13,
-      fillColor: opaque(c.fill),
+      fontStyle: c.kind ? 0 : 1,
+      fontSize: 12,
+      fillColor: c.fill ? opaque(c.fill) : 'none',
       strokeColor: opaque(c.stroke),
       fontColor: opaque(c.text),
       dashed: c.dashed ? 1 : undefined,
       fdGroup: 1, // stays a group on re-import even when empty
+      fdKind: g.kind,
     });
     cells.push(
       `<mxCell id="${escapeXml(g.id)}" value="${escapeXml(escapeHtml(g.label))}" style="${style}" vertex="1" parent="${escapeXml(g.parent && layout.groups[g.parent] ? g.parent : '1')}"><mxGeometry x="${fmt(a.x - p.x)}" y="${fmt(a.y - p.y)}" width="${fmt(box.w)}" height="${fmt(box.h)}" as="geometry"/></mxCell>`,
@@ -194,7 +207,8 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
         style = { ...style, shape: 'label', image: 'data:image/svg+xml,' + base64Encode(svg), imageWidth: 20, imageHeight: 20, imageAlign: 'left', imageVerticalAlign: 'middle', spacingLeft: 22 };
       }
     }
-    style.fontSize = 14;
+    style.fontSize = 13;
+    if (n.shape !== 'icon' && n.shape !== 'text') style.strokeWidth = 1.25;
     if (n.icon) style.fdIcon = n.icon;
     style.fdShape = n.shape; // exact round trip through draw.io (it keeps unknown style keys)
     if (n.width) style.fdWidth = n.width;
@@ -226,7 +240,7 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
     let container = ca.find((g) => cb.has(g) && g !== e.from && g !== e.to && layout.groups[g]) ?? null;
     if (container && (groupIds.has(e.from) || groupIds.has(e.to))) container = null;
     const p = parentBox(container);
-    const color = cssOr(e.color, bg.edge);
+    const color = edgeColor(e, bg);
     const [endArrow, endFill] = DRAWIO_ARROW[e.arrowEnd];
     const [startArrow, startFill] = DRAWIO_ARROW[e.arrowStart];
     const style: Record<string, string | number | undefined> = {
@@ -241,11 +255,19 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
       startFill,
       strokeColor: opaque(color),
       strokeWidth: e.thickness,
-      fontSize: 12,
-      fontColor: opaque(bg.mutedText),
+      endSize: e.thickness >= 2.5 ? 7 : 5,
+      startSize: e.thickness >= 2.5 ? 7 : 5,
+      fontSize: 11,
+      fontColor: opaque(bg.edgeLabelText),
+      // Labels as pills: a background and a hairline border, as Diagrammar draws them.
       labelBackgroundColor: opaque(bg.edgeLabelBg),
+      labelBorderColor: opaque(bg.edgeLabelBorder),
+      spacing: 3,
     };
-    if (e.style === 'dashed') style.dashed = 1;
+    if (e.style === 'dashed') {
+      style.dashed = 1;
+      style.dashPattern = '6 4';
+    }
     if (e.style === 'dotted') {
       style.dashed = 1;
       style.dashPattern = '1 3';
@@ -630,8 +652,12 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     const attrs = dropDefaultColors(colorAttrs({ fill: seeThrough(g.style.fillColor ?? g.style.swimlaneFillColor, g.style), stroke: g.style.strokeColor }), 'group');
     delete attrs.text;
     // AWS group boxes (VPC, subnets, region, account): their official group icon at the header's left.
+    // Boundaries with a kind (VPC, subnets, region, AWS Cloud) are drawn in AWS's style by the kind alone.
     const groupIcon = iconForAwsGroup(g.style.grIcon, g.style.strokeColor);
-    if (groupIcon) attrs.icon = groupIcon;
+    const red = /group_security_group/i.test(g.style.grIcon ?? '') && /^#(dd344c|df3312)$/i.test(g.style.strokeColor ?? '');
+    const kinded: { kind?: string; icon?: string } = isGroupKind(g.style.fdKind) ? { kind: g.style.fdKind } : red ? { kind: 'security-group' } : groupKindAttrs(groupIcon);
+    if (kinded.kind) for (const k of ['fill', 'stroke', 'color']) delete attrs[k];
+    Object.assign(attrs, kinded);
     b.group(fdId.get(g.id)!, text(g), attrs, p ? fdId.get(p.id) ?? null : null);
   }
   // Unlabeled boxes with nothing in them and no edges are frames and backdrops that held nothing we kept.
@@ -705,7 +731,7 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     const o = orient(from, to, { style, start: head(s.startArrow, 'none'), end: head(s.endArrow, 'arrow'), thick: width >= 2.5 && style === 'solid' });
     const { op, attrs } = edgeOperator(o.sem);
     const color = normalizeColor(s.strokeColor);
-    if (color && !/^#(000|000000|64748b)$/.test(color)) attrs.color = paletteName(color)!;
+    if (color && !/^#(000|000000|64748b|8b8e98)$/.test(color)) attrs.color = paletteName(color)!;
     if (width >= 2 && width < 2.5) attrs.thickness = String(width);
     if (width > 3) attrs.thickness = String(width);
     const label = [text(e), ...(edgeLabels.get(e.id) ?? [])].filter(Boolean).join(' ');

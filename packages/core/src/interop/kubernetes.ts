@@ -224,7 +224,7 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
   b.direction = opts.direction ?? 'right';
   const nsGroup = new Map<string, string>();
   if (grouped) for (const ns of namespaces) nsGroup.set(ns, b.uniqueId(`ns.${ns}`, 'ns'));
-  for (const [ns, id] of nsGroup) b.group(id, `namespace ${ns}`, { icon: 'k8s:ns' }, null);
+  for (const [ns, id] of nsGroup) b.group(id, ns, { kind: 'namespace' }, null);
 
   const find = (kind: string, name: string, ns: string | null) => shown.find((r) => r.kind === kind && r.name === name && r.namespace === ns);
   const missing = new Set<string>();
