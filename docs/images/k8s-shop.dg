@@ -34,6 +34,6 @@ api_svc -> api
 web -> api_svc: REST
 api -> postgres: SQL
 api -> redis: cache · jobs
-prometheus -> postgres: scrape [style: dotted]
-grafana -> prometheus: PromQL
+postgres -- prometheus: scrape [style: dotted, start: arrow]
+prometheus -- grafana: PromQL [start: arrow]
 hpa ..> api: scales [style: dotted]
