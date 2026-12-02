@@ -250,6 +250,15 @@ test('floating toolbar and inspector: add, connect, restyle, reveal in source', 
   expect(ib.width).toBeCloseTo(272, 0);
   expect(canvasBox.x + canvasBox.width - (ib.x + ib.width)).toBeCloseTo(12, 0);
   await expect(insp.getByRole('radio', { name: 'Auto color' })).toHaveAttribute('aria-checked', 'true');
+  // Auto and the nine hues sit on one row, even when a classic scrollbar (which headless Chrome hides) takes
+  // 8 px of the inspector's width.
+  const swatchRows = await insp.locator('.swatches').evaluate((row) => {
+    (row as HTMLElement).style.width = `${row.getBoundingClientRect().width - 8}px`;
+    const tops = new Set([...row.children].map((e) => Math.round(e.getBoundingClientRect().top)));
+    (row as HTMLElement).style.width = '';
+    return tops.size;
+  });
+  expect(swatchRows).toBe(1);
   await expect(insp.getByRole('button', { name: /^Shape / })).toHaveCount(12);
   await insp.getByRole('button', { name: 'Shape hexagon' }).click();
   await insp.getByRole('radio', { name: 'teal' }).click();
@@ -296,4 +305,15 @@ test('narrow windows: the floating toolbar stays inside the canvas and clear of 
   // The file name keeps its room in the top bar; the wordmark goes first.
   await expect(page.locator('.wordmark')).toBeHidden();
   expect((await page.locator('.doc-name .ellipsis').boundingBox())!.width).toBeGreaterThan(40);
+
+  // A phone: the bar collapses to icons, which keep their names, and nothing in it overlaps or leaves the screen.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/d/narrow');
+  await expect(node(page, 'api')).toBeVisible();
+  const bar = page.locator('.topbar');
+  for (const name of ['Code', 'Split', 'Canvas']) await expect(bar.getByRole('radio', { name, exact: true })).toBeVisible();
+  for (const name of ['Export', 'Connect an agent', 'Saved']) await expect(bar.getByRole('button', { name, exact: true })).toBeVisible();
+  const boxes = await bar.locator('button:visible').evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => ({ x: r.x, width: r.width })));
+  for (const b of boxes) expect(b.x + b.width).toBeLessThanOrEqual(390);
+  for (let i = 1; i < boxes.length; i++) expect(boxes[i].x, 'top bar buttons overlap').toBeGreaterThanOrEqual(boxes[i - 1].x + boxes[i - 1].width - 0.5);
 });

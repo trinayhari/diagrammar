@@ -43,10 +43,13 @@ export function Button(props: {
   className?: string;
   title?: string;
   autoFocus?: boolean;
+  /** The button's name when its label can be hidden (a narrow top bar shows only the icon). */
+  'aria-label'?: string;
 }) {
   return (
     <button
       type={props.type ?? 'button'}
+      aria-label={props['aria-label']}
       className={cx('btn', props.variant && props.variant !== 'default' && props.variant, props.className)}
       onClick={props.onClick}
       disabled={props.disabled}
@@ -99,6 +102,7 @@ export function Segmented<T extends string>(props: {
           aria-checked={props.value === o.value}
           tabIndex={props.value === o.value || !props.options.some((x) => x.value === props.value) ? 0 : -1}
           data-tip={o.tip}
+          aria-label={o.label}
           className={cx(props.value === o.value && 'on')}
           onClick={() => props.onChange(o.value)}
         >

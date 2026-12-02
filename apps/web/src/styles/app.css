@@ -1228,6 +1228,7 @@ select.input {
 .save-badge:hover,
 .save-badge.pressed {
   background: var(--hover);
+  color: var(--text-muted); /* text-faint on the hover wash is 4.2:1 */
 }
 .save-dot {
   width: 6px;
@@ -2684,15 +2685,14 @@ button.field-hint:hover {
   box-shadow: 0 0 0 1px var(--accent-soft-border);
   color: var(--accent-text);
 }
+/* Auto and the nine hues on one row, spread across the inspector (ten 20 px circles with 4 px gaps are wider than
+   its 232 px, so a flex row wrapped the last one); a diagram's own extra colour starts a second row. */
 .swatches {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(10, 20px);
   justify-content: space-between;
+  row-gap: 6px;
   padding: 2px 0;
-}
-.swatches:has(> :nth-child(12)) {
-  justify-content: flex-start;
 }
 .swatch {
   width: 20px;
@@ -3337,7 +3337,7 @@ button.field-hint:hover {
   border-radius: 4px;
 }
 .cmd-prompt {
-  color: var(--text-icon);
+  color: var(--text-faint); /* text-icon (#8A8586) is 3.5:1 on the block */
   align-self: flex-start;
   line-height: 18px;
   margin-top: 6px;

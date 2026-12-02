@@ -124,6 +124,7 @@ function SaveBadge(props: { state: SaveState; error?: string; lastRemote?: { aut
       onClick={retry ? props.onSave : props.onHistory}
       data-tip={props.error ?? (retry ? 'Retry saving' : `Version history · ${kbd('S')} saves`)}
       aria-pressed={retry ? undefined : props.historyOpen}
+      aria-label={text}
       data-testid="save-state"
     >
       <span className="save-dot" aria-hidden="true" />
@@ -253,14 +254,14 @@ export function TopBar(p: TopBarProps) {
             </>
           )}
         </Menu>
-        <button type="button" className="btn ghost" onClick={p.onImport} data-tip="Import Mermaid, draw.io, DOT, Kubernetes, Compose or Terraform" data-testid="import-button">
+        <button type="button" className="btn ghost" onClick={p.onImport} data-tip="Import Mermaid, draw.io, DOT, Kubernetes, Compose or Terraform" aria-label="Import" data-testid="import-button">
           <FileInput size={15} className="muted" />
           <span className="hide-sm">Import</span>
         </button>
         <Menu
           align="right"
           trigger={(open, t) => (
-            <button type="button" className={cx('btn ghost', open && 'pressed')} onClick={t} data-testid="export-menu" aria-haspopup="menu" aria-expanded={open}>
+            <button type="button" className={cx('btn ghost', open && 'pressed')} onClick={t} data-testid="export-menu" aria-label="Export" aria-haspopup="menu" aria-expanded={open}>
               <Download size={15} className="muted" />
               <span className="hide-sm">Export</span>
               <ChevronDown size={13} className="chev" />
@@ -305,7 +306,7 @@ export function TopBar(p: TopBarProps) {
           {p.appDark ? <Moon /> : <Sun />}
         </IconButton>
         <span className="vsep" />
-        <Button variant="primary" onClick={p.onConnect} className="connect-btn">
+        <Button variant="primary" onClick={p.onConnect} className="connect-btn" aria-label="Connect an agent">
           <Plug size={15} />
           <span className="hide-sm">Connect an agent</span>
         </Button>
