@@ -63,6 +63,25 @@ export function Kbd({ children }: { children: ReactNode }) {
 }
 
 /** A segmented control (radio group): icon + label items, the chosen one raised. */
+/**
+ * A radio group's keys (WAI-ARIA): one Tab stop (the checked radio), arrows move and choose, Home/End jump.
+ * Call from the group's onKeyDown; it focuses the newly checked radio.
+ */
+export function radioGroupKeys<T>(e: React.KeyboardEvent<HTMLElement>, values: T[], value: T, onChange: (v: T) => void) {
+  const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+  const i = values.indexOf(value);
+  let next = -1;
+  if (step) next = ((i < 0 ? 0 : i + step) + values.length) % values.length;
+  else if (e.key === 'Home') next = 0;
+  else if (e.key === 'End') next = values.length - 1;
+  if (next < 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  onChange(values[next]);
+  const radios = e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]');
+  radios[next]?.focus();
+}
+
 export function Segmented<T extends string>(props: {
   value: T;
   options: Array<{ value: T; label: string; icon?: ReactNode; tip?: string }>;
@@ -71,13 +90,14 @@ export function Segmented<T extends string>(props: {
   className?: string;
 }) {
   return (
-    <div className={cx('segmented', props.className)} role="radiogroup" aria-label={props.label}>
+    <div className={cx('segmented', props.className)} role="radiogroup" aria-label={props.label} onKeyDown={(e) => radioGroupKeys(e, props.options.map((o) => o.value), props.value, props.onChange)}>
       {props.options.map((o) => (
         <button
           key={o.value}
           type="button"
           role="radio"
           aria-checked={props.value === o.value}
+          tabIndex={props.value === o.value || !props.options.some((x) => x.value === props.value) ? 0 : -1}
           data-tip={o.tip}
           className={cx(props.value === o.value && 'on')}
           onClick={() => props.onChange(o.value)}

@@ -13,6 +13,8 @@ interface TreeNode {
   file?: DiagramMeta;
 }
 
+const COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
 export function buildTree(list: DiagramMeta[]): TreeNode[] {
   const root: TreeNode = { name: '', label: '', children: [] };
   for (const d of list) {
@@ -30,7 +32,8 @@ export function buildTree(list: DiagramMeta[]): TreeNode[] {
     });
   }
   const sort = (n: TreeNode) => {
-    n.children.sort((a, b) => Number(!!a.file) - Number(!!b.file) || a.label.localeCompare(b.label));
+    // Folders first, then names in natural order (old-2 before old-10).
+    n.children.sort((a, b) => Number(!!a.file) - Number(!!b.file) || COLLATOR.compare(a.label, b.label));
     n.children.forEach(sort);
   };
   sort(root);
@@ -86,6 +89,20 @@ export function Sidebar(props: SidebarProps) {
     return props.diagrams.filter((d) => d.name.toLowerCase().includes(s) || (d.title ?? '').toLowerCase().includes(s));
   }, [q, props.diagrams]);
   const tree = useMemo(() => buildTree(filtered), [filtered]);
+
+  // Keep the open diagram in view in a long tree (on open, and once the list arrives).
+  const navRef = useRef<HTMLElement>(null);
+  const hasCurrent = props.diagrams.some((d) => d.name === props.current);
+  useEffect(() => {
+    const nav = navRef.current;
+    const row = nav?.querySelector<HTMLElement>('.tree-row.active');
+    if (!nav || !row) return;
+    // Scroll the tree only (scrollIntoView would also scroll the app's overflow-hidden ancestors).
+    const n = nav.getBoundingClientRect();
+    const r = row.getBoundingClientRect();
+    if (r.top < n.top) nav.scrollTop -= n.top - r.top + 8;
+    else if (r.bottom > n.bottom) nav.scrollTop += r.bottom - n.bottom + 8;
+  }, [props.current, hasCurrent]);
 
   // ⌘K / Ctrl+K: search diagrams.
   useEffect(() => {
@@ -230,7 +247,7 @@ export function Sidebar(props: SidebarProps) {
             </IconButton>
           </div>
         </div>
-        <nav className="tree" aria-label="Diagrams">
+        <nav className="tree" aria-label="Diagrams" ref={navRef}>
           {newFolder && (
             <form
               className="tree-rename"

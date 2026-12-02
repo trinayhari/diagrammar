@@ -86,8 +86,8 @@
   --syn-key: #8a5a00;
   --syn-value: #0f7b6c;
   --syn-operator: #c4431b;
-  --syn-punct: #9095a0;
-  --syn-comment: #8d909a;
+  --syn-punct: #6b6e77; /* 4.5:1 on the tinted lines too (DESIGN.md's #9095A0 is 3:1) */
+  --syn-comment: #6a6d76;
   --syn-label: #1c1d21;
   --syn-invalid: #e5484d;
 
@@ -171,8 +171,8 @@
   --syn-key: #e8b45a;
   --syn-value: #4cc9b0;
   --syn-operator: #ff8b62;
-  --syn-punct: #6f727b;
-  --syn-comment: #6f727b;
+  --syn-punct: #868993;
+  --syn-comment: #868993;
   --syn-label: #e6e7ea;
   --syn-invalid: #ff6369;
 
@@ -1578,7 +1578,7 @@ body.resizing .splitter::after {
 .code-lines {
   margin-left: auto;
   font-size: 11.5px;
-  color: var(--deco);
+  color: var(--text-faint);
   white-space: nowrap;
 }
 .code-head .icon-btn {
@@ -1823,7 +1823,7 @@ body.resizing .splitter::after {
   margin-left: auto;
   font-family: var(--mono);
   font-size: 11px;
-  color: var(--deco);
+  color: var(--text-faint);
   flex: none;
 }
 .problems-list {
@@ -1872,6 +1872,8 @@ body.resizing .splitter::after {
   position: absolute;
   inset: 0;
   overflow: hidden;
+  /* The floating toolbar and zoom control rearrange when the canvas is narrow (below). */
+  container: canvas / inline-size;
   outline: none;
   touch-action: none;
   user-select: none;
@@ -2296,6 +2298,44 @@ body.resizing .splitter::after {
   background: var(--border);
 }
 
+/* A narrow canvas: the centred toolbar would run into the zoom control, so it moves left; narrower
+   still, the zoom control sits above it. */
+@container canvas (max-width: 720px) {
+  .toolbar {
+    left: 16px;
+    transform: none;
+  }
+  .toolbar .menu-wrap.up .menu,
+  .toolbar-popover {
+    left: 0;
+    transform: none;
+  }
+}
+/* The menu's copies of what a narrow bar leaves out. */
+.tool.tb-narrow,
+.tb-narrow-block {
+  display: none;
+}
+@container canvas (max-width: 572px) {
+  /* Narrower: the bar keeps select, Add node, More shapes, connector, text and icon (the other quick shapes
+     and Undo are in More shapes; ⌘Z still undoes), and the zoom control keeps its value and fit. */
+  .toolbar .tb-wide,
+  .zoom .zoom-step {
+    display: none;
+  }
+  .tool.tb-narrow {
+    display: grid;
+  }
+  .tb-narrow-block {
+    display: block;
+  }
+}
+@container canvas (max-width: 352px) {
+  .zoom {
+    display: none;
+  }
+}
+
 /* "Changed by agent" toast */
 .agent-toast {
   left: 16px;
@@ -2326,7 +2366,7 @@ body.resizing .splitter::after {
   min-width: 0;
 }
 .agent-toast-time {
-  color: var(--deco);
+  color: var(--text-faint);
   font-size: 12px;
 }
 .agent-toast .vsep {
@@ -2425,7 +2465,7 @@ body.resizing .splitter::after {
   align-items: center;
   font-family: var(--mono);
   font-size: 11px;
-  color: var(--text-icon);
+  color: var(--text-faint);
   min-width: 0;
   white-space: nowrap;
 }
@@ -2442,7 +2482,7 @@ body.resizing .splitter::after {
   background: none;
   font-family: var(--mono);
   font-size: 11px;
-  color: var(--text-icon);
+  color: var(--text-faint);
   outline: none;
 }
 .insp-id input:hover {
@@ -2478,7 +2518,7 @@ body.resizing .splitter::after {
   color: var(--text-muted);
 }
 .field-hint {
-  color: var(--deco);
+  color: var(--text-faint);
   font-weight: 400;
 }
 button.field-hint {
@@ -2626,7 +2666,7 @@ button.field-hint:hover {
 }
 .breadcrumb {
   font-size: 11.5px;
-  color: var(--text-icon);
+  color: var(--text-faint);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2693,7 +2733,7 @@ button.field-hint:hover {
   padding: 10px 14px;
   border-top: 1px solid var(--hairline);
   font-size: 12px;
-  color: var(--text-icon);
+  color: var(--text-faint);
   flex: none;
 }
 .insp-foot .link-btn {
@@ -2996,6 +3036,12 @@ button.field-hint:hover {
     padding: 0 7px;
   }
 }
+@media (max-width: 900px) {
+  /* The file name matters more than the wordmark: keep the logo mark only. */
+  .wordmark {
+    display: none;
+  }
+}
 @media (max-width: 760px) {
   .sidebar {
     display: none;
@@ -3129,6 +3175,14 @@ button.field-hint:hover {
 .cmd-block pre::-webkit-scrollbar {
   display: none;
 }
+/* A command longer than the box scrolls (wheel, or arrow keys once focused) and fades out at the edge. */
+.cmd-block pre.overflows {
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+.cmd-block pre:focus-visible {
+  outline-offset: 2px;
+  border-radius: 4px;
+}
 .cmd-prompt {
   color: var(--deco);
   align-self: flex-start;
@@ -3179,7 +3233,7 @@ button.field-hint:hover {
   min-width: 0;
 }
 .status-meta {
-  color: var(--text-icon);
+  color: var(--text-faint);
   font-weight: 400;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3204,7 +3258,7 @@ button.field-hint:hover {
 .status-sub {
   padding-left: 16px;
   font-size: 12px;
-  color: var(--text-icon);
+  color: var(--text-faint);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3226,7 +3280,7 @@ button.field-hint:hover {
   min-width: 0;
   font-family: var(--mono);
   font-size: 11.5px;
-  color: var(--text-icon);
+  color: var(--text-faint);
   white-space: nowrap;
 }
 .foot-url svg {
@@ -3439,7 +3493,7 @@ button.field-hint:hover {
   border-top: 1px dashed #d5d7dd;
   background: var(--surface-2);
   font-size: 12px;
-  color: var(--text-icon);
+  color: var(--text-faint);
   white-space: nowrap;
 }
 [data-appearance='dark'] .drop-foot {
@@ -3482,7 +3536,7 @@ button.field-hint:hover {
 }
 .import-files li .muted {
   font-size: 11.5px;
-  color: var(--deco);
+  color: var(--text-faint);
 }
 .import-pick {
   flex: 1;
@@ -3519,7 +3573,7 @@ button.field-hint:hover {
 .import-preview-head .muted {
   font-size: 12px;
   font-weight: 400;
-  color: var(--text-icon);
+  color: var(--text-faint);
 }
 .import-canvas {
   position: relative;
@@ -3694,7 +3748,7 @@ button.field-hint:hover {
 .name-box span {
   font-family: var(--mono);
   font-size: 12px;
-  color: var(--deco);
+  color: var(--text-faint);
 }
 .foot-field .select-box {
   width: 140px;

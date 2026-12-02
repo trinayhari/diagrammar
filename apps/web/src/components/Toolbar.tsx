@@ -12,11 +12,11 @@ export type Tool = 'select' | 'connect';
 const QUICK: Shape[] = ['rounded', 'cylinder', 'person', 'diamond'];
 const MORE: Shape[] = SHAPES.filter((s) => !QUICK.includes(s) && s !== 'icon' && s !== 'text');
 
-function ToolButton(props: { label: string; shortcut?: string; on?: boolean; pressed?: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode; testId?: string }) {
+function ToolButton(props: { label: string; shortcut?: string; on?: boolean; pressed?: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode; testId?: string; className?: string }) {
   return (
     <button
       type="button"
-      className={cx('tool', props.on && 'on', props.pressed && 'pressed')}
+      className={cx('tool', props.on && 'on', props.pressed && 'pressed', props.className)}
       aria-label={props.label}
       aria-pressed={props.on}
       data-tip={props.shortcut ? `${props.label} (${props.shortcut})` : props.label}
@@ -64,7 +64,8 @@ export function Toolbar(props: {
       </ToolButton>
       <span className="tb-sep" />
       {QUICK.map((s) => (
-        <ToolButton key={s} label={s === 'rounded' ? 'Add node' : `Add ${SHAPE_LABELS[s].toLowerCase()}`} onClick={() => props.onAddNode(s)} disabled={ro}>
+        // On a narrow canvas only "Add node" stays in the bar; the other quick shapes move into More shapes.
+        <ToolButton key={s} label={s === 'rounded' ? 'Add node' : `Add ${SHAPE_LABELS[s].toLowerCase()}`} onClick={() => props.onAddNode(s)} disabled={ro} className={s === 'rounded' ? undefined : 'tb-wide'}>
           <ShapeIcon shape={s} size={17} />
         </ToolButton>
       ))}
@@ -80,12 +81,12 @@ export function Toolbar(props: {
           <div className="tool-menu">
             <MenuLabel>Shapes</MenuLabel>
             <div className="tool-menu-grid">
-              {MORE.map((s) => (
+              {[...QUICK.slice(1), ...MORE].map((s) => (
                 <button
                   type="button"
                   role="menuitem"
                   key={s}
-                  className="tool"
+                  className={cx('tool', QUICK.includes(s) && 'tb-narrow')}
                   aria-label={`Add ${SHAPE_LABELS[s].toLowerCase()}`}
                   data-tip={SHAPE_LABELS[s]}
                   onClick={() => {
@@ -128,6 +129,18 @@ export function Toolbar(props: {
                 Auto layout (unpin all)
               </MenuItem>
             )}
+            <div className="tb-narrow-block">
+              <MenuItem
+                icon={<Undo2 size={15} />}
+                hint={kbd('Z')}
+                onClick={() => {
+                  close();
+                  props.onUndo();
+                }}
+              >
+                Undo
+              </MenuItem>
+            </div>
             {props.canRedo && (
               <MenuItem
                 icon={<Redo2 size={15} />}
@@ -153,8 +166,8 @@ export function Toolbar(props: {
       <ToolButton label="Add icon" pressed={picking} onClick={() => setPicking((p) => !p)} disabled={ro}>
         <Blocks />
       </ToolButton>
-      <span className="tb-sep" />
-      <ToolButton label="Undo" shortcut={kbd('Z')} onClick={props.onUndo} disabled={!props.canUndo}>
+      <span className="tb-sep tb-wide" />
+      <ToolButton label="Undo" shortcut={kbd('Z')} onClick={props.onUndo} disabled={!props.canUndo} className="tb-wide">
         <Undo2 />
       </ToolButton>
       {picking && (
@@ -177,16 +190,16 @@ export function Toolbar(props: {
 export function ZoomControls(props: { zoom: number; onZoomIn: () => void; onZoomOut: () => void; onFit: () => void; onReset: () => void }) {
   return (
     <div className="zoom canvas-ui" data-testid="zoom">
-      <IconButton label="Zoom out" shortcut="−" onClick={props.onZoomOut}>
+      <IconButton label="Zoom out" shortcut="−" onClick={props.onZoomOut} className="zoom-step">
         <Minus />
       </IconButton>
       <button type="button" className="zoom-pct" onClick={props.onReset} data-tip="Zoom to 100% (⇧0)" aria-label={`${Math.round(props.zoom * 100)}%`}>
         {Math.round(props.zoom * 100)}%
       </button>
-      <IconButton label="Zoom in" shortcut="+" onClick={props.onZoomIn}>
+      <IconButton label="Zoom in" shortcut="+" onClick={props.onZoomIn} className="zoom-step">
         <Plus />
       </IconButton>
-      <span className="tb-sep" />
+      <span className="tb-sep zoom-step" />
       <IconButton label="Zoom to fit" shortcut="⇧1" onClick={props.onFit}>
         <Scan />
       </IconButton>

@@ -23,6 +23,22 @@ describe('AgentActivity', () => {
     expect(a.list()).toEqual([]);
   });
 
+  it('names diagrams as the editor does, keeps at most 16 agents, and lets many editors listen', () => {
+    let now = 0;
+    const a = new AgentActivity(() => now);
+    a.toolCall('edit_diagram', { name: '/infra/checkout.dg' }, { client: 'claude-code', transport: 'stdio' });
+    expect(a.list()[0].lastTool?.diagram).toBe('infra/checkout');
+    a.toolCall('read_diagram', { name: 'x'.repeat(5000) }, { client: 'claude-code', transport: 'stdio' });
+    expect(a.list()[0].lastTool?.diagram).toHaveLength(256);
+    for (let i = 0; i < 40; i++) {
+      now += 1000;
+      a.hello(`client-${i}`, 'stdio');
+    }
+    expect(a.list()).toHaveLength(16);
+    expect(a.list()[0].client).toBe('client-39');
+    expect(a.getMaxListeners()).toBe(0);
+  });
+
   it('names a client that gave no name "agent"', () => {
     const a = new AgentActivity();
     a.toolCall('read_diagram', { name: 'x' }, { transport: 'stdio' });

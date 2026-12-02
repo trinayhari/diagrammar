@@ -56,7 +56,7 @@ export const API_BODY_MAX = 2 * 1024 * 1024;
 /** Largest body for POST /api/import and /mcp: 5 MB of source, JSON-escaped. */
 export const IMPORT_BODY_MAX = 2 * IMPORT_LIMITS.maxFileBytes + 64 * 1024;
 
-/** The OS account name, for the editor's avatar initials (served on loopback only). */
+/** The OS account name, for the editor's avatar initials (like `dir`, visible to whoever may reach the API). */
 function osUser(): string | undefined {
   try {
     return userInfo().username || undefined;

@@ -1,6 +1,6 @@
 import { parse } from '@diagrammar/core';
 import { describe, expect, it } from 'vitest';
-import { agentLabel, agentStatus, describeChange, initialsOf, summarize } from '../src/lib/agents';
+import { agentLabel, agentStatus, describeChange, initialsOf, presenceTickMs, summarize } from '../src/lib/agents';
 
 const text = (parts: Array<{ text: string; strong?: boolean }>) => parts.map((p) => (p.strong ? `**${p.text}**` : p.text)).join('');
 
@@ -40,5 +40,13 @@ describe('agents', () => {
     expect(text(describeChange(summarize(before, parse('a: A\nb: B\n').diagram)))).toBe('removed 1 element');
     expect(text(describeChange(summarize(before, parse('a: A\nb: B\na -> b\nb -> a\n').diagram)))).toBe('added 1 edge');
     expect(text(describeChange(summarize(before, parse('a: A\nb: B\na -> b\n# note\n').diagram)))).toBe('edited the source');
+  });
+});
+
+describe('presenceTickMs', () => {
+  it('ticks each second only while a change is shown, slowly while agents are around, never otherwise', () => {
+    expect(presenceTickMs(true, 1)).toBe(1000);
+    expect(presenceTickMs(false, 2)).toBe(15_000);
+    expect(presenceTickMs(false, 0)).toBe(0);
   });
 });

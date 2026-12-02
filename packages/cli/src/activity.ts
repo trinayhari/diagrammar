@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { stripSourceExt } from './names.js';
 
 /** One MCP client (an agent) as the editor shows it: who, since when, how busy, and what it did last. */
 export interface AgentPresence {
@@ -13,6 +14,8 @@ export interface AgentPresence {
 
 /** How long an agent that stopped calling tools is still listed. */
 const FORGET_MS = 30 * 60_000;
+/** At most this many agents are kept (the least recently seen go first): the list is fed by local requests. */
+const MAX_AGENTS = 16;
 
 /**
  * Which agents use this Diagrammar's MCP server, for the editor's "Claude Code is editing" presence. Fed by
@@ -26,6 +29,8 @@ export class AgentActivity extends EventEmitter {
 
   constructor(private now: () => number = Date.now) {
     super();
+    // Every open editor's SSE stream listens for updates: more than 10 tabs is normal, not a leak.
+    this.setMaxListeners(0);
   }
 
   /** A client said hello (MCP initialize). */
@@ -42,7 +47,7 @@ export class AgentActivity extends EventEmitter {
   toolCall(tool: string, args: unknown, opts: { client?: string; transport: AgentPresence['transport'] }) {
     const name = clean(opts.client ?? (opts.transport === 'http' ? this.lastHttpClient : undefined));
     const at = new Date(this.now()).toISOString();
-    const diagram = args && typeof args === 'object' && typeof (args as { name?: unknown }).name === 'string' ? (args as { name: string }).name : undefined;
+    const diagram = diagramName(args);
     const cur = this.agents.get(name) ?? { client: name, transport: opts.transport, connectedAt: at, lastSeenAt: at, toolCalls: 0 };
     this.agents.set(name, { ...cur, lastSeenAt: at, toolCalls: cur.toolCalls + 1, lastTool: { name: tool, ...(diagram ? { diagram } : {}), at } });
     this.changed();
@@ -56,8 +61,21 @@ export class AgentActivity extends EventEmitter {
   }
 
   private changed() {
+    // Keep the MAX_AGENTS most recently seen.
+    if (this.agents.size > MAX_AGENTS) {
+      const keep = new Set(this.list().slice(0, MAX_AGENTS).map((a) => a.client));
+      for (const k of this.agents.keys()) if (!keep.has(k)) this.agents.delete(k);
+    }
     this.emit('update', this.list());
   }
+}
+
+/** The diagram a tool call names, as the editor names diagrams (no `.dg`, no leading slash), or undefined. */
+function diagramName(args: unknown): string | undefined {
+  const n = args && typeof args === 'object' ? (args as { name?: unknown }).name : undefined;
+  if (typeof n !== 'string') return undefined;
+  const name = stripSourceExt(n.trim().replace(/\\/g, '/').replace(/^\/+/, ''));
+  return name ? name.slice(0, 256) : undefined;
 }
 
 const clean = (s: string | undefined) => (typeof s === 'string' && s.trim() ? s.trim().slice(0, 80) : 'agent');

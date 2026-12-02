@@ -43,6 +43,15 @@ export function agentStatus(agents: AgentPresence[] | undefined, now = Date.now(
   return { agent: a, label: agentLabel(a.client), connected: seen < 10 * 60_000, editing, diagram: editing ? last?.diagram : undefined };
 }
 
+/**
+ * How often the editor re-checks time-based presence: each second while an agent's change is on screen (its
+ * toast counts seconds; its ring lasts 8 s), every 15 s while agents are listed ("is editing" ends after 45 s),
+ * otherwise never (0).
+ */
+export function presenceTickMs(changeShown: boolean, agents: number): number {
+  return changeShown ? 1000 : agents ? 15_000 : 0;
+}
+
 /** Two initials for a person's avatar, from a user or display name ("trinay.hari" → "TH"). */
 export function initialsOf(name: string | undefined): string {
   const parts = (name ?? '').split(/[\s._@-]+/).filter(Boolean);

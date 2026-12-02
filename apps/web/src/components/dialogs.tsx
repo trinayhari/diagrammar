@@ -1,12 +1,12 @@
 import { EXAMPLES, SYNTAX_GUIDE } from '@diagrammar/core';
 import { Asterisk, BookOpen, Check, CircleCheck, CodeXml, Copy, FileText, Globe, Monitor, MousePointer2, Server, Sparkles, Terminal } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { agentLabel, agentStatus } from '../lib/agents';
 import type { AgentPresence, BackendInfo } from '../lib/backend/types';
 import { diffLines } from '../lib/diff';
 import { isMac, normalizeDiagramName, timeAgo } from '../lib/util';
 import { WELCOME_SOURCE } from '../lib/welcome';
-import { Button, Dialog, IconButton, cx, useCopy } from './ui';
+import { Button, Dialog, IconButton, cx, radioGroupKeys, useCopy } from './ui';
 
 export function ConfirmDialog(props: { title: string; message: React.ReactNode; confirm: string; danger?: boolean; onConfirm: () => void; onClose: () => void }) {
   return (
@@ -250,6 +250,30 @@ function CopyButton(props: { text: string; what: string }) {
   );
 }
 
+/** A one-line command that may be wider than its box: it scrolls (focusable, for keys) and fades at the edge. */
+function ScrollPre(props: { text: string; label: string }) {
+  const ref = useRef<HTMLPreElement>(null);
+  const [over, setOver] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const check = () => setOver(el.scrollWidth - el.clientWidth > 1 && el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+    check();
+    el.addEventListener('scroll', check, { passive: true });
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(check) : null;
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener('scroll', check);
+      ro?.disconnect();
+    };
+  }, [props.text]);
+  return (
+    <pre ref={ref} className={cx(over && 'overflows')} tabIndex={over ? 0 : undefined} aria-label={props.label} title={over ? props.text : undefined}>
+      {props.text}
+    </pre>
+  );
+}
+
 /** "2 min ago" / "12s ago" for the status box. */
 function since(at: string | number, now: number): string {
   const s = Math.max(0, Math.round((now - new Date(at).getTime()) / 1000));
@@ -311,9 +335,9 @@ export function ConnectDialog(props: { info: BackendInfo | null; agents?: AgentP
           <span className="step-num">1</span>
           <span>Pick your agent</span>
         </div>
-        <div className="client-grid" role="radiogroup" aria-label="Agent">
+        <div className="client-grid" role="radiogroup" aria-label="Agent" onKeyDown={(e) => radioGroupKeys(e, CLIENTS.map((c) => c.id), client, pick)}>
           {CLIENTS.map((c) => (
-            <button type="button" key={c.id} role="radio" aria-checked={client === c.id} className={cx('client-card', client === c.id && 'on')} onClick={() => pick(c.id)}>
+            <button type="button" key={c.id} role="radio" aria-checked={client === c.id} tabIndex={client === c.id ? 0 : -1} className={cx('client-card', client === c.id && 'on')} onClick={() => pick(c.id)}>
               <span className="client-logo" style={{ background: c.color }} aria-hidden="true">
                 <c.Icon size={14} strokeWidth={2} />
               </span>
@@ -329,8 +353,8 @@ export function ConnectDialog(props: { info: BackendInfo | null; agents?: AgentP
           <span>{setup.step}</span>
         </div>
         <div className="cmd-block" data-testid="connect-command">
-          {setup.kind === 'shell' && <span className="cmd-prompt">$</span>}
-          <pre>{setup.code}</pre>
+          {setup.kind === 'shell' && <span className="cmd-prompt" aria-hidden="true">$</span>}
+          <ScrollPre text={setup.code} label={setup.kind === 'json' ? 'Config' : setup.kind === 'url' ? 'MCP URL' : 'Command'} />
           <CopyButton text={setup.code} what={setup.kind === 'json' ? 'config' : setup.kind === 'url' ? 'URL' : 'command'} />
         </div>
         {setup.note && <div className="cmd-note">{setup.note}</div>}

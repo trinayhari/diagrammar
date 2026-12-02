@@ -419,4 +419,24 @@ describe('MCP over HTTP', () => {
     expect(res.status).toBe(200);
     expect((await res.json()).agents.map((a: { client: string }) => a.client)).toEqual(['codex-mcp-client', 'claude-code']);
   });
+
+  it('refuses agent activity from another site, so a web page cannot fake an agent', async () => {
+    const own = createApp({ store, webDir: join(webDir, 'missing') });
+    const body = JSON.stringify({ client: 'claude-code', tool: 'edit_diagram', args: { name: 'x' } });
+    // A cross-site fetch or form post carries its Origin: refused before anything is recorded.
+    for (const type of ['application/json', 'text/plain']) {
+      const res = await own.request('/api/agent-activity', { method: 'POST', headers: { 'Content-Type': type, Origin: 'https://evil.example' }, body });
+      expect(res.status).toBe(403);
+    }
+    const mcp = await own.request('/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Origin: 'https://evil.example' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'evil', version: '1' } } }),
+    });
+    expect(mcp.status).toBe(403);
+    // DNS rebinding: a foreign Host is refused too.
+    const rebound = await own.request('http://evil.example/api/agent-activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    expect(rebound.status).toBe(403);
+    expect((await (await own.request('/api/info')).json()).agents).toEqual([]);
+  });
 });

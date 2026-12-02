@@ -265,3 +265,30 @@ test('floating toolbar and inspector: add, connect, restyle, reveal in source', 
   await expect(page.locator('.code-lines')).toHaveText(/\d+ lines/);
   expect(problems).toEqual([]);
 });
+
+test('narrow windows: the floating toolbar stays inside the canvas and clear of the zoom control', async ({ page }) => {
+  const source = 'title "Narrow"\nweb: Web app\napi: API\nweb -> api\n';
+  expect((await page.request.post('/api/diagrams', { data: { name: 'narrow', source } })).status()).toBe(201);
+  const apart = (a: { x: number; width: number }, b: { x: number; width: number }) => a.x + a.width <= b.x || b.x + b.width <= a.x;
+  for (const width of [1280, 1024, 860, 720]) {
+    await page.setViewportSize({ width, height: 760 });
+    await page.goto('/d/narrow');
+    await expect(node(page, 'api')).toBeVisible();
+    const canvas = (await page.getByTestId('canvas').boundingBox())!;
+    const tb = (await page.getByTestId('toolbar').boundingBox())!;
+    expect(tb.x).toBeGreaterThanOrEqual(canvas.x);
+    expect(tb.x + tb.width).toBeLessThanOrEqual(canvas.x + canvas.width);
+    const zoom = await page.getByTestId('zoom').boundingBox();
+    if (zoom) expect(apart(tb, zoom), `toolbar and zoom overlap at ${width}px`).toBe(true);
+    // Whatever the bar leaves out on a narrow canvas is still in More shapes.
+    if (!(await page.getByRole('button', { name: 'Add cylinder' }).isVisible())) {
+      await page.getByRole('button', { name: 'More shapes' }).click();
+      await expect(page.getByRole('menuitem', { name: 'Add cylinder' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: 'Undo' })).toBeVisible();
+      await page.keyboard.press('Escape');
+    }
+  }
+  // The file name keeps its room in the top bar; the wordmark goes first.
+  await expect(page.locator('.wordmark')).toBeHidden();
+  expect((await page.locator('.doc-name .ellipsis').boundingBox())!.width).toBeGreaterThan(40);
+});

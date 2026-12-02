@@ -13,7 +13,7 @@ import { Sidebar } from './components/Sidebar';
 import { Toolbar, ZoomControls, type Tool } from './components/Toolbar';
 import { TopBar, type Appearance, type LayoutMode } from './components/TopBar';
 import { Avatar, Button, cx, useCopy, useToast } from './components/ui';
-import { agentStatus, describeChange, initialsOf, summarize } from './lib/agents';
+import { agentStatus, describeChange, initialsOf, presenceTickMs, summarize } from './lib/agents';
 import { ApiBackend, detectBackend, NotFoundError, type AgentPresence, type Backend, type DiagramMeta } from './lib/backend';
 import { addGroupOps, addNodeOps, commitMove, deleteOps, draggedNodes, duplicateOps, tryApply } from './lib/canvasOps';
 import { diffLines, merge3 } from './lib/diff';
@@ -135,12 +135,17 @@ export function App() {
   agentChangeRef.current = agentChange;
   const agentsRef = useRef<AgentPresence[]>([]);
   agentsRef.current = agents;
-  // Re-evaluate time-based presence ("is editing", the 8 s agent ring, "12s ago").
+  // Re-evaluate time-based presence ("is editing", the 8 s agent ring, "12s ago"): every second while an
+  // agent's change is shown, every 15 s while an agent is around, and not at all otherwise (each tick
+  // re-renders the whole editor).
   const [now, setNow] = useState(() => Date.now());
+  const tickMs = presenceTickMs(!!agentChange, agents.length);
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
+    setNow(Date.now());
+    if (!tickMs) return;
+    const t = setInterval(() => setNow(Date.now()), tickMs);
     return () => clearInterval(t);
-  }, []);
+  }, [tickMs, agents]);
   const engine = useMemo(() => new LayoutEngine(), []);
   const icons = useMemo(() => new IconCache((names) => (backendRef.current ? backendRef.current.icons.load(names) : Promise.resolve({}))), []);
   const backendRef = useRef<Backend | null>(null);
