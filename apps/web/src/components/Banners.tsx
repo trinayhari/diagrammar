@@ -7,16 +7,16 @@ import { AuthorIcon, type HistoryPreview } from './HistoryPanel';
 import { Button, cx } from './ui';
 
 /** "An agent changed this diagram", as a subject and the rest, for the conflict banner. */
-export function changedBy(author: string): [string, string] {
-  if (author === 'agent') return ['An agent', 'changed this diagram'];
+export function changedBy(author: string, agentName?: string): [string, string] {
+  if (author === 'agent') return [agentName ?? 'An agent', 'changed this diagram'];
   if (author === 'external') return ['The file', 'changed on disk'];
   if (author === 'user') return ['You', 'changed this diagram in another tab'];
   if (!author || author === 'someone') return ['Someone else', 'changed this diagram'];
   return [author, 'changed this diagram'];
 }
 
-export function MergeBanner(props: { incoming: IncomingChange; onMine: () => void; onTheirs: () => void; onMerge: () => void; onDiff: () => void }) {
-  const [who, what] = changedBy(String(props.incoming.author));
+export function MergeBanner(props: { incoming: IncomingChange; agentName?: string; onMine: () => void; onTheirs: () => void; onMerge: () => void; onDiff: () => void }) {
+  const [who, what] = changedBy(String(props.incoming.author), props.agentName);
   return (
     <div className="banner warn" role="alert" data-testid="merge-banner">
       <AuthorIcon author={props.incoming.author} size={15} />
@@ -136,6 +136,8 @@ export function Banners(props: {
   onDiff: () => void;
   onRestoreDeleted: () => void;
   onCloseDeleted: () => void;
+  /** What to call an agent that changed the diagram (from presence). */
+  agentName?: string;
 }) {
   const s = props.snap;
   if (!s) return null;
@@ -144,6 +146,7 @@ export function Banners(props: {
     return (
       <MergeBanner
         incoming={s.incoming}
+        agentName={props.agentName}
         onMine={() => props.onResolve('mine')}
         onTheirs={() => props.onResolve('theirs')}
         onMerge={() => props.onResolve('merge')}

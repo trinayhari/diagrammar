@@ -948,6 +948,7 @@ export function App() {
       />
       <Banners
         snap={snap}
+        agentName={status?.label}
         onResolve={resolveIncoming}
         onDiff={() => setDialog({ kind: 'diff' })}
         onRestoreDeleted={async () => {
