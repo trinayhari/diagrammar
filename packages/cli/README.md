@@ -58,7 +58,7 @@ at a shell writes wherever you point it.
 | Tool | What it does |
 |---|---|
 | `diagram_syntax` | The language reference and examples (`example: "aws-serverless"`) |
-| `search_icons` | Icon names by product or concept, several at once (`"lambda, dynamodb, s3"`) |
+| `search_icons` | Icon names by product or concept, several at once (`"lambda, cosmos db, bigquery"`), with each icon's name and set |
 | `create_diagram` | Validate, save and render; returns diagnostics, summary, editor link and a PNG |
 | `read_diagram` | Source with line numbers, version, last author, summary |
 | `edit_diagram` | Structured edits that keep a person's layout, comments and formatting (preferred) |
@@ -77,9 +77,9 @@ title "Checkout"
 direction right
 
 user: Shopper [shape: person]
-group aws "AWS" [color: orange] {
-  api: API Gateway [icon: logos:aws-api-gateway]
-  fn: Checkout [icon: logos:aws-lambda]
+group aws "AWS Cloud" [icon: aws:group-cloud-logo] {
+  api: API Gateway [icon: aws:api-gateway]
+  fn: Checkout [icon: aws:lambda]
   db: Orders [shape: cylinder, color: green]
 }
 user => api: HTTPS
@@ -109,13 +109,19 @@ aren't set.
 
 ## Icons
 
-[Iconify](https://iconify.design) sets: `logos` (full-color product logos, ~65 AWS services), `lucide`
-(generic line icons), `simple-icons` (monochrome brand logos, incl. GCP services) and `mdi`.
+The vendors' official architecture icons, bundled through `@diagrammar/icons` and read lazily per set: `aws`
+(AWS Architecture Icons, July 2026 package: services, resources, `aws:group-*` boundary icons), `azure` (Azure
+architecture icons V25), `gcp` (Google Cloud core product and category icons) and `k8s` (Kubernetes community
+icons). Search ranks them first for cloud services (`"lambda"` → `aws:lambda`, `"cosmos"` → `azure:cosmos-db`,
+`"k8s deployment"` → `k8s:deploy`). Everything else comes from [Iconify](https://iconify.design) sets: `logos`
+(full-color product logos), `devicon` (languages and frameworks), `simple-icons` (monochrome brand logos),
+`lucide` (generic line icons) and `mdi`. `logos:aws-*` names draw the official AWS icons. Versions and licenses:
+[packages/icons](https://github.com/trinayhari/diagrammar/tree/main/packages/icons).
 
 ## Publishing
 
-`diagrammar` depends on `@diagrammar/core` (`workspace:*` in the monorepo), so publish core first, then
-this package, both with `pnpm publish`, which rewrites `workspace:*` to core's version. `prepack` builds
+`diagrammar` depends on `@diagrammar/core` and `@diagrammar/icons` (`workspace:*` in the monorepo), so publish
+those first, then this package, all with `pnpm publish`, which rewrites `workspace:*` to their versions. `prepack` builds
 from scratch (so `dist/cli.js` and the bundled editor are always included) and refuses `npm pack` /
 `npm publish`, which would ship the `workspace:*` range as is.
 

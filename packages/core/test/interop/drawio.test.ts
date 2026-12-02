@@ -194,7 +194,7 @@ describe('importDrawio', () => {
     expect(shapeOf(d, 'db')).toBe('cylinder');
     expect(byLabel('Notify').shape).toBe('circle');
     expect(byLabel('A free note').shape).toBe('text');
-    const lambda = d.nodes.find((n) => n.icon === 'logos:aws-lambda')!;
+    const lambda = d.nodes.find((n) => n.icon === 'aws:lambda')!;
     expect(lambda.parent).toBe(null); // the invisible draw.io group was flattened
     expect(parentOf(d, 'db')).toBe('backend_services');
     const e = (from: string, to: string) => d.edges.find((x) => x.from === from && x.to === to)!;
@@ -230,10 +230,10 @@ describe('importDrawio', () => {
     // glyphs: a known logo, else the shape their name says, labelled from the stencil name when unlabeled;
     // their fillColor paints the glyph, so it's kept as the border only
     const n = (id: string) => d.nodes.find((x) => x.id === id)!;
-    expect(n('web').icon).toBe('logos:aws-ec2');
+    expect(n('web').icon).toBe('aws:ec2');
     expect(n('db')).toMatchObject({ shape: 'cylinder', stroke: '#3334b9', fill: undefined, textColor: undefined });
     expect(n('users')).toMatchObject({ shape: 'person', label: 'Users' });
-    expect(n('queue').shape).toBe('queue');
+    expect(n('queue')).toMatchObject({ icon: 'azure:service-bus', shape: 'icon' }); // an Azure icon image: its official icon
     // placeholders: %c4Name% comes from the object; unknown ones stay; <div> blocks are lines
     expect(n('billing').label).toBe('Billing\n[Software System]\n\n%missing%');
     // opacity=50 on #E6F2F8 is the lighter color it looks like

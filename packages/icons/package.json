@@ -1,0 +1,45 @@
+{
+  "name": "@diagrammar/icons",
+  "version": "0.1.0",
+  "description": "Official cloud architecture icons (AWS, Azure, Google Cloud, Kubernetes) as Iconify JSON, for Diagrammar",
+  "license": "SEE LICENSE IN NOTICE",
+  "author": "Trinayaan Hariharan",
+  "homepage": "https://github.com/trinayhari/diagrammar/tree/main/packages/icons#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/trinayhari/diagrammar.git",
+    "directory": "packages/icons"
+  },
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    },
+    "./sets/*": "./sets/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "sets",
+    "NOTICE",
+    "LICENSES"
+  ],
+  "scripts": {
+    "build:icons": "tsx scripts/build.mts",
+    "check-sources": "tsx scripts/build.mts --check",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "fflate": "^0.8.3",
+    "svgo": "^4.1.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}

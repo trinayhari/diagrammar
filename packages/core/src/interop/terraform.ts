@@ -6,7 +6,7 @@
 import type { Direction } from '../types.js';
 import { SourceBuilder, own, safely, type ImportResult, type SourceFile } from './common.js';
 import { HclError, attr, bodyRefs, parseHcl, type HclAttr, type HclItem } from './hcl.js';
-import { GENERIC_ICONS, iconForTerraformType } from './icons.js';
+import { GENERIC_ICONS, groupIconForTerraformType, iconForTerraformType } from './icons.js';
 
 export interface TerraformImportOptions {
   title?: string;
@@ -501,7 +501,9 @@ function importTerraformUnsafe(files: SourceFile[] | string, opts: TerraformImpo
     const mult = multiplicity(r.body);
     const label = `${kind} ${generic(display) ? '' : display}${mult}${cidr ? ` (${cidr})` : ''}`.replace(/  +/g, ' ').trim();
     const color = VPC_TYPES.has(r.type) ? 'orange' : SUBNET_TYPES.has(r.type) ? (/public/i.test(r.name + display) ? 'green' : /private/i.test(r.name + display) ? 'blue' : 'teal') : 'slate';
-    b.group(addr, label, { color }, parent && b.groups.has(parent) ? parent : parent ? (declareGroup(parent), parent) : null);
+    // VPCs and subnets carry the vendor's group icon in their header.
+    const icon = groupIconForTerraformType(r.type, /public/i.test(r.name + display) || String(literalOf(r.body, 'map_public_ip_on_launch')) === 'true');
+    b.group(addr, label, icon ? { color, icon } : { color }, parent && b.groups.has(parent) ? parent : parent ? (declareGroup(parent), parent) : null);
   };
   for (const r of resources) if (isContainerType(r.type)) declareGroup(r.addr);
   for (const m of moduleGroups) declareGroup(m);

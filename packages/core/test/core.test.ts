@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyEdit, applyEdits, EXAMPLES, parse, render, setNodePositions } from '../src/index.js';
+import { applyEdit, applyEdits, darkIconVariant, EXAMPLES, parse, render, setNodePositions } from '../src/index.js';
 
 const errors = (src: string) => parse(src).diagram.diagnostics.filter((d) => d.severity === 'error');
 
@@ -207,6 +207,32 @@ describe('render', () => {
   it('warns about unknown icons', async () => {
     const r = await render('x: X [icon: nope:thing]', { icons: () => undefined });
     expect(r.diagnostics[0].message).toContain('Unknown icon');
+  });
+
+  it("draws AWS's dark-background variants in dark themes", async () => {
+    const icons = (name: string) =>
+      ({
+        'aws:user': { body: '<path d="light"/>', width: 48, height: 48 },
+        'aws:user-dark': { body: '<path d="dark"/>', width: 48, height: 48 },
+        'aws:lambda': { body: '<path d="lambda"/>', width: 48, height: 48 },
+        'aws:group-vpc': { body: '<path d="vpc"/>', width: 32, height: 32 },
+        'aws:group-vpc-dark': { body: '<path d="vpc-dark"/>', width: 32, height: 32 },
+      })[name];
+    const src = 'u: User [icon: aws:user]\nf: Fn [icon: aws:lambda]\nb: Box [icon: aws:user]\ngroup v "VPC" [icon: aws:group-vpc] {\n  x\n}\n';
+    const light = await render(src, { icons });
+    expect(light.svg).toContain('d="light"');
+    expect(light.svg).not.toContain('d="dark"');
+    expect(light.svg).toContain('d="vpc"');
+    const dark = await render(src, { icons, theme: 'dark' });
+    expect(dark.svg).not.toContain('d="light"');
+    expect(dark.svg.match(/d="dark"/g)).toHaveLength(2); // the icon node and the inline icon
+    expect(dark.svg).toContain('d="vpc-dark"');
+    expect(dark.svg).toContain('d="lambda"'); // no variant: the icon itself
+    expect(dark.diagnostics).toEqual([]);
+    expect(darkIconVariant('aws:user')).toBe('aws:user-dark');
+    expect(darkIconVariant('logos:aws-lambda')).toBe('logos:aws-lambda-dark');
+    expect(darkIconVariant('aws:user-dark')).toBeUndefined();
+    expect(darkIconVariant('lucide:user')).toBeUndefined();
   });
 
   it('escapes labels', async () => {

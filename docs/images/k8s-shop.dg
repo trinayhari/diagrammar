@@ -5,19 +5,19 @@ users: Shoppers [shape: person]
 dns: DNS + TLS [icon: lucide:globe]
 
 group cluster "Kubernetes cluster" [color: blue] {
-  ingress: NGINX Ingress [icon: logos:nginx]
+  ingress: NGINX Ingress [icon: k8s:ing]
   certs: cert-manager [icon: lucide:shield-check]
-  group shop "namespace: shop" [color: sky] {
-    web: storefront (Deployment x3) [icon: logos:kubernetes]
-    api: orders-api (Deployment x4) [icon: logos:kubernetes]
-    worker: email-worker [icon: logos:kubernetes]
-    hpa: HPA [shape: hexagon]
+  group shop "namespace: shop" [icon: k8s:ns] {
+    web: "storefront\nDeployment ×3" [icon: k8s:deploy]
+    api: "orders-api\nDeployment ×4" [icon: k8s:deploy]
+    worker: "email-worker\nDeployment" [icon: k8s:deploy]
+    hpa: HPA [icon: k8s:hpa]
   }
-  group data "namespace: data" [color: green] {
-    pg: Postgres StatefulSet [icon: logos:postgresql]
-    redis: Redis [icon: logos:redis]
+  group data "namespace: data" [icon: k8s:ns] {
+    pg: "postgres\nStatefulSet" [icon: k8s:sts]
+    redis: "redis\nStatefulSet" [icon: k8s:sts]
   }
-  group obs "namespace: monitoring" [color: purple] {
+  group obs "namespace: monitoring" [icon: k8s:ns] {
     prom: Prometheus [icon: logos:prometheus]
     graf: Grafana [icon: logos:grafana]
   }

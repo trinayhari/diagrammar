@@ -25,13 +25,13 @@ export async function render(source: string, opts: RenderOptions = {}): Promise<
   });
   const diagnostics = [...diagram.diagnostics];
   for (const name of missing) {
-    const node = diagram.nodes.find((n) => n.icon === name);
+    const node = diagram.nodes.find((n) => n.icon === name) ?? diagram.groups.find((g) => g.icon === name);
     diagnostics.push({
       severity: 'warning',
       line: node?.line ?? 1,
       col: 1,
       message: name ? `Unknown icon "${name}"` : 'Icon node without an icon name',
-      hint: 'Find icon names with the search_icons tool, e.g. logos:aws-lambda or lucide:database.',
+      hint: 'Find icon names with the search_icons tool, e.g. aws:lambda, azure:functions or lucide:database.',
     });
   }
   return { svg, diagram, layout, diagnostics, missingIcons: [...missing] };

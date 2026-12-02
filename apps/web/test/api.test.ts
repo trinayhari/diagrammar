@@ -156,10 +156,11 @@ describe('ApiBackend (against the real diagrammar serve)', () => {
 
   it('searches icons ({ icons: [{ name: "prefix:name", set }] }) and loads them', async () => {
     const found = await b.icons.search('lambda', 5);
-    expect(found).toContain('logos:aws-lambda');
+    expect(found[0]).toBe('aws:lambda');
     expect(found.every((n) => /^[a-z0-9-]+:[a-z0-9-]+$/.test(n))).toBe(true);
-    const icons = await b.icons.load(['logos:aws-lambda', 'lucide:nope-not-an-icon', 'bad']);
+    const icons = await b.icons.load(['logos:aws-lambda', 'azure:functions', 'lucide:nope-not-an-icon', 'bad']);
     expect(icons['logos:aws-lambda']?.body).toContain('<');
+    expect(icons['azure:functions']?.body).toContain('linearGradient');
     expect(icons['lucide:nope-not-an-icon']).toBeNull();
     expect(icons.bad).toBeNull();
   });

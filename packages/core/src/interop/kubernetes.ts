@@ -6,7 +6,7 @@
 import { parseAllDocuments } from 'yaml';
 import type { Attrs, Direction } from '../types.js';
 import { SourceBuilder, YAML_OPTIONS, own, safely, type ImportResult, type SourceFile } from './common.js';
-import { iconForImage } from './icons.js';
+import { K8S_KIND_ICONS } from './icons.js';
 
 export interface KubernetesImportOptions {
   title?: string;
@@ -224,7 +224,7 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
   b.direction = opts.direction ?? 'right';
   const nsGroup = new Map<string, string>();
   if (grouped) for (const ns of namespaces) nsGroup.set(ns, b.uniqueId(`ns.${ns}`, 'ns'));
-  for (const [ns, id] of nsGroup) b.group(id, `namespace ${ns}`, {}, null);
+  for (const [ns, id] of nsGroup) b.group(id, `namespace ${ns}`, { icon: 'k8s:ns' }, null);
 
   const find = (kind: string, name: string, ns: string | null) => shown.find((r) => r.kind === kind && r.name === name && r.namespace === ns);
   const missing = new Set<string>();
@@ -272,10 +272,6 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
     let detail = r.kind;
     if (WORKLOADS.has(r.kind)) {
       const containers = arr(podSpec(r)?.containers);
-      const icon = containers.map((c) => iconForImage(c.image)).find(Boolean);
-      attrs.shape = 'rounded';
-      attrs.icon = icon ?? 'logos:kubernetes';
-      attrs.color = 'blue';
       const replicas = spec.replicas;
       if (r.kind === 'CronJob' && spec.schedule) detail = `CronJob ${spec.schedule}`;
       else if (typeof replicas === 'number' && replicas !== 1) detail = `${r.kind} ×${replicas}`;
@@ -322,6 +318,13 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
     } else {
       attrs.color = 'gray';
     }
+    // Kinds with a Kubernetes community icon are drawn as that icon, the way Kubernetes diagrams look.
+    const kindIcon = own(K8S_KIND_ICONS, r.kind);
+    if (kindIcon) {
+      attrs.icon = kindIcon;
+      delete attrs.shape;
+      delete attrs.color;
+    }
     b.node(r.id, `${r.name}\n${detail}`, attrs, r.namespace && nsGroup.has(r.namespace) ? nsGroup.get(r.namespace)! : null);
 
     // StatefulSet volumeClaimTemplates: one cylinder per template
@@ -331,7 +334,7 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
         if (!name) continue;
         const vid = b.uniqueId(`pvc.${name}-${r.name}`, 'pvc');
         const size = t.spec?.resources?.requests?.storage;
-        b.node(vid, `${name}\nper-pod PVC${size ? ' ' + size : ''}`, { shape: 'cylinder', color: 'teal' }, r.namespace && nsGroup.has(r.namespace) ? nsGroup.get(r.namespace)! : null);
+        b.node(vid, `${name}\nper-pod PVC${size ? ' ' + size : ''}`, { icon: 'k8s:pvc' }, r.namespace && nsGroup.has(r.namespace) ? nsGroup.get(r.namespace)! : null);
         b.edge(r.id, vid, { dedupe: true });
       }
     }

@@ -24,25 +24,38 @@ export function parseClean(source: string): Diagram {
   return diagram;
 }
 
-const logos = JSON.parse(readFileSync(new URL('../../node_modules/@iconify-json/logos/icons.json', import.meta.url), 'utf8')) as {
+interface IconifySet {
   icons: Record<string, { body: string; width?: number; height?: number }>;
   aliases?: Record<string, { parent: string }>;
   width?: number;
   height?: number;
+}
+const readSet = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8')) as IconifySet;
+/** The sets importers emit icons from: Iconify's logos and the official cloud sets of @diagrammar/icons. */
+const SETS: Record<string, IconifySet> = {
+  logos: readSet('../../node_modules/@iconify-json/logos/icons.json'),
+  aws: readSet('../../node_modules/@diagrammar/icons/sets/aws.json'),
+  azure: readSet('../../node_modules/@diagrammar/icons/sets/azure.json'),
+  gcp: readSet('../../node_modules/@diagrammar/icons/sets/gcp.json'),
+  k8s: readSet('../../node_modules/@diagrammar/icons/sets/k8s.json'),
 };
 
-export function logoExists(name: string): boolean {
+function lookup(name: string) {
   const [prefix, n] = name.split(':');
-  return prefix === 'logos' && (n in logos.icons || n in (logos.aliases ?? {}));
+  const set = SETS[prefix];
+  if (!set) return undefined;
+  let cur = n;
+  for (let i = 0; i < 6 && !set.icons[cur] && set.aliases?.[cur]; i++) cur = set.aliases[cur].parent;
+  const ic = set.icons[cur];
+  return ic ? { body: ic.body, width: ic.width ?? set.width ?? 256, height: ic.height ?? set.height ?? 256 } : undefined;
 }
 
-export const icons: IconResolver = (name) => {
-  const [prefix, n] = name.split(':');
-  if (prefix !== 'logos') return undefined;
-  const real = logos.aliases?.[n]?.parent ?? n;
-  const ic = logos.icons[real];
-  return ic ? { body: ic.body, width: ic.width ?? logos.width ?? 256, height: ic.height ?? logos.height ?? 256 } : undefined;
-};
+/** Does an importer's icon exist (in logos or an official set)? */
+export function iconExists(name: string): boolean {
+  return !!lookup(name);
+}
+
+export const icons: IconResolver = (name) => lookup(name);
 
 export const shapeOf = (d: Diagram, id: string) => d.nodes.find((n) => n.id === id)?.shape;
 export const parentOf = (d: Diagram, id: string) => (d.nodes.find((n) => n.id === id) ?? d.groups.find((g) => g.id === id))?.parent;

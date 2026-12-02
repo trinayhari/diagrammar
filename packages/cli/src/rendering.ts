@@ -31,7 +31,7 @@ export interface RenderOpts {
 
 /**
  * Render source with the icon registry, and make unknown-icon warnings actionable by naming the
- * closest real icons ("Did you mean logos:aws-dynamodb?").
+ * closest real icons ("Did you mean aws:dynamodb?").
  */
 export async function renderDiagram(source: string, opts: RenderOpts = {}): Promise<RenderResult> {
   const icons = opts.icons ?? defaultIcons();

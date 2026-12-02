@@ -152,7 +152,7 @@ describe('create / read / update', () => {
   it('suggests icons for unknown icon names', async () => {
     const r = await call('create_diagram', { name: 'icons', source: 'db: Table [icon: logos:aws-dynamo]\n' });
     expect(r.isError).toBe(false);
-    expect(r.text).toContain('Warning on line 1: Unknown icon "logos:aws-dynamo" (Did you mean logos:aws-dynamodb');
+    expect(r.text).toContain('Warning on line 1: Unknown icon "logos:aws-dynamo" (Did you mean aws:dynamodb');
   });
 
   it('refuses to overwrite unless asked, and rejects bad names with a hint', async () => {
@@ -475,12 +475,16 @@ describe('render, export, list, search, history, delete', () => {
 
   it('searches icons, several at once', async () => {
     const r = await call('search_icons', { query: 'lambda, postgres, zzzzqqq', limit: 3 });
-    expect(r.text).toMatch(/"lambda": logos:aws-lambda, /);
+    expect(r.text).toMatch(/"lambda": aws:lambda \(AWS Lambda · AWS\), lucide:lambda \(Lucide\), /);
     expect(r.text).toMatch(/"postgres": logos:postgresql/);
     expect(r.text).toMatch(/"zzzzqqq": no matches/);
-    const loose = await call('search_icons', { query: 'aws ecr' });
-    expect(loose.text).toMatch(/"aws ecr": no close match; loosely related: /);
-    expect(r.text).toContain('[icon: logos:aws-lambda]');
+    const loose = await call('search_icons', { query: 'billing ledger' });
+    expect(loose.text).toMatch(/"billing ledger": no close match; loosely related: /);
+    expect(r.text).toContain('[icon: aws:lambda]');
+    const cloud = await call('search_icons', { query: 'cosmos, bigquery, k8s deployment', limit: 2 });
+    expect(cloud.text).toMatch(/"cosmos": azure:cosmos-db \(Azure Cosmos DB · Azure\)/);
+    expect(cloud.text).toMatch(/"bigquery": gcp:bigquery \(BigQuery · Google Cloud\)/);
+    expect(cloud.text).toMatch(/"k8s deployment": k8s:deploy \(Deployment · Kubernetes\)/);
   });
 
   it('lists history and restores a version', async () => {

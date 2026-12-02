@@ -13,7 +13,7 @@ export { importDockerCompose } from './compose.js';
 export type { ComposeImportOptions } from './compose.js';
 export { parseHcl } from './hcl.js';
 export type { HclItem, HclAttr, HclBlock } from './hcl.js';
-export { iconForImage, iconForTerraformType, knownImportIcons } from './icons.js';
+export { K8S_KIND_ICONS, groupIconForTerraformType, iconForAwsGroup, iconForAwsShape, iconForImage, iconForK8sShape, iconForTerraformType, iconForVendorImage, knownImportIcons } from './icons.js';
 export type { ImportResult, SourceFile } from './common.js';
 export { parseXml } from './xml.js';
 export type { XmlElement } from './xml.js';

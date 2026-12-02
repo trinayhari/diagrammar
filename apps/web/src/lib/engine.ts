@@ -40,7 +40,7 @@ export function layoutSignature(d: Diagram): string {
     d.direction,
     d.spacing,
     d.nodes.map((n) => [n.id, n.label, n.parent, n.shape, n.icon ? 1 : 0, n.width, n.height]),
-    d.groups.map((g) => [g.id, g.label, g.parent]),
+    d.groups.map((g) => [g.id, g.label, g.parent, g.icon ? 1 : 0]),
     d.edges.map((e) => [e.id, e.from, e.to, e.label]),
   ]);
 }
@@ -197,7 +197,7 @@ export class IconCache {
   /** Names in the diagram that still need fetching. */
   needed(d: Diagram): string[] {
     const out = new Set<string>();
-    for (const n of d.nodes) if (n.icon && !this.data.has(n.icon) && /^[a-z0-9-]+:[a-z0-9-]+$/i.test(n.icon)) out.add(n.icon);
+    for (const n of [...d.nodes, ...d.groups]) if (n.icon && !this.data.has(n.icon) && /^[a-z0-9-]+:[a-z0-9-]+$/i.test(n.icon)) out.add(n.icon);
     return [...out];
   }
 
@@ -224,14 +224,14 @@ export function viewDiagnostics(d: Diagram, icons: IconCache): Diagnostic[] {
   const out = [...d.diagnostics];
   for (const n of d.nodes) {
     if (n.shape === 'icon' && !n.icon && n.attrs.shape === 'icon')
-      out.push({ severity: 'warning', line: n.line, col: 1, message: `Icon node "${n.id}" has no icon`, hint: 'Add [icon: prefix:name], e.g. [icon: logos:aws-lambda].' });
+      out.push({ severity: 'warning', line: n.line, col: 1, message: `Icon node "${n.id}" has no icon`, hint: 'Add [icon: prefix:name], e.g. [icon: aws:lambda].' });
     if (n.icon && (icons.isMissing(n.icon) || !/^[a-z0-9-]+:[a-z0-9-]+$/i.test(n.icon)))
       out.push({
         severity: 'warning',
         line: n.line,
         col: 1,
         message: `Unknown icon "${n.icon}"`,
-        hint: /:/.test(n.icon) ? 'Search icons with the icon picker, e.g. logos:aws-lambda or lucide:database.' : 'Icon names look like prefix:name, e.g. lucide:database.',
+        hint: /:/.test(n.icon) ? 'Search icons with the icon picker, e.g. aws:lambda, azure:functions or lucide:database.' : 'Icon names look like prefix:name, e.g. lucide:database.',
       });
   }
   return out.sort((a, b) => a.line - b.line || a.col - b.col);

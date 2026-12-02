@@ -21,6 +21,7 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
     "@diagrammar/core": "workspace:*",
+    "@diagrammar/icons": "workspace:*",
     "@lezer/highlight": "^1.2.5",
     "lucide-react": "^1.85.0",
     "react": "^19.3.1",

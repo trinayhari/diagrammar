@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { basename, extname, join, normalize, resolve, sep } from 'node:path';
 import { createAdaptorServer } from '@hono/node-server';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
-import { EXAMPLES, parse, type Direction } from '@diagrammar/core';
+import { darkIconVariant, EXAMPLES, parse, type Direction } from '@diagrammar/core';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
@@ -338,7 +338,11 @@ export function createApp(opts: AppOptions): Hono {
       const suggestions = icons.suggest(full, 5);
       return c.json({ error: `Icon "${full}" not found`, hint: suggestions.length ? `Did you mean ${suggestions.join(', ')}?` : 'Search with /api/icons/search?q=', code: 'not_found', suggestions }, 404);
     }
-    return c.json(icon, 200, { 'Cache-Control': 'public, max-age=31536000, immutable' });
+    // AWS's variant for dark backgrounds rides along (the renderer draws it in a dark theme), so the editor never
+    // asks for variants that don't exist.
+    const variant = darkIconVariant(full);
+    const dark = variant ? icons.resolve(variant) : undefined;
+    return c.json(dark ? { ...icon, dark } : icon, 200, { 'Cache-Control': 'public, max-age=31536000, immutable' });
   });
 
   // --- events (SSE) --------------------------------------------------------------

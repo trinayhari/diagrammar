@@ -102,6 +102,8 @@ export interface DiagramGroup {
   color?: string;
   fill?: string;
   stroke?: string;
+  /** Icon drawn at the left of the group's header, e.g. aws:group-vpc for an AWS-style VPC boundary. */
+  icon?: string;
   line: number;
   attrs: Attrs;
 }
