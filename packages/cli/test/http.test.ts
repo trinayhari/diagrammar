@@ -185,6 +185,11 @@ describe('icons API', () => {
     expect(await res.json()).toMatchObject({ body: expect.stringContaining('fill="#ed7100"'), width: 64, height: 64 });
     res = await req('/api/icons/azure/function-app');
     expect(res.status).toBe(200);
+    // AWS's dark-background variant rides along with the icon, for the editor's dark theme
+    const user = await (await req('/api/icons/aws/user')).json();
+    expect(user.dark).toEqual(await (await req('/api/icons/aws/user-dark')).json());
+    expect(user.dark.body).not.toBe(user.body);
+    expect(await (await req('/api/icons/aws/lambda')).json()).not.toHaveProperty('dark');
     res = await req('/api/icons/aws/lamda');
     expect((await res.json()).suggestions[0]).toBe('aws:lambda');
     res = await req('/api/icons/sets');

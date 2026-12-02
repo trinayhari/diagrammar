@@ -1,4 +1,4 @@
-import type { IconData } from '@diagrammar/core';
+import { darkIconVariant, type IconData } from '@diagrammar/core';
 import type { IconSource } from './types';
 
 type Fetch = typeof fetch;
@@ -99,8 +99,11 @@ export class ApiIconSource implements IconSource {
           const res = await this.fetchFn(`${this.base}/api/icons/${encodeURIComponent(p[0])}/${encodeURIComponent(p[1])}`);
           if (res.status === 404) out[full] = null;
           else if (res.ok) {
-            const d = (await res.json()) as IconData;
+            const d = (await res.json()) as IconData & { dark?: IconData };
             out[full] = d?.body ? { body: d.body, width: d.width ?? 24, height: d.height ?? 24 } : null;
+            // The server sends AWS's dark-background variant along; a dark theme draws it (see darkIconVariant).
+            const variant = darkIconVariant(full);
+            if (variant && d?.dark?.body) out[variant] = { body: d.dark.body, width: d.dark.width ?? 24, height: d.dark.height ?? 24 };
           }
         } catch {
           /* retry later */
@@ -191,10 +194,17 @@ export class OfficialIconSource implements IconSource {
     await Promise.all(
       names.map(async (full) => {
         const p = splitName(full);
+        // AWS's dark-background variant comes along where there is one (a dark theme draws it: darkIconVariant).
+        const withDark = (set: IconifyJSON, name: string, icon: IconData) => {
+          out[full] = icon;
+          const variant = darkIconVariant(full);
+          const dark = variant && resolveIconify(set, `${name}-dark`);
+          if (variant && dark) out[variant] = dark;
+        };
         if (p && p[0] === 'logos' && p[1].startsWith('aws-') && this.urls.aws) {
           const aws = await this.set('aws');
           const icon = aws && resolveIconify(aws, p[1].slice(4));
-          if (icon) out[full] = icon;
+          if (icon) withDark(aws, p[1].slice(4), icon);
           else rest.push(full);
           return;
         }
@@ -203,8 +213,10 @@ export class OfficialIconSource implements IconSource {
           return;
         }
         const set = await this.set(p[0]);
-        if (set) out[full] = resolveIconify(set, p[1]);
-        // no set (offline): leave it out so it's retried
+        if (!set) return; // no set (offline): leave it out so it's retried
+        const icon = resolveIconify(set, p[1]);
+        if (icon) withDark(set, p[1], icon);
+        else out[full] = null;
       }),
     );
     if (rest.length) Object.assign(out, await this.fallback.load(rest));

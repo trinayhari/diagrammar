@@ -32,7 +32,10 @@ apps/web        @diagrammar/web    the editor (Vite + React + CodeMirror 6), ser
 - `SYNTAX_GUIDE` and `EXAMPLES` are the language docs agents read (also served over MCP).
 - Icons are resolved through an `IconResolver` (`name => {body, width, height}`) so core has no icon data. Nodes and
   groups take `icon`; a group's is drawn at the left of its title (`group vpc "VPC" [icon: aws:group-vpc] {`), and an
-  unknown one is reported on the group's line like a node's.
+  unknown one is reported on the group's line like a node's. In a dark theme `renderSvg` first asks the resolver
+  for `darkIconVariant(name)` (`aws:user` → `aws:user-dark`, AWS's white variants of its Squid Ink glyphs) and
+  falls back to the icon itself; the editor gets each variant with its icon (`/api/icons/...`'s `dark`, or from the
+  official set in browser-only mode).
 
 ### Interop (`packages/core/src/interop/`, isomorphic)
 - Exports take a parsed `Diagram` (+ its `Layout` where positions matter) and return a string:
@@ -115,7 +118,7 @@ route, so the editor should encode names with `encodeURIComponent`.
 | `POST /api/render.(svg\|png)` | `{ source, theme?, scale? }` | image (for previews of unsaved source); `X-Diagrammar-Errors` header counts errors |
 | `GET /api/icons/search?q=&limit=` | | `{ icons: [{ name, set, title? }] }`, `name` being the full `prefix:name` (`aws:lambda`), `set` its prefix, `title` what an official icon shows (`AWS Lambda`); an official alias is listed once, as its icon |
 | `GET /api/icons/sets` | | `{ sets: [{ prefix, name, total, license, description, version?, official? }] }` |
-| `GET /api/icons/:prefix/:name` | | `{ body, width, height }` (cached, immutable); 404 with `suggestions` |
+| `GET /api/icons/:prefix/:name` | | `{ body, width, height, dark? }` (cached, immutable), `dark` being the icon's variant for dark backgrounds where the set has one (`aws:user` → `aws:user-dark`'s `{ body, width, height }`); 404 with `suggestions` |
 | `GET /api/events` | | Server-Sent Events: `change` `{ name, version, author }`, `delete` `{ name }`, `rename` `{ from, to }` |
 | `GET /api/info` | | `{ app: "diagrammar", version, dir, mcpUrl, editorUrl, launch: { command, args } }`; `launch` starts this same Diagrammar (`npx -y diagrammar`, or `node <checkout>/packages/cli/dist/cli.js` from a source checkout), for agent configs |
 | `POST /mcp` | | MCP Streamable HTTP endpoint (stateless: no session id) |

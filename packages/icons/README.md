@@ -25,7 +25,7 @@ Kebab-case, without vendor prefixes, plus aliases for the official and the usual
   `aws:s3` (`aws:simple-storage-service`), `aws:ec2`, `aws:rds`, `aws:elb`, `aws:sqs`, `aws:sns`, `aws:eks`…
   Resources are `<service>-<resource>`: `aws:s3-bucket`, `aws:lambda-function`, `aws:vpc-nat-gateway`,
   `aws:alb`. General resource glyphs keep their names (`aws:users`, `aws:client`, `aws:mobile-client`,
-  `aws:internet`), with a `-dark` variant for dark backgrounds. Group icons are `aws:group-*`: `group-cloud`,
+  `aws:internet`), with a `-dark` variant for dark backgrounds, which Diagrammar draws by itself in a dark theme (`aws:user` → `aws:user-dark`). Group icons are `aws:group-*`: `group-cloud`,
   `group-cloud-logo`, `group-region`, `group-account`, `group-vpc`, `group-public-subnet`, `group-private-subnet`,
   `group-auto-scaling`, `group-corporate-data-center`, `group-ec2-instance-contents`, `group-server-contents`,
   `group-spot-fleet`, `group-iot-greengrass-deployment` (AWS has no availability-zone icon: it draws AZs as a

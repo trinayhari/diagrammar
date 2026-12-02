@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { OfficialIconSource } from '../src/lib/backend/icons';
+import { ApiIconSource, OfficialIconSource } from '../src/lib/backend/icons';
+import { IconCache, LayoutEngine, svgFor } from '../src/lib/engine';
 import type { IconSource } from '../src/lib/backend/types';
 
 const dir = new URL('../node_modules/@diagrammar/icons/sets/', import.meta.url);
@@ -37,6 +38,16 @@ describe('OfficialIconSource (browser-only mode)', () => {
     expect((await source.load(['gcp:pub-sub']))['gcp:pub-sub']).toEqual((await source.load(['gcp:category-data-analytics']))['gcp:category-data-analytics']);
   });
 
+  it("brings AWS's dark-background variants along, without asking for ones that don't exist", async () => {
+    const { source, fetched } = setup();
+    const r = await source.load(['aws:user', 'logos:aws-client', 'aws:lambda']);
+    expect(r['aws:user-dark']).toEqual((await source.load(['aws:user-dark']))['aws:user-dark']);
+    expect(r['aws:user-dark']!.body).not.toBe(r['aws:user']!.body);
+    expect(r['logos:aws-client-dark']).toEqual((await source.load(['aws:client-dark']))['aws:client-dark']);
+    expect(r).not.toHaveProperty('aws:lambda-dark');
+    expect(fetched).toEqual(['/aws.json']);
+  });
+
   it('draws logos:aws-* as the official AWS icons', async () => {
     const { source, asked } = setup();
     const r = await source.load(['logos:aws-lambda', 'logos:aws-not-a-service']);
@@ -54,5 +65,23 @@ describe('OfficialIconSource (browser-only mode)', () => {
     const redis = await source.search('redis', 8);
     expect(redis).not.toContain('logos:aws-lambda');
     expect(redis).toContain('logos:redis');
+  });
+});
+
+describe('dark-background variants in the editor', () => {
+  it('keeps the variant the server sends with an icon, and a dark theme draws it', async () => {
+    const fetchFn = (async (url: string) =>
+      url.endsWith('/aws/user')
+        ? Response.json({ body: '<path d="light"/>', width: 48, height: 48, dark: { body: '<path d="dark"/>', width: 48, height: 48 } })
+        : Response.json({ body: '<path d="other"/>', width: 48, height: 48 })) as typeof fetch;
+    const source = new ApiIconSource('', fetchFn);
+    const icons = new IconCache((names) => source.load(names));
+    const v = await new LayoutEngine(false).view('u: User [icon: aws:user]\nf: Fn [icon: aws:lambda]\n');
+    await icons.ensure(icons.needed(v.diagram));
+    expect(icons.needed(v.diagram)).toEqual([]);
+    expect(icons.has('aws:lambda-dark')).toBe(false); // never asked for
+    expect(svgFor(v, icons, { theme: 'dark' })).toContain('d="dark"');
+    expect(svgFor(v, icons, { theme: 'dark' })).not.toContain('d="light"');
+    expect(svgFor(v, icons, { theme: 'default' })).toContain('d="light"');
   });
 });

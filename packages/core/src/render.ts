@@ -168,7 +168,7 @@ function renderGroup(g: DiagramGroup, box: Box, t: Theme, depth: number, opts: R
   return (
     `<g data-fd-kind="group" data-fd-id="${esc(g.id)}">` +
     `<rect x="${r(box.x)}" y="${r(box.y)}" width="${r(box.w)}" height="${r(box.h)}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="1.25"${pal || g.stroke ? '' : ' stroke-dasharray="6 4"'}/>` +
-    (g.icon ? iconSvg(g.icon, box.x + 9, box.y + 20 - GROUP_ICON / 2, GROUP_ICON, opts, g.id, stroke) : '') +
+    (g.icon ? iconSvg(g.icon, box.x + 9, box.y + 20 - GROUP_ICON / 2, GROUP_ICON, opts, g.id, stroke, t) : '') +
     `<text x="${r(box.x + (g.icon ? 9 + GROUP_ICON + 7 : 14))}" y="${r(box.y + 20)}" font-size="13" font-weight="600" fill="${textColor}" dominant-baseline="middle">${esc(g.label)}</text>` +
     `</g>`
   );
@@ -352,8 +352,21 @@ function prefixIds(body: string, prefix: string): string {
   return out;
 }
 
-function iconSvg(name: string, x: number, y: number, size: number, opts: RenderOptions, nodeId: string, color: string): string {
-  const data = opts.icons?.(name);
+/**
+ * The vendor's variant of an icon for dark backgrounds, where a set has them: AWS draws its general glyphs
+ * (aws:user, aws:client, aws:internet...) and some group icons in Squid Ink (#232F3E), nearly invisible on a dark
+ * theme, and ships `<name>-dark` versions in white. `logos:aws-*` names draw as AWS's icons, so they get them too.
+ * Undefined when the name can't have one; whether it exists is the icon resolver's to say.
+ */
+export function darkIconVariant(name: string): string | undefined {
+  const n = name.trim().toLowerCase();
+  if (n.endsWith('-dark') || !/^(aws:|logos:aws-)[a-z0-9-]+$/.test(n)) return undefined;
+  return `${n}-dark`;
+}
+
+function iconSvg(name: string, x: number, y: number, size: number, opts: RenderOptions, nodeId: string, color: string, t: Theme): string {
+  const dark = t.dark ? darkIconVariant(name) : undefined;
+  const data = (dark && opts.icons?.(dark)) || opts.icons?.(name);
   if (!data) {
     opts.onMissingIcon?.(name, nodeId);
     return (
@@ -386,7 +399,7 @@ function renderNode(n: DiagramNode, box: Box, t: Theme, opts: RenderOptions): st
   s += `<rect width="${w}" height="${h}" fill="transparent" data-fd-hit="1"/>`;
   if (n.shape === 'icon') {
     const ix = (w - ICON_SIZE) / 2;
-    s += iconSvg(n.icon ?? '', ix, 0, ICON_SIZE, opts, n.id, c.stroke === t.nodeStroke ? t.text : c.stroke);
+    s += iconSvg(n.icon ?? '', ix, 0, ICON_SIZE, opts, n.id, c.stroke === t.nodeStroke ? t.text : c.stroke, t);
     if (lines.length) s += textLines(lines, w / 2, ICON_SIZE + 8 + (lines.length * LINE_HEIGHT) / 2, c.text);
   } else if (n.shape === 'person') {
     const cx = w / 2;
@@ -410,7 +423,7 @@ function renderNode(n: DiagramNode, box: Box, t: Theme, opts: RenderOptions): st
       const tw = Math.max(...lines.map((l) => textWidth(l, FONT_SIZE)), 0);
       const total = INLINE_ICON + INLINE_ICON_GAP + tw;
       const x0 = Math.max(8, cx - total / 2);
-      s += iconSvg(n.icon, x0, cy - INLINE_ICON / 2, INLINE_ICON, opts, n.id, c.stroke === t.nodeStroke ? t.text : c.stroke);
+      s += iconSvg(n.icon, x0, cy - INLINE_ICON / 2, INLINE_ICON, opts, n.id, c.stroke === t.nodeStroke ? t.text : c.stroke, t);
       s += textLines(lines, x0 + INLINE_ICON + INLINE_ICON_GAP, cy, c.text, weight, FONT_SIZE, 'start');
     } else s += textLines(lines, cx, cy, c.text, weight);
   }
