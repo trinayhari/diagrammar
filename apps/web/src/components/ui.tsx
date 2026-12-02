@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { Sparkles, X } from 'lucide-react';
 
 export function cx(...c: Array<string | false | null | undefined>) {
   return c.filter(Boolean).join(' ');
@@ -14,13 +14,15 @@ export function IconButton(props: {
   disabled?: boolean;
   children: ReactNode;
   className?: string;
-  size?: 'sm' | 'md';
+  size?: 'xs' | 'sm' | 'md';
+  /** Tooltip text when it should differ from the label. */
+  tip?: string;
 }) {
-  const tip = props.shortcut ? `${props.label} (${props.shortcut})` : props.label;
+  const tip = props.tip ?? (props.shortcut ? `${props.label} (${props.shortcut})` : props.label);
   return (
     <button
       type="button"
-      className={cx('icon-btn', props.size === 'sm' && 'sm', props.active && 'active', props.className)}
+      className={cx('icon-btn', props.size && props.size !== 'md' && props.size, props.active && 'active', props.className)}
       aria-label={props.label}
       data-tip={tip}
       aria-pressed={props.active}
@@ -60,24 +62,60 @@ export function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="kbd">{children}</kbd>;
 }
 
-export function Segmented<T extends string>(props: { value: T; options: Array<{ value: T; label: string; icon?: ReactNode }>; onChange: (v: T) => void; label: string }) {
+/** A segmented control (radio group): icon + label items, the chosen one raised. */
+/**
+ * A radio group's keys (WAI-ARIA): one Tab stop (the checked radio), arrows move and choose, Home/End jump.
+ * Call from the group's onKeyDown; it focuses the newly checked radio.
+ */
+export function radioGroupKeys<T>(e: React.KeyboardEvent<HTMLElement>, values: T[], value: T, onChange: (v: T) => void) {
+  const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+  const i = values.indexOf(value);
+  let next = -1;
+  if (step) next = ((i < 0 ? 0 : i + step) + values.length) % values.length;
+  else if (e.key === 'Home') next = 0;
+  else if (e.key === 'End') next = values.length - 1;
+  if (next < 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  onChange(values[next]);
+  const radios = e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]');
+  radios[next]?.focus();
+}
+
+export function Segmented<T extends string>(props: {
+  value: T;
+  options: Array<{ value: T; label: string; icon?: ReactNode; tip?: string }>;
+  onChange: (v: T) => void;
+  label: string;
+  className?: string;
+}) {
   return (
-    <div className="segmented" role="radiogroup" aria-label={props.label}>
+    <div className={cx('segmented', props.className)} role="radiogroup" aria-label={props.label} onKeyDown={(e) => radioGroupKeys(e, props.options.map((o) => o.value), props.value, props.onChange)}>
       {props.options.map((o) => (
         <button
           key={o.value}
           type="button"
           role="radio"
           aria-checked={props.value === o.value}
-          aria-label={o.label}
-          data-tip={o.label}
+          tabIndex={props.value === o.value || !props.options.some((x) => x.value === props.value) ? 0 : -1}
+          data-tip={o.tip}
           className={cx(props.value === o.value && 'on')}
           onClick={() => props.onChange(o.value)}
         >
-          {o.icon ?? o.label}
+          {o.icon}
+          <span>{o.label}</span>
         </button>
       ))}
     </div>
+  );
+}
+
+/** A person's avatar (initials) or an agent's (violet, sparkles). */
+export function Avatar(props: { agent?: boolean; initials?: string; title?: string; size?: 'sm' | 'md' }) {
+  return (
+    <span className={cx('avatar', props.agent && 'agent', props.size === 'sm' && 'sm')} title={props.title} aria-label={props.title} role={props.title ? 'img' : undefined}>
+      {props.agent ? <Sparkles size={props.size === 'sm' ? 11 : 12} strokeWidth={2} /> : props.initials}
+    </span>
   );
 }
 
@@ -211,8 +249,8 @@ export function Dialog(props: { title: ReactNode; onClose: () => void; children:
               </p>
             )}
           </div>
-          <IconButton label="Close" onClick={props.onClose} size="sm">
-            <X size={16} />
+          <IconButton label="Close" onClick={props.onClose}>
+            <X size={16} strokeWidth={1.75} />
           </IconButton>
         </div>
         <div className="dialog-body">{props.children}</div>

@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
+import { userInfo } from 'node:os';
 import { basename, extname, join, normalize, resolve, sep } from 'node:path';
 import { createAdaptorServer } from '@hono/node-server';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
@@ -9,6 +10,7 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
+import { AgentActivity } from './activity.js';
 import { ConflictError, DiagrammarError, NotFoundError } from './errors.js';
 import { defaultIcons, type IconRegistry } from './icons.js';
 import { IMPORT_FORMATS, IMPORT_LIMITS, convertImport, isEmptyImport, parseImportFormat } from './importing.js';
@@ -37,6 +39,8 @@ export interface AppOptions {
   allowedHosts?: string[];
   /** SSE keep-alive interval (default 15 s). */
   keepAliveMs?: number;
+  /** Agent presence shown in the editor; `diagrammar mcp` passes the one its stdio server records into. */
+  activity?: AgentActivity;
 }
 
 export const STARTER_SOURCE = `title "Untitled"
@@ -51,6 +55,15 @@ start -> step
 export const API_BODY_MAX = 2 * 1024 * 1024;
 /** Largest body for POST /api/import and /mcp: 5 MB of source, JSON-escaped. */
 export const IMPORT_BODY_MAX = 2 * IMPORT_LIMITS.maxFileBytes + 64 * 1024;
+
+/** The OS account name, for the editor's avatar initials (like `dir`, visible to whoever may reach the API). */
+function osUser(): string | undefined {
+  try {
+    return userInfo().username || undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
@@ -90,6 +103,7 @@ export function createApp(opts: AppOptions): Hono {
   const { store } = opts;
   const icons = opts.icons ?? defaultIcons();
   const allowed = opts.allowedHosts ?? [];
+  const activity = opts.activity ?? new AgentActivity();
   const app = new Hono();
 
   const baseUrlFor = (c: Context) => {
@@ -166,7 +180,16 @@ export function createApp(opts: AppOptions): Hono {
   // --- info ------------------------------------------------------------------
   app.get('/api/info', (c) => {
     const base = baseUrlFor(c);
-    return c.json({ app: 'diagrammar', version: packageVersion(), dir: store.dir, mcpUrl: `${base}/mcp`, editorUrl: base, launch: launchCommand() });
+    return c.json({ app: 'diagrammar', version: packageVersion(), dir: store.dir, mcpUrl: `${base}/mcp`, editorUrl: base, launch: launchCommand(), user: osUser(), agents: activity.list() });
+  });
+
+  // A `diagrammar mcp` process that reuses this editor reports its agent's activity here (presence only).
+  app.post('/api/agent-activity', async (c) => {
+    const body = await json<{ client?: unknown; tool?: unknown; args?: unknown }>(c);
+    const client = typeof body.client === 'string' ? body.client : undefined;
+    if (typeof body.tool === 'string') activity.toolCall(body.tool.slice(0, 80), body.args, { client, transport: 'stdio' });
+    else activity.hello(client, 'stdio');
+    return c.json({ agents: activity.list() });
   });
 
   // --- diagrams ----------------------------------------------------------------
@@ -358,9 +381,11 @@ export function createApp(opts: AppOptions): Hono {
       const onChange = push('change') as (e: ChangeEvent) => void;
       const onDelete = push('delete');
       const onRename = push('rename');
+      const onAgents = (agents: unknown) => push('agent')({ agents });
       store.on('change', onChange);
       store.on('delete', onDelete);
       store.on('rename', onRename);
+      activity.on('update', onAgents);
       stream.onAbort(() => {
         open = false;
         wake?.();
@@ -386,6 +411,7 @@ export function createApp(opts: AppOptions): Hono {
         store.off('change', onChange);
         store.off('delete', onDelete);
         store.off('rename', onRename);
+        activity.off('update', onAgents);
       }
     }),
   );
@@ -403,7 +429,17 @@ export function createApp(opts: AppOptions): Hono {
     }
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     const base = baseUrlFor(c);
-    const server = createMcpServer(store, { editorUrl: base, icons, cwd: opts.cwd, allowRead: opts.allowRead, allowWrite: opts.allowWrite });
+    // Stateless HTTP: only the initialize request names the client, so note it here for agent presence.
+    try {
+      const msg = JSON.parse(await c.req.raw.clone().text()) as unknown;
+      for (const m of Array.isArray(msg) ? msg : [msg]) {
+        const init = m as { method?: unknown; params?: { clientInfo?: { name?: unknown } } };
+        if (init?.method === 'initialize') activity.hello(typeof init.params?.clientInfo?.name === 'string' ? init.params.clientInfo.name : undefined, 'http');
+      }
+    } catch {
+      // not JSON: the transport answers with the error
+    }
+    const server = createMcpServer(store, { editorUrl: base, icons, cwd: opts.cwd, allowRead: opts.allowRead, allowWrite: opts.allowWrite, activity, transport: 'http' });
     try {
       await server.connect(transport);
       return await transport.handleRequest(c.req.raw);

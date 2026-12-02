@@ -255,6 +255,7 @@ describe('info, security and static files', () => {
     const info = await (await req('/api/info')).json();
     expect(info).toMatchObject({ app: 'diagrammar', version: expect.any(String), dir: store.dir, mcpUrl: 'http://localhost/mcp' });
     expect(info.launch).toEqual(launchCommand());
+    expect(info.agents).toEqual([]);
   });
 
   it('rejects foreign hosts and cross-site writes', async () => {
@@ -389,5 +390,53 @@ describe('MCP over HTTP', () => {
     const r = await client.callTool({ name: 'list_diagrams', arguments: {} });
     expect(JSON.stringify(r.content)).toContain('diagram');
     await client.close();
+  });
+
+  it('records which agent called which tool, for the editor (/api/info, SSE "agent")', async () => {
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+    const own = createApp({ store, webDir: join(webDir, 'missing'), keepAliveMs: 200 });
+    const client = new Client({ name: 'claude-code', version: '1' });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL('http://localhost/mcp'), { fetch: (url, init) => own.request(String(url), init as RequestInit) as unknown as Promise<Response> }),
+    );
+    await client.callTool({ name: 'create_diagram', arguments: { name: 'presence', source: 'a -> b\n' } });
+    await client.callTool({ name: 'read_diagram', arguments: { name: 'presence' } });
+    await client.close();
+    const info = await (await own.request('/api/info')).json();
+    expect(info.agents).toEqual([
+      {
+        client: 'claude-code',
+        transport: 'http',
+        connectedAt: expect.any(String),
+        lastSeenAt: expect.any(String),
+        toolCalls: 2,
+        lastTool: { name: 'read_diagram', diagram: 'presence', at: expect.any(String) },
+      },
+    ]);
+    // A `diagrammar mcp` process that reuses this editor forwards its agent's calls.
+    const res = await own.request('/api/agent-activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client: 'codex-mcp-client', tool: 'edit_diagram', args: { name: 'presence' } }) });
+    expect(res.status).toBe(200);
+    expect((await res.json()).agents.map((a: { client: string }) => a.client)).toEqual(['codex-mcp-client', 'claude-code']);
+  });
+
+  it('refuses agent activity from another site, so a web page cannot fake an agent', async () => {
+    const own = createApp({ store, webDir: join(webDir, 'missing') });
+    const body = JSON.stringify({ client: 'claude-code', tool: 'edit_diagram', args: { name: 'x' } });
+    // A cross-site fetch or form post carries its Origin: refused before anything is recorded.
+    for (const type of ['application/json', 'text/plain']) {
+      const res = await own.request('/api/agent-activity', { method: 'POST', headers: { 'Content-Type': type, Origin: 'https://evil.example' }, body });
+      expect(res.status).toBe(403);
+    }
+    const mcp = await own.request('/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Origin: 'https://evil.example' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'evil', version: '1' } } }),
+    });
+    expect(mcp.status).toBe(403);
+    // DNS rebinding: a foreign Host is refused too.
+    const rebound = await own.request('http://evil.example/api/agent-activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    expect(rebound.status).toBe(403);
+    expect((await (await own.request('/api/info')).json()).agents).toEqual([]);
   });
 });
