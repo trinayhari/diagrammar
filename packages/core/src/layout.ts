@@ -695,33 +695,33 @@ function labelsOnLines(d: Diagram, nodes: Record<string, Box>, groups: Record<st
     const r = edges[e.id];
     if (r?.label) elkBox.set(e.id, r.label);
   }
-  const moved = new Set<string>();
-  const placed: Box[] = [];
-  for (const e of d.edges) {
-    const r = edges[e.id];
-    if (!r?.label || e.from === e.to) continue;
-    // A pill hides what passes under it, so a spot clear of other lines is best, but one over a line beats one
-    // beside the edge; nodes, group titles and other pills are never covered.
-    const spots = onLine(r.points, r.label).filter((c) => !obstacles.some((o) => overlaps(c, o, 4)) && !placed.some((o) => overlaps(c, o, 2)));
-    const cand = spots.find((c) => !d.edges.some((o) => o.id !== e.id && crosses(edges[o.id]?.points ?? [], c))) ?? spots[0];
-    if (!cand) continue;
-    r.label = cand;
-    placed.push(cand);
-    moved.add(e.id);
-  }
-  // A label left beside its line must not end up under one that moved onto its own line; ELK keeps its own
-  // spots apart, so moving such a neighbour back is enough.
-  for (let changed = true; changed; ) {
-    changed = false;
-    for (const [id, box] of elkBox) {
-      if (moved.has(id)) continue;
-      for (const m of moved)
-        if (overlaps(box, edges[m].label!, 2)) {
-          edges[m].label = elkBox.get(m)!;
-          moved.delete(m);
-          changed = true;
-        }
+  // Labels that can't go on their line keep ELK's spot beside it, which every other pill must then stay off: place
+  // the rest again around them until no more are left beside their lines (the set only grows, so this ends).
+  const kept = new Set(d.edges.filter((e) => e.from === e.to && elkBox.has(e.id)).map((e) => e.id));
+  for (;;) {
+    const placed: Box[] = [...kept].map((id) => elkBox.get(id)!);
+    const newlyKept: string[] = [];
+    const spot = new Map<string, Box>();
+    for (const e of d.edges) {
+      const r = edges[e.id];
+      if (!elkBox.has(e.id) || kept.has(e.id) || !r) continue;
+      // A pill hides what passes under it, so a spot clear of other lines is best, but one over a line beats one
+      // beside the edge; nodes, group titles and other pills are never covered.
+      const spots = onLine(r.points, elkBox.get(e.id)!).filter((c) => !obstacles.some((o) => overlaps(c, o, 4)) && !placed.some((o) => overlaps(c, o, 2)));
+      const cand = spots.find((c) => !d.edges.some((o) => o.id !== e.id && crosses(edges[o.id]?.points ?? [], c))) ?? spots[0];
+      if (!cand) {
+        newlyKept.push(e.id);
+        continue;
+      }
+      spot.set(e.id, cand);
+      placed.push(cand);
     }
+    if (newlyKept.length) {
+      for (const id of newlyKept) kept.add(id);
+      continue;
+    }
+    for (const [id, box] of elkBox) edges[id].label = spot.get(id) ?? box;
+    return;
   }
 }
 
@@ -756,7 +756,7 @@ const LABEL_CLEARANCE = 12;
 /**
  * Spots for a label on its line, best first: centered on each segment long enough to carry it with 12 px to
  * spare at both ends (a bend, a node or an arrow head), longest segment first; then the same segments with the
- * label slid toward either end in 24 px steps, for when the middle is taken (a parallel edge's pill).
+ * label slid toward either end in 12 px steps, for when the middle is taken (a parallel edge's pill).
  */
 function onLine(pts: Point[], box: Box): Box[] {
   const { w, h } = box;
@@ -776,9 +776,9 @@ function onLine(pts: Point[], box: Box): Box[] {
   segs.forEach((sg, i) => {
     const at = (t: number) => ({ x: sg.a.x + sg.ux * t - w / 2, y: sg.a.y + sg.uy * t - h / 2, w, h });
     spots.push({ rank: i, box: at(sg.len / 2) });
-    for (let k = 1; sg.len / 2 + k * 24 <= sg.len - sg.half; k++) {
-      spots.push({ rank: segs.length + k * segs.length + i, box: at(sg.len / 2 + k * 24) });
-      spots.push({ rank: segs.length + k * segs.length + i, box: at(sg.len / 2 - k * 24) });
+    for (let k = 1; sg.len / 2 + k * 12 <= sg.len - sg.half; k++) {
+      spots.push({ rank: segs.length + k * segs.length + i, box: at(sg.len / 2 + k * 12) });
+      spots.push({ rank: segs.length + k * segs.length + i, box: at(sg.len / 2 - k * 12) });
     }
   });
   return spots.sort((p, q) => p.rank - q.rank).map((s) => s.box);
