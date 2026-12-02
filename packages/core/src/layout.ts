@@ -146,7 +146,7 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
         layoutOptions: {
           'elk.padding': `[top=${GROUP_PAD.top},left=${GROUP_PAD.side},bottom=${GROUP_PAD.bottom},right=${GROUP_PAD.side}]`,
           'elk.nodeSize.constraints': 'MINIMUM_SIZE',
-          'elk.nodeSize.minimum': `(${Math.max(120, textWidth(g.label, 13, true) + 40)},60)`,
+          'elk.nodeSize.minimum': `(${Math.max(120, groupTitleWidth(g) + 26)},60)`,
         },
         children: build(g.id),
       }));
@@ -526,6 +526,11 @@ export function applyPinned(d: Diagram, layout: Layout, extra: Record<string, Po
   return layout;
 }
 
+/** Width of a group's title from its left edge: the header icon (22 px and gaps, see render.ts) and the label. */
+function groupTitleWidth(g: { label: string; icon?: string }): number {
+  return (g.icon ? 38 : 14) + textWidth(g.label, 13, true);
+}
+
 /** The margin ELK leaves around the drawing (the root graph's elk.padding). */
 const ROOT_MARGIN = 12;
 
@@ -577,7 +582,7 @@ const overlaps = (a: Box, b: Box, m = 0) => a.x < b.x + b.w + m && b.x < a.x + a
 function labelsOnLines(d: Diagram, nodes: Record<string, Box>, groups: Record<string, Box>, edges: Record<string, EdgeRoute>) {
   const obstacles: Box[] = [
     ...Object.values(nodes),
-    ...d.groups.filter((g) => groups[g.id]).map((g) => ({ x: groups[g.id].x, y: groups[g.id].y, w: textWidth(g.label, 13, true) + 28, h: 32 })),
+    ...d.groups.filter((g) => groups[g.id]).map((g) => ({ x: groups[g.id].x, y: groups[g.id].y, w: groupTitleWidth(g) + 14, h: 32 })),
   ];
   const elkBox = new Map<string, Box>();
   for (const e of d.edges) {

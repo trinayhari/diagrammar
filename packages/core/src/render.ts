@@ -131,7 +131,7 @@ export function renderSvg(d: Diagram, layout: Layout, opts: RenderOptions = {}):
   out.push('<g class="fd-groups">');
   for (const g of [...d.groups].sort((a, c) => depth(a) - depth(c))) {
     const box = layout.groups[g.id];
-    if (box) out.push(renderGroup(g, box, theme, depth(g)));
+    if (box) out.push(renderGroup(g, box, theme, depth(g), opts));
   }
   out.push('</g>');
 
@@ -156,7 +156,10 @@ function measureTitle(t: string) {
   return textWidth(t, 20, true);
 }
 
-function renderGroup(g: DiagramGroup, box: Box, t: Theme, depth: number): string {
+/** A group's header icon (`[icon: aws:group-vpc]`): drawn at the header's left, the label after it. */
+export const GROUP_ICON = 22;
+
+function renderGroup(g: DiagramGroup, box: Box, t: Theme, depth: number, opts: RenderOptions): string {
   const pal = paletteEntry(g.color);
   const stroke = cssColor(g.stroke ?? (pal ? undefined : g.color), pal ? pal.accent : t.groupStroke);
   let fill = g.fill ? cssColor(g.fill, t.groupFill) : pal ? (t.dark ? pal.dark + '55' : pal.light) : depth % 2 ? (t.dark ? '#0f172a' : '#ffffff') : t.groupFill;
@@ -165,7 +168,8 @@ function renderGroup(g: DiagramGroup, box: Box, t: Theme, depth: number): string
   return (
     `<g data-fd-kind="group" data-fd-id="${esc(g.id)}">` +
     `<rect x="${r(box.x)}" y="${r(box.y)}" width="${r(box.w)}" height="${r(box.h)}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="1.25"${pal || g.stroke ? '' : ' stroke-dasharray="6 4"'}/>` +
-    `<text x="${r(box.x + 14)}" y="${r(box.y + 20)}" font-size="13" font-weight="600" fill="${textColor}" dominant-baseline="middle">${esc(g.label)}</text>` +
+    (g.icon ? iconSvg(g.icon, box.x + 9, box.y + 20 - GROUP_ICON / 2, GROUP_ICON, opts, g.id, stroke) : '') +
+    `<text x="${r(box.x + (g.icon ? 9 + GROUP_ICON + 7 : 14))}" y="${r(box.y + 20)}" font-size="13" font-weight="600" fill="${textColor}" dominant-baseline="middle">${esc(g.label)}</text>` +
     `</g>`
   );
 }

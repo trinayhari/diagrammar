@@ -467,7 +467,7 @@ function directiveHint(name: string) {
 
 const NODE_ATTRS = ['shape', 'icon', 'color', 'fill', 'stroke', 'text', 'width', 'height', 'link', 'note'];
 const EDGE_ATTRS = ['style', 'color', 'thickness', 'arrow', 'start'];
-const GROUP_ATTRS = ['color', 'fill', 'stroke'];
+const GROUP_ATTRS = ['color', 'fill', 'stroke', 'icon'];
 const ARROW_HEADS: ArrowHead[] = ['none', 'arrow', 'open', 'diamond', 'circle'];
 export const THEMES = ['default', 'dark', 'mono', 'sketch'];
 
@@ -556,6 +556,7 @@ export function parse(source: string): ParseResult {
         color: s.attrs.color,
         fill: s.attrs.fill,
         stroke: s.attrs.stroke,
+        ...(s.attrs.icon ? { icon: s.attrs.icon } : {}),
         line: s.line,
         attrs: s.attrs,
       });
