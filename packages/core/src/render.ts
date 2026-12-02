@@ -395,7 +395,9 @@ function iconFigure(n: DiagramNode, x: number, y: number, c: ReturnType<typeof n
   const stroke = c.colored ? c.stroke : t.brandTileStroke;
   return (
     `<rect x="${r(x + 0.5)}" y="${r(y + 0.5)}" width="${S - 1}" height="${S - 1}" rx="${TILE_RADIUS}" fill="${fill}" stroke="${stroke}" stroke-width="1"/>` +
-    iconSvg(name, x + 10, y + 10, 28, opts, n.id, c.colored ? c.stroke : t.text, t)
+    // One-color logos (simple-icons:) take the glyph color: on the brand tile, which stays white in the dark, that
+    // has to be a dark ink, not the theme's light text.
+    iconSvg(name, x + 10, y + 10, 28, opts, n.id, c.colored ? c.stroke : t.brandGlyph, t)
   );
 }
 

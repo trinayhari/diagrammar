@@ -31,6 +31,8 @@ export interface Theme {
   /** Tile behind brand logos (logos:, simple-icons:, devicon:). */
   brandTileFill: string;
   brandTileStroke: string;
+  /** Color of one-color logos on the brand tile. */
+  brandGlyph: string;
   /** A person's figure. */
   person: string;
   noteFill: string;
@@ -65,6 +67,7 @@ export const THEME_DEFS: Record<string, Theme> = {
     tileGlyph: '#3a3d44',
     brandTileFill: '#ffffff',
     brandTileStroke: '#e6e7eb',
+    brandGlyph: '#1c1d21',
     person: '#4b4f58',
     noteFill: '#fffbeb',
     noteStroke: '#e3c766',
@@ -94,6 +97,7 @@ export const THEME_DEFS: Record<string, Theme> = {
     // Logos are drawn for white backgrounds (and some are black), so their tile stays white in the dark.
     brandTileFill: '#ffffff',
     brandTileStroke: '#2c2e33',
+    brandGlyph: '#1c1d21',
     person: '#a9acb4',
     noteFill: '#2b2610',
     noteStroke: '#6e5f24',
@@ -122,6 +126,7 @@ export const THEME_DEFS: Record<string, Theme> = {
     tileGlyph: '#000000',
     brandTileFill: '#ffffff',
     brandTileStroke: '#000000',
+    brandGlyph: '#000000',
     person: '#000000',
     noteFill: '#ffffff',
     noteStroke: '#000000',
@@ -150,6 +155,7 @@ export const THEME_DEFS: Record<string, Theme> = {
     tileGlyph: '#292524',
     brandTileFill: '#fffdf7',
     brandTileStroke: '#a8a29e',
+    brandGlyph: '#292524',
     person: '#292524',
     noteFill: '#fef3c7',
     noteStroke: '#a8a29e',

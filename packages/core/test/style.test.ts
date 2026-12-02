@@ -157,6 +157,13 @@ describe('icon nodes', () => {
     expect(of('d')).toMatch(/width="40" height="40"/); // Azure at 40, as Microsoft's guide shows it
   });
 
+  it('draws one-color logos in a dark ink on their white tile, in the dark theme too', async () => {
+    const { svg } = await render('theme dark\np: PagerDuty [icon: simple-icons:pagerduty]', { icons });
+    const of = svg.slice(svg.indexOf('data-fd-id="p"'));
+    expect(of).toContain('rx="10" fill="#ffffff"');
+    expect(of).toMatch(/width="28" height="28" viewBox="0 0 24 24" color="#1c1d21"/);
+  });
+
   it('draws inline AWS icons clipped to a radius of 4 and glyphs on a 20 px tile', async () => {
     const { svg } = await render('a: orders-api [shape: rounded, icon: aws:fargate]\nb: Cache [shape: rounded, icon: lucide:database]', { icons });
     expect(svg).toMatch(/<clipPath id="fdc\d+"><rect [^>]*width="20" height="20" rx="4"\/>/);
