@@ -30,6 +30,13 @@ describe('LayoutEngine', () => {
 });
 
 describe('IconCache', () => {
+  it("asks for a group kind's corner icon too", () => {
+    const icons = new IconCache(async () => ({}));
+    const d = parse('group aws "AWS" [kind: aws-cloud] {\n  group v "VPC" [kind: vpc] {\n    a\n  }\n}\n').diagram;
+    const names = icons.needed(d);
+    expect(names.length).toBe(2);
+    expect(names.every((n) => n.startsWith('aws:'))).toBe(true);
+  });
   it('loads each icon once and reports unknown icons as diagnostics', async () => {
     let calls = 0;
     const icons = new IconCache(async (names) => {

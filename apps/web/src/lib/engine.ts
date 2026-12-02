@@ -3,7 +3,7 @@
  * ELK runs without pinned positions and the result is cached by the diagram's layout-relevant structure,
  * so dragging, recoloring and re-pinning never re-run ELK — `applyPinned` re-routes the affected edges.
  */
-import { applyPinned, layoutDiagram, parse, renderSvg, type Box, type Diagnostic, type Diagram, type IconData, type Layout, type ParseResult, type Point } from '@diagrammar/core';
+import { applyPinned, groupHeader, layoutDiagram, parse, renderSvg, type Box, type Diagnostic, type Diagram, type IconData, type Layout, type ParseResult, type Point } from '@diagrammar/core';
 
 /**
  * parse() with a small cache keyed by the source. One keystroke used to parse the same source up to three
@@ -197,7 +197,13 @@ export class IconCache {
   /** Names in the diagram that still need fetching. */
   needed(d: Diagram): string[] {
     const out = new Set<string>();
-    for (const n of [...d.nodes, ...d.groups]) if (n.icon && !this.data.has(n.icon) && /^[a-z0-9-]+:[a-z0-9-]+$/i.test(n.icon)) out.add(n.icon);
+    const ok = (name: string | undefined): name is string => !!name && !this.data.has(name) && /^[a-z0-9-]+:[a-z0-9-]+$/i.test(name);
+    for (const n of [...d.nodes, ...d.groups]) if (ok(n.icon)) out.add(n.icon);
+    // A group kind's corner icon (aws-cloud's logo, a VPC's tile, a subnet's lock) comes from its kind, not an attribute.
+    for (const g of d.groups) {
+      const name = groupHeader(g).icon?.name;
+      if (ok(name)) out.add(name);
+    }
     return [...out];
   }
 
