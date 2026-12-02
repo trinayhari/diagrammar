@@ -1,0 +1,21 @@
+name: Bug report
+description: Something renders wrong, an import fails, or the editor or MCP server misbehaves
+labels: [bug]
+body:
+  - type: textarea
+    id: source
+    attributes:
+      label: Diagram source
+      description: The smallest `.dg` source (or import file) that shows the problem.
+      render: text
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and how you run it
+      placeholder: "main @ abc123, `diagrammar mcp` from Claude Code, macOS 15"
