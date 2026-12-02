@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Diagrammar: Overleaf for diagrams</title>
+    <title>Diagrammar: diagrams as code, drawn live</title>
     <meta
       name="description"
-      content="A small text language for architecture diagrams, a live editor where you type or drag, and an MCP server so your AI agent edits the same diagrams with you. Open source, MIT, runs locally."
+      content="Like Overleaf, for architecture diagrams: a small text language, a live editor where you type or drag, and an MCP server so your AI agent edits the same diagrams with you. Open source, MIT, runs locally."
     />
     <link rel="canonical" href="%SITE_URL%" />
     <meta name="theme-color" content="#FAFAFA" />
@@ -14,23 +14,23 @@
 
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Diagrammar" />
-    <meta property="og:title" content="Diagrammar: Overleaf for diagrams" />
+    <meta property="og:title" content="Diagrammar: diagrams as code, drawn live" />
     <meta
       property="og:description"
       content="Architecture diagrams as a short text file, a live editor where you type or drag, and an MCP server so your AI agent draws with you."
     />
     <meta property="og:url" content="%SITE_URL%" />
-    <meta property="og:image" content="%SITE_URL%og.png" />
+    <meta property="og:image" content="%SITE_URL%og.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Diagrammar: Overleaf for diagrams, with a glossy render of nodes joined by routed connectors" />
+    <meta property="og:image:alt" content="Diagrammar: diagrams as code, drawn live, with a glossy render of nodes joined by routed connectors" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Diagrammar: Overleaf for diagrams" />
+    <meta name="twitter:title" content="Diagrammar: diagrams as code, drawn live" />
     <meta
       name="twitter:description"
       content="Architecture diagrams as a short text file, a live editor where you type or drag, and an MCP server so your AI agent draws with you."
     />
-    <meta name="twitter:image" content="%SITE_URL%og.png" />
+    <meta name="twitter:image" content="%SITE_URL%og.jpg" />
 
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
@@ -100,10 +100,10 @@
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-copy">
           <span class="badge-pixel">OPEN SOURCE · MIT · RUNS LOCALLY</span>
-          <h1 id="hero-title">Overleaf for diagrams</h1>
+          <h1 id="hero-title"><span class="h1-phrase">Diagrams as code,</span> <span class="h1-phrase">drawn live</span></h1>
           <p class="hero-lead">
-            A small text language for architecture diagrams, a live editor where you type or drag, and an MCP server so your AI agent edits the
-            same diagrams with you.
+            Like Overleaf, for architecture diagrams: a small text language, a live editor where you type or drag, and an MCP server so your AI
+            agent edits the same diagrams with you.
           </p>
           <div class="ctas">
             <a class="btn btn-primary" href="#quick-start">Get started <span class="dot" aria-hidden="true"></span></a>
@@ -111,16 +111,19 @@
           </div>
           <span class="hero-note">Node.js 20+ · no Python, no Graphviz, no native build</span>
         </div>
-        <img
-          class="hero-render"
-          src="/img/hero-1240.webp"
-          srcset="/img/hero-640.webp 640w, /img/hero-1240.webp 1240w, /img/hero-1536.webp 1536w"
-          sizes="(max-width: 1280px) calc(100vw - 48px), 1240px"
-          width="1240"
-          height="560"
-          alt="Glossy iridescent diagram: rounded nodes joined by routed tubes, one node breaking into pixel blocks"
-          fetchpriority="high"
-        />
+        <picture>
+          <source type="image/avif" srcset="/img/hero-640.avif 640w, /img/hero-1240.avif 1240w, /img/hero-1536.avif 1536w" sizes="(max-width: 1280px) calc(100vw - 48px), 1240px" />
+          <img
+            class="hero-render"
+            src="/img/hero-1240.webp"
+            srcset="/img/hero-640.webp 640w, /img/hero-1240.webp 1240w, /img/hero-1536.webp 1536w"
+            sizes="(max-width: 1280px) calc(100vw - 48px), 1240px"
+            width="1240"
+            height="560"
+            alt="Glossy iridescent diagram: rounded nodes joined by routed tubes, one node breaking into pixel blocks"
+            fetchpriority="high"
+          />
+        </picture>
       </section>
 
       <section class="sky" id="editor" aria-labelledby="ways-title">
@@ -129,16 +132,19 @@
             <i></i><i></i><i></i>
             <span>127.0.0.1:5178/d/infra/checkout-serverless</span>
           </div>
-          <img
-            src="/img/editor-1200.webp"
-            srcset="/img/editor-640.webp 640w, /img/editor-1200.webp 1200w, /img/editor-2400.webp 2400w"
-            sizes="(max-width: 1280px) calc(100vw - 48px), 1200px"
-            width="1200"
-            height="750"
-            loading="lazy"
-            decoding="async"
-            alt="The Diagrammar editor: the file tree, the checkout-serverless.dg source with two lines Claude Code changed, and the live AWS diagram with an inspector for the selected Checkout node"
-          />
+          <picture>
+            <source type="image/avif" srcset="/img/editor-640.avif 640w, /img/editor-1200.avif 1200w, /img/editor-2400.avif 2400w" sizes="(max-width: 1280px) calc(100vw - 48px), 1200px" />
+            <img
+              src="/img/editor-1200.webp"
+              srcset="/img/editor-640.webp 640w, /img/editor-1200.webp 1200w, /img/editor-2400.webp 2400w"
+              sizes="(max-width: 1280px) calc(100vw - 48px), 1200px"
+              width="1200"
+              height="750"
+              loading="lazy"
+              decoding="async"
+              alt="The Diagrammar editor: the file tree, the checkout-serverless.dg source with two lines Claude Code changed, and the live AWS diagram with an inspector for the selected Checkout node"
+            />
+          </picture>
         </figure>
         <div class="center-head">
           <h2 class="h2" id="ways-title">One diagram, three ways to edit it</h2>
@@ -146,16 +152,19 @@
         </div>
         <div class="ways">
           <article class="way">
-            <img
-              src="/img/card-code-400.webp"
-              srcset="/img/card-code-400.webp 400w, /img/card-code-800.webp 800w"
-              sizes="(max-width: 900px) calc(100vw - 48px), 400px"
-              width="400"
-              height="260"
-              loading="lazy"
-              decoding="async"
-              alt="Code brackets built from glossy voxel cubes"
-            />
+            <picture>
+              <source type="image/avif" srcset="/img/card-code-400.avif 400w, /img/card-code-800.avif 800w" sizes="(max-width: 600px) calc(100vw - 48px), (max-width: 900px) 300px, 390px" />
+              <img
+                src="/img/card-code-400.webp"
+                srcset="/img/card-code-400.webp 400w, /img/card-code-800.webp 800w"
+                sizes="(max-width: 600px) calc(100vw - 48px), (max-width: 900px) 300px, 390px"
+                width="400"
+                height="260"
+                loading="lazy"
+                decoding="async"
+                alt="Code brackets built from glossy voxel cubes"
+              />
+            </picture>
             <div class="way-body">
               <h3>Write it as code</h3>
               <p>
@@ -170,40 +179,46 @@
             </div>
           </article>
           <article class="way">
-            <img
-              src="/img/card-hand-400.webp"
-              srcset="/img/card-hand-400.webp 400w, /img/card-hand-800.webp 800w"
-              sizes="(max-width: 900px) calc(100vw - 48px), 400px"
-              width="400"
-              height="260"
-              loading="lazy"
-              decoding="async"
-              alt="A pointer cursor built from glossy voxel cubes"
-            />
+            <picture>
+              <source type="image/avif" srcset="/img/card-hand-400.avif 400w, /img/card-hand-800.avif 800w" sizes="(max-width: 600px) calc(100vw - 48px), (max-width: 900px) 300px, 390px" />
+              <img
+                src="/img/card-hand-400.webp"
+                srcset="/img/card-hand-400.webp 400w, /img/card-hand-800.webp 800w"
+                sizes="(max-width: 600px) calc(100vw - 48px), (max-width: 900px) 300px, 390px"
+                width="400"
+                height="260"
+                loading="lazy"
+                decoding="async"
+                alt="A pointer cursor built from glossy voxel cubes"
+              />
+            </picture>
             <div class="way-body">
               <h3>Edit it by hand</h3>
               <p>Drag, rename, connect or regroup on the canvas. Diagrammar writes small edits back into the source and keeps your comments and formatting.</p>
               <div class="way-cta">
-                <a class="btn btn-secondary btn-sm" href="#quick-start">Open the editor <span class="dot" aria-hidden="true"></span></a>
+                <a class="btn btn-secondary btn-sm" href="#quick-start">Start the editor <span class="dot" aria-hidden="true"></span></a>
               </div>
             </div>
           </article>
           <article class="way">
-            <img
-              src="/img/card-agent-400.webp"
-              srcset="/img/card-agent-400.webp 400w, /img/card-agent-800.webp 800w"
-              sizes="(max-width: 900px) calc(100vw - 48px), 400px"
-              width="400"
-              height="260"
-              loading="lazy"
-              decoding="async"
-              alt="A voxel sparkle joined to a node"
-            />
+            <picture>
+              <source type="image/avif" srcset="/img/card-agent-400.avif 400w, /img/card-agent-800.avif 800w" sizes="(max-width: 600px) calc(100vw - 48px), (max-width: 900px) 300px, 390px" />
+              <img
+                src="/img/card-agent-400.webp"
+                srcset="/img/card-agent-400.webp 400w, /img/card-agent-800.webp 800w"
+                sizes="(max-width: 600px) calc(100vw - 48px), (max-width: 900px) 300px, 390px"
+                width="400"
+                height="260"
+                loading="lazy"
+                decoding="async"
+                alt="A voxel sparkle joined to a node"
+              />
+            </picture>
             <div class="way-body">
               <h3>Let agents draw</h3>
               <p>
                 Claude Code, Codex and Cursor create and edit the same diagrams through MCP. Their changes arrive live, marked with the agent's name, and
-                any of them undoes.
+                you can undo any of them.
               </p>
               <div class="way-cta">
                 <a class="btn btn-secondary btn-sm" href="#connect">Connect your agent <span class="dot" aria-hidden="true"></span></a>
@@ -219,7 +234,7 @@
             <span class="eyebrow">MCP server</span>
             <h2 class="h2" id="agents-title">Your agent draws on the same canvas</h2>
             <p class="lead">
-              Claude Code, Codex and Cursor read and edit your diagrams through <code>diagrammar mcp</code>. Every tool result links to the live editor,
+              Claude Code, Codex and Cursor read and edit your diagrams through <code>diagrammar mcp</code>. Tool results link to the live editor,
               and a person and an agent can work on one diagram at once without losing each other's changes.
             </p>
             <dl class="tools">
@@ -352,16 +367,19 @@ worker -> receipts: SendEmail
             <div class="lang-side">
               <figure class="card rendered">
                 <figcaption><span>aws-web-app.svg</span><span class="ok-pill">No problems</span></figcaption>
-                <img
-                  src="/img/aws-web-app-1200.webp"
-                  srcset="/img/aws-web-app-640.webp 640w, /img/aws-web-app-1200.webp 1200w, /img/aws-web-app-1800.webp 1800w"
-                  sizes="(max-width: 1100px) calc(100vw - 48px), 580px"
-                  width="1200"
-                  height="437"
-                  loading="lazy"
-                  decoding="async"
-                  alt="The rendered diagram: users reach CloudFront and Route 53; inside AWS Cloud, a us-east-1 Region and a VPC hold a public subnet with the load balancer and NAT gateway, and private app and data subnets with Fargate services, ElastiCache and Aurora"
-                />
+                <picture>
+                  <source type="image/avif" srcset="/img/aws-web-app-640.avif 640w, /img/aws-web-app-1200.avif 1200w, /img/aws-web-app-1800.avif 1800w" sizes="(max-width: 1100px) calc(100vw - 48px), 580px" />
+                  <img
+                    src="/img/aws-web-app-1200.webp"
+                    srcset="/img/aws-web-app-640.webp 640w, /img/aws-web-app-1200.webp 1200w, /img/aws-web-app-1800.webp 1800w"
+                    sizes="(max-width: 1100px) calc(100vw - 48px), 580px"
+                    width="1200"
+                    height="437"
+                    loading="lazy"
+                    decoding="async"
+                    alt="The rendered diagram: users reach CloudFront and Route 53; inside AWS Cloud, a us-east-1 Region and a VPC hold a public subnet with the load balancer and NAT gateway, and private app and data subnets with Fargate services, ElastiCache and Aurora"
+                  />
+                </picture>
               </figure>
               <div class="features">
                 <div class="card feature">
@@ -475,7 +493,7 @@ worker -> receipts: SendEmail
             <span class="eyebrow">Import · export</span>
             <h2 class="h2" id="formats-title">Start from what you already have</h2>
             <p class="lead">
-              Imports keep groups and nesting and leave notes on anything approximated. Exports work from the CLI, MCP, the HTTP API and the editor.
+              Imports keep groups and nesting and leave notes on anything approximated. Every export works from the CLI, MCP and the editor; the HTTP API renders SVG and PNG.
             </p>
           </div>
           <div class="chip-rows">
@@ -510,8 +528,7 @@ worker -> receipts: SendEmail
               Needs Node.js 20 or newer. Diagrammar isn't on npm yet, so run it from a clone; building needs pnpm (<code>corepack enable</code>).
             </p>
             <div class="terminal-wrap">
-              <pre class="terminal" tabindex="0" aria-label="Install and start Diagrammar"><span class="p">$ </span><span data-copy-line>git clone https://github.com/trinayhari/diagrammar</span>
-<span class="p">$ </span><span data-copy-line>cd diagrammar</span>
+              <pre class="terminal" tabindex="0" aria-label="Install and start Diagrammar"><span class="p">$ </span><span data-copy-line>git clone https://github.com/trinayhari/diagrammar &amp;&amp; cd diagrammar</span>
 <span class="p">$ </span><span data-copy-line>pnpm install &amp;&amp; pnpm -r build</span>
 <span class="p">$ </span><span data-copy-line>node packages/cli/dist/cli.js serve --dir ./diagrams --open</span>
 <span class="out">→ editor on http://127.0.0.1:5178</span></pre>
@@ -538,15 +555,16 @@ worker -> receipts: SendEmail
             <div class="panel" role="tabpanel" id="panel-claude-code" aria-labelledby="tab-claude-code">
               <div class="card config">
                 <div class="config-head">Claude Code</div>
-                <pre tabindex="0" data-copy-src>claude mcp add diagrammar -- npx -y diagrammar mcp --dir ./diagrams</pre>
+                <pre tabindex="0" data-copy-src>claude mcp add diagrammar -- \
+  node /path/to/diagrammar/packages/cli/dist/cli.js mcp --dir ./diagrams</pre>
               </div>
             </div>
             <div class="panel" role="tabpanel" id="panel-codex" aria-labelledby="tab-codex" hidden>
               <div class="card config">
                 <div class="config-head">Codex <span class="path">~/.codex/config.toml</span></div>
                 <pre tabindex="0" data-copy-src><span class="j-sec">[mcp_servers.diagrammar]</span>
-command = <span class="j-str">"npx"</span>
-args = [<span class="j-str">"-y"</span>, <span class="j-str">"diagrammar"</span>, <span class="j-str">"mcp"</span>, <span class="j-str">"--dir"</span>, <span class="j-str">"/absolute/path/to/diagrams"</span>]</pre>
+command = <span class="j-str">"node"</span>
+args = [<span class="j-str">"/path/to/diagrammar/packages/cli/dist/cli.js"</span>, <span class="j-str">"mcp"</span>, <span class="j-str">"--dir"</span>, <span class="j-str">"/absolute/path/to/diagrams"</span>]</pre>
               </div>
             </div>
             <div class="panel" role="tabpanel" id="panel-cursor" aria-labelledby="tab-cursor" hidden>
@@ -555,8 +573,11 @@ args = [<span class="j-str">"-y"</span>, <span class="j-str">"diagrammar"</span>
                 <pre tabindex="0" data-copy-src>{
   <span class="j-key">"mcpServers"</span>: {
     <span class="j-key">"diagrammar"</span>: {
-      <span class="j-key">"command"</span>: <span class="j-str">"npx"</span>,
-      <span class="j-key">"args"</span>: [<span class="j-str">"-y"</span>, <span class="j-str">"diagrammar"</span>, <span class="j-str">"mcp"</span>, <span class="j-str">"--dir"</span>, <span class="j-str">"/absolute/path/to/diagrams"</span>]
+      <span class="j-key">"command"</span>: <span class="j-str">"node"</span>,
+      <span class="j-key">"args"</span>: [
+        <span class="j-str">"/path/to/diagrammar/packages/cli/dist/cli.js"</span>,
+        <span class="j-str">"mcp"</span>, <span class="j-str">"--dir"</span>, <span class="j-str">"/absolute/path/to/diagrams"</span>
+      ]
     }
   }
 }</pre>
@@ -568,8 +589,11 @@ args = [<span class="j-str">"-y"</span>, <span class="j-str">"diagrammar"</span>
                 <pre tabindex="0" data-copy-src>{
   <span class="j-key">"mcpServers"</span>: {
     <span class="j-key">"diagrammar"</span>: {
-      <span class="j-key">"command"</span>: <span class="j-str">"npx"</span>,
-      <span class="j-key">"args"</span>: [<span class="j-str">"-y"</span>, <span class="j-str">"diagrammar"</span>, <span class="j-str">"mcp"</span>, <span class="j-str">"--dir"</span>, <span class="j-str">"/absolute/path/to/diagrams"</span>]
+      <span class="j-key">"command"</span>: <span class="j-str">"node"</span>,
+      <span class="j-key">"args"</span>: [
+        <span class="j-str">"/path/to/diagrammar/packages/cli/dist/cli.js"</span>,
+        <span class="j-str">"mcp"</span>, <span class="j-str">"--dir"</span>, <span class="j-str">"/absolute/path/to/diagrams"</span>
+      ]
     }
   }
 }</pre>
@@ -587,8 +611,8 @@ args = [<span class="j-str">"-y"</span>, <span class="j-str">"diagrammar"</span>
               <code>diagrammar serve</code> runs.
             </p>
             <p class="note">
-              <code>npx -y diagrammar</code> works once Diagrammar is on npm. Until then, run <code>diagrammar init</code> (or
-              <code>node …/cli.js init</code>) in your project: it prints every config with the command that starts your clone.
+              <code>node packages/cli/dist/cli.js init</code> in your clone prints these configs with your real paths. Once Diagrammar is on npm,
+              <code>npx -y diagrammar</code> replaces <code>node /path/to/…/cli.js</code>.
             </p>
           </div>
         </div>
@@ -629,7 +653,7 @@ args = [<span class="j-str">"-y"</span>, <span class="j-str">"diagrammar"</span>
                 </tr>
                 <tr>
                   <th scope="row">Install</th>
-                  <td>npx diagrammar (Node 20+)</td>
+                  <td>Node 20+ only; from a clone (pnpm) until it's on npm</td>
                   <td>uvx plus Graphviz with development headers</td>
                 </tr>
                 <tr>

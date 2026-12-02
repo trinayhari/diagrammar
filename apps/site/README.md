@@ -8,7 +8,7 @@ pnpm --filter @diagrammar/site dev       # http://localhost:5173
 pnpm --filter @diagrammar/site build     # dist/, for https://trinayhari.github.io/diagrammar/
 pnpm --filter @diagrammar/site preview   # http://localhost:4173/diagrammar/ (the build)
 pnpm --filter @diagrammar/site test
-pnpm --filter @diagrammar/site assets    # regenerate images, icons, favicons, fonts and og.png
+pnpm --filter @diagrammar/site assets    # regenerate images, icons, favicons, fonts and og.jpg
 ```
 
 - `index.html` is the page. The code sample of "The source is the diagram" is

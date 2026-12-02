@@ -106,9 +106,10 @@ All copy below is final (from the README). Imagery generated with Blob media (gp
    [lockup 26 px] · [PRODUCT (active: #E7F7FF bg, #16759B text) · DOCS · SYNTAX · GITHUB ★] · [Get started ● primary small].
    Links 12/500 uppercase +5% tracking. Sticky; on scroll add the floating shadow.
 2. **Hero** (centred, 112 below nav): pixel badge "OPEN SOURCE · MIT · RUNS LOCALLY" (Geist Pixel 13, white pill,
-   30 tall) → H1 **"Overleaf for diagrams"** Geist 300 120 px −5% → lead 21 px #373737 max 640:
-   "A small text language for architecture diagrams, a live editor where you type or drag, and an MCP server
-   so your AI agent edits the same diagrams with you." → CTAs **Get started ●** (primary) + **Connect your agent**
+   30 tall) → H1 **"Diagrams as code, drawn live"** Geist 300 120 px −5% → lead 21 px #373737 max 640:
+   "Like Overleaf, for architecture diagrams: a small text language, a live editor where you type or drag, and an
+   MCP server so your AI agent edits the same diagrams with you." (Overleaf stays a comparison in the lead, never the
+   headline: the H1 says what Diagrammar is in its own words, and doesn't read as affiliated with another product.) → CTAs **Get started ●** (primary) + **Connect your agent**
    (secondary) → mono 12.5 note "Node.js 20+ · no Python, no Graphviz, no native build" → hero render
    `hero-diagram.png` 1240×560 cover.
 3. **Sky band** (gradient above): framed editor screenshot (1200 wide, 16 radius, browser bar 40 tall with 3

@@ -5,8 +5,8 @@
   </picture>
 </h1>
 
-**Overleaf for diagrams: a small text language for architecture diagrams, a live editor where you can type or drag,
-and an MCP server so your AI agent edits the same diagrams with you.**
+**Diagrams as code, drawn live. Like Overleaf, for architecture diagrams: a small text language, a live editor where
+you can type or drag, and an MCP server so your AI agent edits the same diagrams with you.**
 
 ![The Diagrammar editor: source on the left, the live diagram on the right](docs/images/editor.png)
 

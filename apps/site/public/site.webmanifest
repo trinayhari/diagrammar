@@ -1,7 +1,7 @@
 {
   "name": "Diagrammar",
   "short_name": "Diagrammar",
-  "description": "Overleaf for diagrams: a text language, a live editor and an MCP server for your agent.",
+  "description": "Diagrams as code, drawn live: a text language, a live editor and an MCP server for your agent.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

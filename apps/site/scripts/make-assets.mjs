@@ -4,11 +4,11 @@
 //
 //   brand/*.svg                      -> brand/png/<name>-512.png, -1024.png (long side), via resvg
 //   brand/app-icon.svg, mark.svg     -> apps/site/public/ favicons, apple-touch-icon, manifest icons
-//   brand/img/*.png (renders)        -> apps/site/public/img/*.webp, background matched to the page
+//   brand/img/*.png (renders)        -> apps/site/public/img/*.avif + *.webp, background matched to the page
 //   packages/icons/sets, brand/logos -> apps/site/public/icons, logos
-//   apps/site/media/editor-screenshot.png -> apps/site/public/img/editor-*.webp
+//   apps/site/media/*.png            -> apps/site/public/img/editor-*, aws-web-app-* (.avif + .webp)
 //   @fontsource woff2 files          -> apps/site/src/fonts/
-//   the brand + Geist TTFs           -> apps/site/public/og.png (1200×630)
+//   the brand + Geist TTFs           -> apps/site/public/og.jpg (1200×630)
 //
 // It also writes apps/site/src/assets-manifest.json with each source's hash; a test fails when a source
 // changed without running this script again.
@@ -86,7 +86,9 @@ async function flatten(src, bg) {
   }
   return sharp(data, { raw: info }).png().toBuffer();
 }
-async function webp(src, name, widths, { bg, crop } = {}) {
+// Each width as AVIF (what the page's <picture> offers first, about half the bytes) and WebP (the fallback). Screenshots
+// keep full-resolution colour (4:4:4) so coloured text and thin lines stay crisp.
+async function webp(src, name, widths, { bg, crop, screenshot } = {}) {
   note(src);
   let buf = bg ? await flatten(src, bg) : readFileSync(src);
   if (crop) {
@@ -96,6 +98,10 @@ async function webp(src, name, widths, { bg, crop } = {}) {
   }
   for (const w of widths) {
     await sharp(buf).resize({ width: w }).webp({ quality: 82, effort: 6, smartSubsample: true }).toFile(out(join(pub, 'img', `${name}-${w}.webp`)));
+    await sharp(buf)
+      .resize({ width: w })
+      .avif({ quality: screenshot ? 62 : 58, effort: 6, chromaSubsampling: screenshot ? '4:4:4' : '4:2:0' })
+      .toFile(join(pub, 'img', `${name}-${w}.avif`));
   }
 }
 await webp(join(brand, 'img/hero-diagram.png'), 'hero', [640, 1240, 1536], { bg: 250, crop: 1240 / 560 });
@@ -104,11 +110,11 @@ for (const card of ['code', 'hand', 'agent']) {
 }
 // Replace media/editor-screenshot.png (2400×1500, the editor at 1200×750 @2x) with a newer screenshot and run
 // this script again.
-await webp(join(site, 'media/editor-screenshot.png'), 'editor', [640, 1200, 2400]);
+await webp(join(site, 'media/editor-screenshot.png'), 'editor', [640, 1200, 2400], { screenshot: true });
 
 // The rendered AWS diagram beside its source. Re-render it after a theme change:
 //   node packages/cli/dist/cli.js render docs/images/aws-web-app.dg -o apps/site/media/aws-web-app.png
-await webp(join(site, 'media/aws-web-app.png'), 'aws-web-app', [640, 1200, 1800]);
+await webp(join(site, 'media/aws-web-app.png'), 'aws-web-app', [640, 1200, 1800], { screenshot: true });
 
 // 4. Vendor icons for the canvas mock and the icon cards, straight from the sets Diagrammar bundles.
 
@@ -146,9 +152,14 @@ const fonts = {
   'geist-400.woff2': '@fontsource/geist/files/geist-latin-400-normal.woff2',
   'geist-500.woff2': '@fontsource/geist/files/geist-latin-500-normal.woff2',
   'geist-mono-400.woff2': '@fontsource/geist-mono/files/geist-mono-latin-400-normal.woff2',
-  'geist-pixel-400.woff2': '@fontsource/geist-pixel/files/geist-pixel-latin-400-normal.woff2',
 };
 for (const [to, from] of Object.entries(fonts)) copyFileSync(require.resolve(from), out(join(site, 'src/fonts', to)));
+// Geist Pixel sets only the hero badge, in capitals: scripts/fonts/geist-pixel-400-caps.woff2 is the fontsource latin
+// file cut to space, digits, A–Z, the ASCII punctuation and · (7 kB instead of 17). Made with fontTools:
+//   pyftsubset geist-pixel-latin-400-normal.woff2 --unicodes="U+0020-002F,U+0030-003A,U+0041-005A,U+00B7" \
+//     --flavor=woff2 --layout-features='*' --output-file=scripts/fonts/geist-pixel-400-caps.woff2
+note(join(site, 'scripts/fonts/geist-pixel-400-caps.woff2'));
+copyFileSync(join(site, 'scripts/fonts/geist-pixel-400-caps.woff2'), join(site, 'src/fonts/geist-pixel-400.woff2'));
 copyFileSync(join(site, 'scripts/fonts/OFL.txt'), join(site, 'src/fonts/OFL.txt'));
 
 // 6. Open Graph image: the lockup, the headline in Geist Light, the hero render along the bottom.
@@ -170,7 +181,7 @@ const og = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" vi
   <rect width="1200" height="630" fill="url(#grid)"/>
   <rect y="330" width="1200" height="300" fill="url(#sky)"/>
   <g transform="translate(72 60) scale(0.75)">${lockup}</g>
-  <text x="72" y="250" font-family="Geist" font-weight="300" font-size="104" letter-spacing="-5" fill="#1A1718">Overleaf for diagrams</text>
+  <text x="72" y="250" font-family="Geist" font-weight="300" font-size="86" letter-spacing="-4" fill="#1A1718">Diagrams as code, drawn live</text>
   <text x="74" y="310" font-family="Geist" font-weight="400" font-size="27" fill="#373737">A text language, a live editor, and an MCP server for your agent.</text>
   <text x="74" y="360" font-family="Geist Mono" font-size="17" letter-spacing="1.2" fill="#6B6768">OPEN SOURCE · MIT · RUNS LOCALLY</text>
 </svg>`;
@@ -189,8 +200,9 @@ const heroStrip = await sharp(join(brand, 'img/hero-diagram.png'))
   .toBuffer();
 await sharp(ogBase)
   .composite([{ input: heroStrip, left: 470, top: 330, blend: 'multiply' }])
-  .png({ compressionLevel: 9, palette: false })
-  .toFile(join(pub, 'og.png'));
+  // JPEG: the sky gradient and the glossy render band as a palette PNG, and a full-colour PNG is ~300 kB.
+  .jpeg({ quality: 88, mozjpeg: true })
+  .toFile(join(pub, 'og.jpg'));
 note(join(site, 'scripts/make-assets.mjs'));
 
 writeFileSync(join(site, 'src/assets-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');

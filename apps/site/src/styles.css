@@ -34,6 +34,8 @@
   font-weight: 400;
   font-display: swap;
   src: url('./fonts/geist-pixel-400.woff2') format('woff2');
+  /* Subset to the badge's capitals (scripts/make-assets.mjs); anything else falls back to Geist Mono. */
+  unicode-range: U+0020-002F, U+0030-003A, U+0041-005A, U+00B7;
 }
 
 :root {
@@ -109,6 +111,10 @@ img,
 svg {
   display: block;
   max-width: 100%;
+}
+/* <picture> only picks AVIF or WebP; the <img> inside is what lays out. */
+picture {
+  display: contents;
 }
 a {
   color: inherit;
@@ -408,6 +414,10 @@ code,
   text-wrap: balance;
   max-width: 1100px;
 }
+/* Break the headline between its two phrases, never inside one, while a phrase fits the line. */
+.h1-phrase {
+  display: inline-block;
+}
 .hero-lead {
   font-size: 21px;
   line-height: 1.5;
@@ -505,7 +515,7 @@ code,
 }
 .ways {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 20px;
   width: 100%;
   max-width: 1200px;
@@ -982,7 +992,7 @@ code,
 }
 .vendors {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 20px;
 }
 .vendor {
@@ -1402,6 +1412,15 @@ code,
   }
 }
 @media (max-width: 1100px) {
+  .vendors {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .way-body {
+    padding: 8px 22px 24px;
+  }
+  .way h3 {
+    font-size: 26px;
+  }
   .agents .section-inner {
     flex-direction: column;
   }
@@ -1428,6 +1447,23 @@ code,
   }
 }
 @media (max-width: 900px) {
+  /* One card per row; image beside the text while there's room for both. */
+  .ways {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 720px;
+  }
+  .way {
+    flex-direction: row;
+  }
+  .way img {
+    width: 42%;
+    height: auto;
+    min-height: 220px;
+    flex: none;
+  }
+  .way-body {
+    padding: 24px;
+  }
   :root {
     --pad-x: 24px;
     --section-y: 88px;
@@ -1529,6 +1565,31 @@ code,
   }
   .table thead th:first-child {
     display: none;
+  }
+}
+@media (max-width: 600px) {
+  .way {
+    flex-direction: column;
+  }
+  .way img {
+    width: 100%;
+    height: 220px;
+    min-height: 0;
+  }
+  .way-body {
+    padding: 4px 22px 24px;
+  }
+  .vendors {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Tool names above their descriptions, and the client tabs wrap instead of hiding off the edge. */
+  .tools > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .tabs {
+    flex-wrap: wrap;
+    border-radius: 22px;
   }
 }
 @media (max-width: 520px) {

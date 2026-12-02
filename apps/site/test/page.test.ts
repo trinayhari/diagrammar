@@ -21,10 +21,10 @@ describe('index.html', () => {
 
   it('has the meta tags a shared link and a search engine need', () => {
     for (const needle of [
-      '<title>Diagrammar: Overleaf for diagrams</title>',
+      '<title>Diagrammar: diagrams as code, drawn live</title>',
       'name="description"',
       'rel="canonical"',
-      'property="og:image" content="%SITE_URL%og.png"',
+      'property="og:image" content="%SITE_URL%og.jpg"',
       'name="twitter:card" content="summary_large_image"',
       'rel="manifest"',
       'rel="apple-touch-icon"',

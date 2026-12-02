@@ -44,8 +44,8 @@ PNG exports of every SVG, 512 and 1024 px on the long side, are in [png/](png) (
 
 ## Regenerating
 
-`pnpm --filter @diagrammar/site assets` renders the PNG exports, the site's favicons, app icons, WebP images, icons
-and Open Graph image from these files (see [apps/site/scripts/make-assets.mjs](../apps/site/scripts/make-assets.mjs)).
+`pnpm --filter @diagrammar/site assets` renders the PNG exports, the site's favicons, app icons, AVIF and WebP images,
+icons and Open Graph image from these files (see [apps/site/scripts/make-assets.mjs](../apps/site/scripts/make-assets.mjs)).
 A test fails when a source here changed without it.
 
 Fonts are [Geist, Geist Mono and Geist Pixel](https://github.com/vercel/geist-font), SIL Open Font License 1.1.

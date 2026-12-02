@@ -17,7 +17,7 @@
   "brand/img/card-code.png": "7fa72e56cde0eb71",
   "brand/img/card-hand.png": "1e9d1539a69eee7f",
   "brand/img/card-agent.png": "76461eff144b478f",
-  "apps/site/media/editor-screenshot.png": "223bab20b2a14aa8",
+  "apps/site/media/editor-screenshot.png": "0770b37b6a96a4d2",
   "apps/site/media/aws-web-app.png": "e5e79b666b1114c0",
   "packages/icons/sets/aws.json": "c5abf5c4d6e1bc05",
   "packages/icons/sets/azure.json": "1af662eef49af1bc",
@@ -34,5 +34,6 @@
   "brand/logos/png.svg": "3967ef1de8f19164",
   "brand/logos/excalidraw.svg": "75745b35fca25e25",
   "brand/logos/stripe.svg": "32e9b6b0ce6252ba",
-  "apps/site/scripts/make-assets.mjs": "c3e3b4413a8080c6"
+  "apps/site/scripts/fonts/geist-pixel-400-caps.woff2": "3d2051944fdf09a7",
+  "apps/site/scripts/make-assets.mjs": "73650d85c21ce2c7"
 }
