@@ -1,4 +1,9 @@
-# Diagrammar
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/lockup-horizontal-dark.svg">
+    <img src="brand/lockup-horizontal.svg" alt="Diagrammar" height="56">
+  </picture>
+</h1>
 
 **Overleaf for diagrams: a small text language for architecture diagrams, a live editor where you can type or drag,
 and an MCP server so your AI agent edits the same diagrams with you.**
@@ -230,6 +235,8 @@ or start from your existing Terraform, Kubernetes or other diagrams.
 packages/core   @diagrammar/core   the language: parser, diagnostics, structured edits, ELK layout, SVG renderer, import/export
 packages/cli    diagrammar         workspace store + history, HTTP API + SSE, MCP server (stdio and HTTP), icons, PNG, CLI
 apps/web        @diagrammar/web    the editor: Vite + React + CodeMirror 6, served by `diagrammar serve`
+apps/site       @diagrammar/site   the landing page (static, Vite), deployed to GitHub Pages by hand
+brand/                             the logo, app icons, imagery and the brand spec
 skills/         diagramming        an agent skill for drawing good diagrams with the MCP server
 ```
 
@@ -245,6 +252,7 @@ contract between the packages: the HTTP API, events, MCP behaviour and core expo
 pnpm install
 pnpm -r build                          # core, editor, then the CLI (which bundles the editor)
 pnpm dev                               # editor dev server on :5173 (proxies /api and /mcp to :5178)
+pnpm --filter @diagrammar/site dev     # the landing page on :5173 (apps/site)
 node packages/cli/dist/cli.js serve    # the real server, for the dev editor or on its own
 pnpm -r typecheck && pnpm -r test      # vitest across packages
 pnpm --filter @diagrammar/web e2e      # Playwright: real server + Chrome + an MCP agent (after a build)
@@ -255,6 +263,12 @@ See [AGENTS.md](AGENTS.md) for conventions (isomorphic core, errors with hints, 
 
 Coming from the project's working name, FlowDraft? `.fd` files, `.flowdraft/` history and `FLOWDRAFT_*`
 variables still work; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#names-from-before-the-rename-flowdraft).
+
+## Brand
+
+The logo, app icons and favicons (SVG, plus PNGs at 512 and 1024 px) are in [brand/](brand), with how to use
+them; [brand/BRAND-SPEC.md](brand/BRAND-SPEC.md) specifies the look of the site, the editor and the diagram
+theme. The landing page is [apps/site](apps/site).
 
 ## License
 
