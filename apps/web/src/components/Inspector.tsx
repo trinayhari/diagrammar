@@ -76,7 +76,7 @@ function Swatches(props: { value?: string; onChange: (c: string | null) => void 
           type="button"
           key={n}
           className={cx('swatch', props.value === n && 'on')}
-          style={{ ['--sw' as string]: PALETTE[n].accent, ['--sw-fill' as string]: PALETTE[n].light }}
+          style={{ ['--sw' as string]: PALETTE[n].accent, ['--sw-fill' as string]: PALETTE[n].light.fill }}
           title={n}
           aria-label={n}
           onClick={() => props.onChange(n)}

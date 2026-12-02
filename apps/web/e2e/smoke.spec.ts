@@ -175,7 +175,7 @@ test('dark mode: the canvas and diagrams without a theme turn dark; exports keep
   await expect(page.locator('html')).toHaveAttribute('data-appearance', 'dark');
   await expect(page.locator('.diagram-svg svg')).toHaveAttribute('data-fd-theme', 'dark');
   const bg = await page.getByTestId('canvas').evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(bg).toBe('rgb(11, 17, 32)');
+  expect(bg).toBe('rgb(17, 17, 19)'); // the dark theme's background
   // The export is the diagram's own theme (light, as it names none).
   const svg = await (await page.request.get('/api/diagrams/darkmode/export.svg?download=0')).text();
   expect(svg).toContain('data-fd-theme="default"');

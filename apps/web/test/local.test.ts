@@ -10,14 +10,14 @@ describe('LocalBackend', () => {
   it('creates, lists, reads and saves diagrams with content versions', async () => {
     const b = make();
     const doc = await b.create({ name: 'payments/checkout', template: 'flowchart' });
-    expect(doc.source).toMatch(/Deploy process/);
+    expect(doc.source).toMatch(/Refund request/);
     await expect(b.create({ name: 'payments/checkout' })).rejects.toBeInstanceOf(ExistsError);
     const auto = await b.create({});
     expect(auto.name).toBe('untitled');
     expect((await b.create({})).name).toBe('untitled-2');
     const list = await b.list();
     expect(list.map((d) => d.name)).toEqual(['payments/checkout', 'untitled', 'untitled-2']);
-    expect(list[0]).toMatchObject({ title: 'Deploy process', nodeCount: 6 });
+    expect(list[0]).toMatchObject({ title: 'Refund request — decision flow', nodeCount: 14 });
     const saved = await b.save('untitled', 'a -> b\n', auto.version);
     expect(saved.version).not.toBe(auto.version);
     expect((await b.get('untitled')).source).toBe('a -> b\n');

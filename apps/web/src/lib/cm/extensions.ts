@@ -3,13 +3,14 @@ import { autocompletion, type Completion, type CompletionResult, type Completion
 import { setDiagnostics, type Diagnostic as CMDiagnostic } from '@codemirror/lint';
 import { RangeSetBuilder, StateEffect, StateField, type EditorState, type Text } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import { PALETTE, PALETTE_NAMES, SHAPES, THEMES, cssColor, isColor, type Diagnostic } from '@diagrammar/core';
+import { GROUP_KINDS, GROUP_KIND_INFO, PALETTE, PALETTE_NAMES, SHAPES, THEMES, cssColor, isColor, type Diagnostic } from '@diagrammar/core';
 import { completionContext } from './context';
 import { parseCached } from '../engine';
 
 const NODE_KEYS: Array<[string, string]> = [
   ['shape', 'rounded, rect, cylinder, person, diamond…'],
   ['icon', 'icon name, e.g. aws:lambda, azure:functions, logos:postgresql'],
+  ['sublabel', 'second line, e.g. a version or a count'],
   ['color', 'named color or #hex'],
   ['fill', 'fill color'],
   ['stroke', 'border color'],
@@ -27,6 +28,7 @@ const EDGE_KEYS: Array<[string, string]> = [
   ['start', 'start head'],
 ];
 const GROUP_KEYS: Array<[string, string]> = [
+  ['kind', 'aws-cloud, region, vpc, private-subnet, k8s-cluster, namespace…'],
   ['icon', 'header icon, e.g. aws:group-vpc'],
   ['color', 'named color or #hex'],
   ['fill', 'fill color'],
@@ -82,6 +84,7 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
       case 'attrValue': {
         let values: Completion[] = [];
         if (c.key === 'shape') values = SHAPES.map((s) => ({ label: s, type: 'enum' }));
+        else if (c.key === 'kind') values = GROUP_KINDS.map((k) => ({ label: k, type: 'enum', detail: GROUP_KIND_INFO[k] }));
         else if (['color', 'fill', 'stroke', 'text'].includes(c.key))
           values = PALETTE_NAMES.map((n) => ({ label: n, type: 'constant', detail: PALETTE[n].accent, info: () => colorSwatch(n) }));
         else if (c.key === 'style') values = ['solid', 'dashed', 'dotted'].map((s) => ({ label: s, type: 'enum' }));

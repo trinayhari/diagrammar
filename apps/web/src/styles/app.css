@@ -1634,8 +1634,8 @@ body.resizing .splitter {
   border-radius: 9px;
   background: #fff;
   color: #0f172a;
-  font-family: Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif;
-  font-size: 14px;
+  font-family: Geist, Inter, system-ui, sans-serif;
+  font-size: 13px;
   font-weight: 500;
   line-height: 18px;
   text-align: center;
