@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { iconForImage, importDockerCompose, importKubernetes, importTerraform, knownImportIcons, parseHcl, prettyTerraformType } from '../../src/index.js';
-import { edgeIds, fixture, fixtureFiles, logoExists, parentOf, parseClean } from './helpers.js';
+import { edgeIds, fixture, fixtureFiles, iconExists, parentOf, parseClean } from './helpers.js';
 
 describe('importKubernetes', () => {
   it('imports the reference repo manifest (Deployment, Service, ConfigMap, Secret, PVC, Ingress)', () => {
@@ -15,8 +15,14 @@ describe('importKubernetes', () => {
       ['ing.web-ingress->svc.web-service', 'svc.web-service->deploy.web-app', 'deploy.web-app->cm.web-config', 'deploy.web-app->secret.web-secrets', 'deploy.web-app->pvc.web-pvc'].sort(),
     );
     const n = (id: string) => d.nodes.find((x) => x.id === id)!;
-    expect(n('deploy.web-app')).toMatchObject({ icon: 'logos:nginx', label: 'web-app\nDeployment ×3' });
-    expect(n('pvc.web-pvc').shape).toBe('cylinder');
+    // every kind is drawn as its Kubernetes community icon
+    expect(n('deploy.web-app')).toMatchObject({ icon: 'k8s:deploy', shape: 'icon', label: 'web-app\nDeployment ×3' });
+    expect(n('pvc.web-pvc').icon).toBe('k8s:pvc');
+    expect(n('svc.web-service').icon).toBe('k8s:svc');
+    expect(n('ing.web-ingress').icon).toBe('k8s:ing');
+    expect(n('cm.web-config').icon).toBe('k8s:cm');
+    expect(n('secret.web-secrets').icon).toBe('k8s:secret');
+    expect(d.groups[0].icon).toBe('k8s:ns');
     expect(n('svc.web-service').label).toBe('web-service\nClusterIP :80');
     expect(d.edges.find((e) => e.to === 'cm.web-config')!.style).toBe('dashed');
   });
@@ -45,9 +51,13 @@ describe('importKubernetes', () => {
     expect(d.edges.find((e) => e.id === 'hpa.api->deploy.api')!.label).toBe('scales');
     const n = (id: string) => d.nodes.find((x) => x.id === id)!;
     expect(n('cronjob.nightly-report').label).toBe('nightly-report\nCronJob 0 3 * * *');
-    expect(n('ds.node-exporter').icon).toBe('logos:prometheus');
-    expect(n('sts.postgres').icon).toBe('logos:postgresql');
-    expect(n('deploy.api').icon).toBe('logos:kubernetes'); // unknown image
+    expect(n('ds.node-exporter').icon).toBe('k8s:ds');
+    expect(n('sts.postgres').icon).toBe('k8s:sts');
+    expect(n('deploy.api').icon).toBe('k8s:deploy');
+    expect(n('cronjob.nightly-report').icon).toBe('k8s:cronjob');
+    expect(n('hpa.api').icon).toBe('k8s:hpa');
+    expect(n('pvc.pgdata-postgres').icon).toBe('k8s:pvc');
+    expect(n('deploy.api').note).toMatch(/image: /); // the image is kept in the note
     expect(n('hpa.api').label).toBe('api\nHPA 3–12');
     // a ServiceAccount only one workload uses is noted on it rather than drawn
     expect(d.nodes.some((x) => x.id === 'sa.api')).toBe(false);
@@ -160,9 +170,14 @@ describe('importTerraform', () => {
       ['aws_instance.web->aws_security_group.web', 'aws_db_instance.main->aws_security_group.db', 'aws_security_group.db->aws_security_group.web', 'aws_lambda_function.processor->aws_iam_role.lambda'].sort(),
     );
     const n = (id: string) => d.nodes.find((x) => x.id === id)!;
-    expect(n('aws_instance.web')).toMatchObject({ icon: 'logos:aws-ec2', label: 'web-server\nEC2 instance' });
-    expect(n('aws_lambda_function.processor').icon).toBe('logos:aws-lambda');
-    expect(n('aws_db_instance.main').icon).toBe('logos:aws-rds');
+    expect(n('aws_instance.web')).toMatchObject({ icon: 'aws:ec2', label: 'web-server\nEC2 instance' });
+    expect(n('aws_lambda_function.processor').icon).toBe('aws:lambda');
+    expect(n('aws_db_instance.main').icon).toBe('aws:rds');
+    expect(n('aws_s3_bucket.data').icon).toBe('aws:s3');
+    // VPCs and subnets carry AWS's group icons
+    const g = (id: string) => d.groups.find((x) => x.id === id)!;
+    expect(g('aws_vpc.main').icon).toBe('aws:group-vpc');
+    expect(g('aws_subnet.public').icon).toBe('aws:group-public-subnet');
     expect(d.nodes.some((x) => x.id === 'aws_db_subnet_group.main')).toBe(false);
     expect(warnings.join(' ')).toMatch(/glue/);
     expect(warnings.join(' ')).toMatch(/module\.vpc_endpoints/);
@@ -374,8 +389,8 @@ ${['a', 'b', 'c'].map(worker).join('\n')}
 });
 
 describe('icons', () => {
-  it('every icon the importers can emit exists in @iconify-json/logos', () => {
-    const missing = knownImportIcons().filter((i) => !logoExists(i));
+  it('every icon the importers can emit exists (logos or the official aws/azure/gcp/k8s sets)', () => {
+    const missing = knownImportIcons().filter((i) => !iconExists(i));
     expect(missing).toEqual([]);
   });
 
@@ -387,9 +402,9 @@ describe('icons', () => {
       importTerraform(fixtureFiles('terraform-modules')).source,
       importDockerCompose(fixture('compose/docker-compose.yml')).source,
     ];
-    const used = new Set(sources.flatMap((s) => [...s.matchAll(/icon: (logos:[a-z0-9-]+)/g)].map((m) => m[1])));
+    const used = new Set(sources.flatMap((s) => [...s.matchAll(/icon: ((?:logos|aws|azure|gcp|k8s):[a-z0-9-]+)/g)].map((m) => m[1])));
     expect(used.size).toBeGreaterThan(10);
-    for (const i of used) expect(logoExists(i), i).toBe(true);
+    for (const i of used) expect(iconExists(i), i).toBe(true);
   });
 
   it('picks logos from image references', () => {

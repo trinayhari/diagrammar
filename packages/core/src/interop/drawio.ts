@@ -27,7 +27,7 @@ import {
   cssOr,
   type ImportResult,
 } from './common.js';
-import { iconForAwsShape } from './icons.js';
+import { iconForAwsGroup, iconForAwsShape, iconForK8sShape, iconForVendorImage } from './icons.js';
 import { tint } from '../colors.js';
 import { findAll, parseXml, type XmlElement } from './xml.js';
 
@@ -629,6 +629,9 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     const p = effectiveParent(g);
     const attrs = dropDefaultColors(colorAttrs({ fill: seeThrough(g.style.fillColor ?? g.style.swimlaneFillColor, g.style), stroke: g.style.strokeColor }), 'group');
     delete attrs.text;
+    // AWS group boxes (VPC, subnets, region, account): their official group icon at the header's left.
+    const groupIcon = iconForAwsGroup(g.style.grIcon, g.style.strokeColor);
+    if (groupIcon) attrs.icon = groupIcon;
     b.group(fdId.get(g.id)!, text(g), attrs, p ? fdId.get(p.id) ?? null : null);
   }
   // Unlabeled boxes with nothing in them and no edges are frames and backdrops that held nothing we kept.
@@ -901,6 +904,9 @@ function guessShape(c: Cell, unknown: Set<string>): ShapeInfo {
       const icon = iconForAwsShape(glyph) ?? iconForAwsShape(key);
       if (icon) return { icon, shape: 'icon' };
     }
+    // Kubernetes stencils (prIcon=pod), Azure icon images, Google Cloud shapes: their official icons.
+    const official = (/^mxgraph\.kubernetes\./.test(key) ? iconForK8sShape(s.prIcon) : undefined) ?? iconForVendorImage(glyph) ?? iconForVendorImage(key);
+    if (official) return { icon: official, shape: 'icon' };
     const ref = glyph.toLowerCase();
     const name = glyph === 'image' || glyph === 'stencil' ? undefined : glyphName(glyph).replace(/^(Icon|Image|Shape|Generic)$/, '') || undefined;
     const words = (name ?? '').toLowerCase().replace(/ /g, '_');
