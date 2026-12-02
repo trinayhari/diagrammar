@@ -518,10 +518,12 @@ function importTerraformUnsafe(files: SourceFile[] | string, opts: TerraformImpo
     const mult = multiplicity(r.body);
     const type = prettyTerraformType(r.type);
     // `this` / `main` / `default` say nothing: "aws_lb.this" reads better as just its type
-    const label = generic(display) ? `${type.charAt(0).toUpperCase() + type.slice(1)}${mult}` : `${display}${mult}\n${type}`;
+    // The resource type goes in the sublabel, drawn smaller and muted under the name.
+    const label = generic(display) ? `${type.charAt(0).toUpperCase() + type.slice(1)}${mult}` : `${display}${mult}`;
     const icon = iconForTerraformType(r.type);
     const attrs: Record<string, string> = {};
     if (icon) attrs.icon = icon;
+    if (!generic(display)) attrs.sublabel = type;
     if (icon && GENERIC_ICONS.has(icon)) attrs.shape = 'rounded';
     if (/security_group|firewall|network_security_group/.test(r.type)) {
       attrs.shape = 'rounded';
@@ -539,7 +541,7 @@ function importTerraformUnsafe(files: SourceFile[] | string, opts: TerraformImpo
     if (moduleGroups.has(c.addr)) continue;
     const parent = containerOf(c.addr);
     if (parent && !b.groups.has(parent)) declareGroup(parent);
-    b.node(c.addr, `module.${c.name}\n${shortModuleSource(c.source)}`, { icon: 'logos:terraform-icon', shape: 'rounded', color: 'purple' }, parent);
+    b.node(c.addr, `module.${c.name}`, { icon: 'logos:terraform-icon', sublabel: shortModuleSource(c.source), shape: 'rounded', color: 'purple' }, parent);
   }
 
   // Edges

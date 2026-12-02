@@ -1,0 +1,29 @@
+title "Clickstream analytics on Google Cloud"
+direction right
+
+web: Web & mobile SDKs [icon: lucide:globe]
+
+group proj "analytics-prod-4821" [kind: gcp-project] {
+  ingest: Ingest API [icon: gcp:cloud-run]
+  topic: events topic [icon: gcp:pub-sub]
+  group proc "Processing" {
+    df: Dataflow streaming [icon: gcp:dataflow]
+    dlq: Dead letters [icon: gcp:pub-sub]
+  }
+  raw: Raw archive [icon: gcp:cloud-storage, sublabel: "Avro, 400 days"]
+  bq: BigQuery [icon: gcp:bigquery, sublabel: events dataset]
+  composer: Composer DAGs [icon: gcp:cloud-composer]
+  looker: Looker Studio [icon: gcp:looker]
+  vertex: Vertex AI [icon: gcp:vertex-ai, sublabel: churn model]
+}
+
+web -> ingest: POST /collect
+ingest -> topic: publish
+topic -> df: subscribe
+df -> bq: streaming insert
+df -> raw: windowed files
+df ..> dlq: bad records
+composer -> bq: nightly rollups
+bq -> looker: dashboards
+bq -> vertex: training data
+vertex ..> bq: predictions

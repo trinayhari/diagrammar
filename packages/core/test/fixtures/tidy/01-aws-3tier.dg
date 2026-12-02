@@ -1,0 +1,43 @@
+title "Three-tier web app on AWS"
+direction right
+
+users: Users [shape: person]
+
+group aws "AWS Cloud" [kind: aws-cloud] {
+  r53: Route 53 [icon: aws:route-53]
+  group region "us-west-2" [kind: region] {
+    group vpc "Production VPC 10.20.0.0/16" [kind: vpc] {
+      group az1 "Availability Zone us-west-2a" [kind: az] {
+        group pub1 "Public subnet 10.20.1.0/24" [kind: public-subnet] {
+          alb: Application Load Balancer [icon: aws:elb]
+          nat1: NAT gateway [icon: aws:vpc-nat-gateway]
+        }
+        group app1 "App subnet" [kind: private-subnet] {
+          web1: Web tier [icon: aws:ec2, sublabel: "t3.large ×3"]
+          app1n: App tier [icon: aws:ec2, sublabel: "m6i.xlarge ×4"]
+        }
+        group db1 "Data subnet" [kind: private-subnet] {
+          rds: RDS primary [icon: aws:rds, sublabel: MySQL 8.0]
+        }
+      }
+      group az2 "Availability Zone us-west-2b" [kind: az] {
+        group db2 "Data subnet" [kind: private-subnet] {
+          rds2: RDS standby [icon: aws:rds, sublabel: Multi-AZ]
+        }
+      }
+    }
+    s3: Assets bucket [icon: aws:s3]
+    cw: CloudWatch [icon: aws:cloudwatch]
+  }
+}
+
+users -> r53: DNS lookup
+users -> alb: HTTPS 443
+alb -> web1: HTTP 80
+web1 -> app1n: REST
+app1n -> rds: JDBC
+rds ..> rds2: sync replication
+app1n -> s3: uploads
+app1n -> nat1: outbound
+web1 -> cw: logs [style: dotted]
+app1n -> cw: metrics [style: dotted]

@@ -324,9 +324,27 @@ interface EdgeEnd {
   /** The node at this end, and the one at the other. */
   node: DiagramNode;
   other: string;
-  endIdx: number;
-  nextIdx: number;
+  /** Index of this end's point and of the point before it (read live: snapping can add a jog to a route). */
+  readonly endIdx: number;
+  readonly nextIdx: number;
 }
+
+function edgeEnd(route: EdgeRoute, node: DiagramNode, other: string, atEnd: boolean): EdgeEnd {
+  return {
+    route,
+    node,
+    other,
+    get endIdx() {
+      return atEnd ? route.points.length - 1 : 0;
+    },
+    get nextIdx() {
+      return atEnd ? route.points.length - 2 : 1;
+    },
+  };
+}
+
+/** How far from a node a line that has to step onto an icon's figure makes its jog. */
+const JOG = 16;
 
 const iconish = (n: DiagramNode | undefined) => n?.shape === 'icon' || n?.shape === 'person';
 
@@ -385,11 +403,10 @@ export function snapToOutlines(d: Diagram, layout: Layout, edgeIds: Iterable<str
     const e = edgeById.get(id);
     const route = layout.edges[id];
     if (!e || !route || route.points.length < 2) continue;
-    const k = route.points.length;
     const to = nodeById.get(e.to);
     const from = nodeById.get(e.from);
-    if (to && layout.nodes[to.id]) ends.push({ route, node: to, other: e.from, endIdx: k - 1, nextIdx: k - 2 });
-    if (from && layout.nodes[from.id]) ends.push({ route, node: from, other: e.to, endIdx: 0, nextIdx: 1 });
+    if (to && layout.nodes[to.id]) ends.push(edgeEnd(route, to, e.from, true));
+    if (from && layout.nodes[from.id]) ends.push(edgeEnd(route, from, e.to, false));
   }
   /** Unit direction in which the line enters the node at this end, or undefined for a degenerate segment. */
   const dir = (end: EdgeEnd) => {
@@ -420,6 +437,9 @@ export function snapToOutlines(d: Diagram, layout: Layout, edgeIds: Iterable<str
     if (!sides.has(key)) sides.set(key, []);
     sides.get(key)!.push({ end, horizontal });
   }
+  // A straight two-point line is placed by the side it reaches first, within both ends' ranges: the side at its
+  // other end keeps it where it is and spaces its own lines around it, rather than moving it back onto another.
+  const placedStraight = new Set<EdgeRoute>();
   for (const list of sides.values()) {
     const { node } = list[0].end;
     const box = layout.nodes[node.id];
@@ -430,6 +450,11 @@ export function snapToOutlines(d: Diagram, layout: Layout, edgeIds: Iterable<str
     const items: { end: EdgeEnd; cur: number; lo: number; hi: number }[] = [];
     for (const { end } of list) {
       let [a, b] = [lo, hi];
+      if (end.route.points.length === 2 && placedStraight.has(end.route)) {
+        const c = at(end);
+        items.push({ end, cur: c, lo: c, hi: c });
+        continue;
+      }
       if (end.route.points.length === 2) {
         const o = layout.nodes[end.other] ?? layout.groups[end.other];
         if (!o) continue;
@@ -443,30 +468,62 @@ export function snapToOutlines(d: Diagram, layout: Layout, edgeIds: Iterable<str
     // Aim the lines at the figure's middle, 12 px apart, keeping the order ELK gave them; where that would run a
     // line through another node, move them as little as possible instead.
     items.sort((x, y) => x.cur - y.cur);
-    const gap = items.length > 1 ? Math.min(12, (hi - lo) / (items.length - 1)) : 0;
+    const gap0 = items.length > 1 ? Math.min(12, (hi - lo) / (items.length - 1)) : 0;
+    let gap = gap0;
     const mid = figureCenter(node, box, horizontal);
-    const place = (want: (i: number) => number) => {
+    const placeWith = (want: (i: number) => number, g: number) => {
       const v = items.map((it, i) => offNeck(node, box, horizontal, Math.min(it.hi, Math.max(it.lo, want(i))), it.lo, it.hi));
-      for (let i = 1; i < v.length; i++) v[i] = Math.max(v[i], v[i - 1] + gap);
-      for (let i = v.length - 1; i >= 0; i--) v[i] = Math.min(v[i], items[i].hi, i + 1 < v.length ? v[i + 1] - gap : Infinity);
+      for (let i = 1; i < v.length; i++) v[i] = Math.max(v[i], v[i - 1] + g);
+      for (let i = v.length - 1; i >= 0; i--) v[i] = Math.min(v[i], items[i].hi, i + 1 < v.length ? v[i + 1] - g : Infinity);
       for (let i = 0; i < v.length; i++) v[i] = offNeck(node, box, horizontal, Math.max(v[i], items[i].lo), items[i].lo, items[i].hi);
       return v;
     };
-    const centered = place((i) => mid + (i - (items.length - 1) / 2) * gap);
-    const blocked = centered.some((val, i) => {
-      const { end } = items[i];
+    // A line held in place (a straight line placed from its other end) can leave too little room for the full gap
+    // on one side of it: close the lines up evenly rather than letting two of them run together.
+    const place = (want: (i: number) => number) => {
+      let v = placeWith(want, gap0);
+      for (gap = gap0; gap > 4; gap -= 1) {
+        v = placeWith(want, gap);
+        if (v.every((x, i) => i === 0 || x - v[i - 1] >= gap - 0.01)) break;
+      }
+      return v;
+    };
+    const centered = place((i) => mid + (i - (items.length - 1) / 2) * gap0);
+    // A slid segment must stay clear of other nodes (with a little room, so it doesn't graze a label) and must not
+    // run along a group's border, where it would read as part of the border.
+    const through = (end: EdgeEnd, seg: Point[]) =>
+      d.nodes.some((o) => o.id !== end.node.id && o.id !== end.other && layout.nodes[o.id] && crosses(seg, grow(layout.nodes[o.id], 4))) ||
+      Object.values(layout.groups).some((g) => alongBorder(seg, g));
+    const slid = (end: EdgeEnd, val: number) => {
       const p = end.route.points[end.endIdx];
       const q = end.route.points[end.nextIdx];
-      const seg = horizontal ? [{ ...p, y: val }, { ...q, y: val }] : [{ ...p, x: val }, { ...q, x: val }];
-      return d.nodes.some((o) => o.id !== end.node.id && o.id !== end.other && layout.nodes[o.id] && crosses(seg, layout.nodes[o.id]));
-    });
+      return horizontal ? [{ ...p, y: val }, { ...q, y: val }] : [{ ...p, x: val }, { ...q, x: val }];
+    };
+    const blocked = centered.some((val, i) => through(items[i].end, slid(items[i].end, val)) && !through(items[i].end, slid(items[i].end, items[i].cur)));
     const v = blocked ? place((i) => items[i].cur) : centered;
     items.forEach((it, i) => {
       const { route } = it.end;
+      if (route.points.length === 2) placedStraight.add(route);
       const delta = v[i] - it.cur;
       if (Math.abs(delta) < 0.01 || v[i] > it.hi + 0.01) return;
       const p = route.points[it.end.endIdx];
       const q = route.points[it.end.nextIdx];
+      // Sliding the whole segment would run it through another node (an icon's label beside this one): step onto
+      // the figure with a short jog next to the node instead, leaving the rest of the line where ELK routed it.
+      const setV = (pt: Point, val: number) => (horizontal ? { ...pt, y: val } : { ...pt, x: val });
+      if (route.points.length > 2 && through(it.end, [setV(p, v[i]), setV(q, v[i])]) && !through(it.end, [p, q])) {
+        const span = horizontal ? q.x - p.x : q.y - p.y;
+        if (Math.abs(span) > JOG + 16) {
+          const s = Math.sign(span) * JOG;
+          const j = horizontal ? { x: p.x + s, y: p.y } : { x: p.x, y: p.y + s };
+          const jog = [setV(p, v[i]), setV(j, v[i]), j];
+          if (!through(it.end, [...jog, q])) {
+            if (it.end.endIdx === 0) route.points.splice(0, 1, ...jog);
+            else route.points.splice(route.points.length - 1, 1, ...jog.reverse());
+            return;
+          }
+        }
+      }
       // Move a label that sits on this segment along with it.
       const lab = route.label;
       if (lab) {
@@ -481,6 +538,9 @@ export function snapToOutlines(d: Diagram, layout: Layout, edgeIds: Iterable<str
     });
   }
 
+  // Straighten the small steps ELK leaves in lines (where one crosses a group's border) and the ones sliding left.
+  straightenSteps(d, layout, [...new Set(ends.map((e) => e.route))]);
+
   // 2. Move every end along its last segment onto the drawn outline.
   for (const end of ends) {
     const u = dir(end);
@@ -489,6 +549,95 @@ export function snapToOutlines(d: Diagram, layout: Layout, edgeIds: Iterable<str
     if (!t) continue;
     const p = end.route.points[end.endIdx];
     end.route.points[end.endIdx] = { x: p.x + u.x * t, y: p.y + u.y * t };
+  }
+}
+
+/** A step shorter than this between two parallel stretches of a line reads as a kink, not a turn. */
+const STEP = 10;
+
+/**
+ * Remove S-shaped steps from lines: where a line runs on, steps aside and runs on in the same direction, line the
+ * two stretches up by moving one of them, when that keeps the line's ends on their nodes (an icon's figure), off
+ * other nodes and group borders, and 6 px off other lines. Small steps (ELK's, where a line crosses a group's
+ * border) go either way; bigger ones only by moving the stretch that ends at a node, which makes a line between
+ * two nodes side by side straight.
+ */
+function straightenSteps(d: Diagram, layout: Layout, routes: EdgeRoute[]) {
+  const nodeById = new Map(d.nodes.map((n) => [n.id, n]));
+  const edgeOf = new Map<EdgeRoute, { from: string; to: string }>();
+  for (const e of d.edges) if (layout.edges[e.id]) edgeOf.set(layout.edges[e.id], e);
+  const all = Object.values(layout.edges);
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.5;
+  /** Range a line's end may take across its last segment and still meet the node there. */
+  const endRange = (id: string, horizontal: boolean): [number, number] | undefined => {
+    const box = layout.nodes[id];
+    if (!box) return undefined;
+    const n = nodeById.get(id)!;
+    if (iconish(n)) return figureRange(n, box, horizontal);
+    return horizontal ? [box.y + 6, box.y + box.h - 6] : [box.x + 6, box.x + box.w - 6];
+  };
+  for (const route of routes) {
+    const e = edgeOf.get(route);
+    if (!e) continue;
+    for (let pass = 0; pass < 4; pass++) {
+      const pts = route.points;
+      let changed = false;
+      for (let i = 1; i + 2 < pts.length; i++) {
+        const [a, b, c, f] = [pts[i - 1], pts[i], pts[i + 1], pts[i + 2]];
+        const horizontal = near(a.y, b.y) && near(c.y, f.y) && near(b.x, c.x);
+        const vertical = near(a.x, b.x) && near(c.x, f.x) && near(b.y, c.y);
+        if (!horizontal && !vertical) continue;
+        const step = horizontal ? c.y - b.y : c.x - b.x;
+        if (Math.abs(step) < 0.5) continue;
+        // A bigger step is taken out only by moving a line's last stretch at a node (onto another point of it).
+        const small = Math.abs(step) < STEP;
+        // Both stretches must run the same way (an S, not a U).
+        const d1 = horizontal ? b.x - a.x : b.y - a.y;
+        const d2 = horizontal ? f.x - c.x : f.y - c.y;
+        if (d1 * d2 <= 0) continue;
+        const coord = (pt: Point) => (horizontal ? pt.y : pt.x);
+        const along = (pt: Point) => (horizontal ? pt.x : pt.y);
+        const set = (pt: Point, v: number) => (horizontal ? { ...pt, y: v } : { ...pt, x: v });
+        // Option 1 moves the stretch a→b onto c's line; option 2 moves c→f onto b's.
+        const options: { idx: [number, number]; v: number; end?: string }[] = [
+          { idx: [i - 1, i], v: coord(c), end: i - 1 === 0 ? e.from : undefined },
+          { idx: [i + 1, i + 2], v: coord(b), end: i + 2 === pts.length - 1 ? e.to : undefined },
+        ];
+        // Move the shorter stretch first.
+        if (Math.abs(d2) < Math.abs(d1)) options.reverse();
+        for (const o of options) {
+          if (!small && !o.end) continue;
+          if (o.end) {
+            const range = endRange(o.end, horizontal);
+            if (!range || o.v < range[0] - 0.01 || o.v > range[1] + 0.01) continue;
+          }
+          const moved = [set(pts[o.idx[0]], o.v), set(pts[o.idx[1]], o.v)];
+          const skip = new Set([e.from, e.to]);
+          if (d.nodes.some((n) => !skip.has(n.id) && layout.nodes[n.id] && crosses(moved, grow(layout.nodes[n.id], 4)))) continue;
+          if (Object.values(layout.groups).some((g) => alongBorder(moved, g))) continue;
+          const clash = all.some(
+            (r) =>
+              r !== route &&
+              r.points.some((p, k) => {
+                const q = r.points[k + 1];
+                if (!q) return false;
+                const parallel = horizontal ? near(p.y, q.y) : near(p.x, q.x);
+                if (!parallel || Math.abs(coord(p) - o.v) >= 6) return false;
+                const [lo, hi] = [Math.min(along(moved[0]), along(moved[1])), Math.max(along(moved[0]), along(moved[1]))];
+                return Math.min(hi, Math.max(along(p), along(q))) - Math.max(lo, Math.min(along(p), along(q))) > 2;
+              }),
+          );
+          if (clash) continue;
+          pts[o.idx[0]] = moved[0];
+          pts[o.idx[1]] = moved[1];
+          route.points = simplifyRoute(pts);
+          changed = true;
+          break;
+        }
+        if (changed) break;
+      }
+      if (!changed) break;
+    }
   }
 }
 
@@ -690,6 +839,7 @@ function labelsOnLines(d: Diagram, nodes: Record<string, Box>, groups: Record<st
     ...Object.values(nodes),
     ...d.groups.filter((g) => groups[g.id]).map((g) => ({ x: groups[g.id].x, y: groups[g.id].y, w: groupTitleWidth(g) + 8, h: 32 })),
   ];
+  const borders = d.groups.map((g) => groups[g.id]).filter(Boolean);
   const elkBox = new Map<string, Box>();
   for (const e of d.edges) {
     const r = edges[e.id];
@@ -698,31 +848,88 @@ function labelsOnLines(d: Diagram, nodes: Record<string, Box>, groups: Record<st
   // Labels that can't go on their line keep ELK's spot beside it, which every other pill must then stay off: place
   // the rest again around them until no more are left beside their lines (the set only grows, so this ends).
   const kept = new Set(d.edges.filter((e) => e.from === e.to && elkBox.has(e.id)).map((e) => e.id));
+  const clearOfBorders = (c: Box) => !borders.some((g) => straddles(c, g));
+  const clearOfLines = (id: string, c: Box) => !d.edges.some((o) => o.id !== id && crosses(edges[o.id]?.points ?? [], c));
+  /** The best of a label's spots: clear of borders and other lines, then of borders, then of lines, then any. */
+  const best = (id: string, spots: Box[]) =>
+    spots.find((c) => clearOfBorders(c) && clearOfLines(id, c)) ?? spots.find(clearOfBorders) ?? spots.find((c) => clearOfLines(id, c)) ?? spots[0];
   for (;;) {
-    const placed: Box[] = [...kept].map((id) => elkBox.get(id)!);
+    const placed = new Map<string, Box>([...kept].map((id) => [id, elkBox.get(id)!]));
     const newlyKept: string[] = [];
-    const spot = new Map<string, Box>();
+    // Nodes, group titles and other pills are never covered. Of the spots left, a pill sits best inside one group,
+    // clear of every group's border, then clear of other lines (a pill hides what passes under it); a spot over a
+    // border or a line still beats one beside the edge. Short segments are tried with less room at their ends only
+    // when nothing else fits.
+    const clear = (c: Box) => !obstacles.some((o) => overlaps(c, o, 4));
+    const onLineSpots = new Map<string, Box[]>();
+    const lineSpots = (id: string) => {
+      let spots = onLineSpots.get(id);
+      if (!spots) {
+        const r = edges[id];
+        spots = onLine(r.points, elkBox.get(id)!).filter(clear);
+        if (!spots.length) spots = onLine(r.points, elkBox.get(id)!, 4).filter(clear);
+        onLineSpots.set(id, spots);
+      }
+      return spots;
+    };
+    const freeOf = (c: Box, except?: string) => ![...placed].some(([id, o]) => id !== except && overlaps(c, o, 2));
     for (const e of d.edges) {
       const r = edges[e.id];
       if (!elkBox.has(e.id) || kept.has(e.id) || !r) continue;
-      // A pill hides what passes under it, so a spot clear of other lines is best, but one over a line beats one
-      // beside the edge; nodes, group titles and other pills are never covered.
-      const spots = onLine(r.points, elkBox.get(e.id)!).filter((c) => !obstacles.some((o) => overlaps(c, o, 4)) && !placed.some((o) => overlaps(c, o, 2)));
-      const cand = spots.find((c) => !d.edges.some((o) => o.id !== e.id && crosses(edges[o.id]?.points ?? [], c))) ?? spots[0];
+      const mine = lineSpots(e.id);
+      let cand: Box | undefined = best(e.id, mine.filter((c) => freeOf(c)));
+      // Every spot on the line is taken by one other pill: move that pill along its own line to make room.
+      for (const c of cand ? [] : mine) {
+        const blockers = [...placed].filter(([, o]) => overlaps(c, o, 2));
+        if (blockers.length !== 1 || kept.has(blockers[0][0])) continue;
+        const [other] = blockers[0];
+        const alt = best(other, lineSpots(other).filter((o) => freeOf(o, other) && !overlaps(o, c, 2)));
+        if (!alt) continue;
+        placed.set(other, alt);
+        cand = c;
+        break;
+      }
+      // No room on the line (two labelled lines side by side between the same nodes): just beside it, touching it
+      // and clear of other lines, reads as its label far better than the spot ELK left, which can be a layer away.
+      cand ??= best(e.id, besideLine(r.points, elkBox.get(e.id)!).filter((c) => clear(c) && freeOf(c) && clearOfLines(e.id, c)));
       if (!cand) {
         newlyKept.push(e.id);
         continue;
       }
-      spot.set(e.id, cand);
-      placed.push(cand);
+      placed.set(e.id, cand);
     }
     if (newlyKept.length) {
       for (const id of newlyKept) kept.add(id);
       continue;
     }
-    for (const [id, box] of elkBox) edges[id].label = spot.get(id) ?? box;
+    for (const [id, box] of elkBox) edges[id].label = placed.get(id) ?? box;
     return;
   }
+}
+
+const grow = (b: Box, m: number): Box => ({ x: b.x - m, y: b.y - m, w: b.w + 2 * m, h: b.h + 2 * m });
+
+/** Whether an orthogonal polyline runs along one of a box's sides (within 5 px of it, for more than 16 px). */
+function alongBorder(pts: Point[], g: Box): boolean {
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const run = (lo: number, hi: number, s0: number, s1: number) => Math.min(hi, Math.max(s0, s1)) - Math.max(lo, Math.min(s0, s1));
+    if (Math.abs(a.y - b.y) < 0.5) {
+      for (const y of [g.y, g.y + g.h]) if (Math.abs(a.y - y) < 5 && run(g.x, g.x + g.w, a.x, b.x) > 16) return true;
+    } else if (Math.abs(a.x - b.x) < 0.5) {
+      for (const x of [g.x, g.x + g.w]) if (Math.abs(a.x - x) < 5 && run(g.y, g.y + g.h, a.y, b.y) > 16) return true;
+    }
+  }
+  return false;
+}
+
+/** Whether a label box lies across a group's border (within 3 px of it), rather than wholly inside or outside. */
+function straddles(c: Box, g: Box): boolean {
+  const m = 3;
+  const outside = c.x + c.w < g.x - m || c.x > g.x + g.w + m || c.y + c.h < g.y - m || c.y > g.y + g.h + m;
+  const within = c.x >= g.x + m && c.y >= g.y + m && c.x + c.w <= g.x + g.w - m && c.y + c.h <= g.y + g.h - m;
+  return !outside && !within;
 }
 
 /** Whether a polyline passes through a box (shrunk by a pixel, so lines along its border don't count). */
@@ -758,7 +965,7 @@ const LABEL_CLEARANCE = 12;
  * spare at both ends (a bend, a node or an arrow head), longest segment first; then the same segments with the
  * label slid toward either end in 12 px steps, for when the middle is taken (a parallel edge's pill).
  */
-function onLine(pts: Point[], box: Box): Box[] {
+function onLine(pts: Point[], box: Box, clearance = LABEL_CLEARANCE): Box[] {
   const { w, h } = box;
   const spots: { rank: number; box: Box }[] = [];
   const segs: { a: Point; ux: number; uy: number; len: number; half: number }[] = [];
@@ -769,7 +976,7 @@ function onLine(pts: Point[], box: Box): Box[] {
     if (len < 1e-6) continue;
     const ux = (b.x - a.x) / len;
     const uy = (b.y - a.y) / len;
-    const half = Math.abs(ux) * (w / 2) + Math.abs(uy) * (h / 2) + LABEL_CLEARANCE;
+    const half = Math.abs(ux) * (w / 2) + Math.abs(uy) * (h / 2) + clearance;
     if (len >= 2 * half) segs.push({ a, ux, uy, len, half });
   }
   segs.sort((p, q) => q.len - p.len);
@@ -782,6 +989,34 @@ function onLine(pts: Point[], box: Box): Box[] {
     }
   });
   return spots.sort((p, q) => p.rank - q.rank).map((s) => s.box);
+}
+
+/** Spots for a label just beside its line, its edge 2 px from it: along each segment, longest first, either side. */
+function besideLine(pts: Point[], box: Box): Box[] {
+  const { w, h } = box;
+  const out: { rank: number; box: Box }[] = [];
+  const segs: { a: Point; ux: number; uy: number; len: number }[] = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len >= 24) segs.push({ a, ux: (b.x - a.x) / len, uy: (b.y - a.y) / len, len });
+  }
+  segs.sort((p, q) => q.len - p.len);
+  segs.forEach((sg, i) => {
+    // Offset across the segment by half the label's size across it, plus 2.
+    const off = Math.abs(sg.uy) * (w / 2) + Math.abs(sg.ux) * (h / 2) + 2;
+    const at = (t: number, side: number) => ({
+      x: sg.a.x + sg.ux * t - sg.uy * off * side - w / 2,
+      y: sg.a.y + sg.uy * t + sg.ux * off * side - h / 2,
+      w,
+      h,
+    });
+    for (let k = 0; sg.len / 2 + k * 12 <= sg.len - 12 || k === 0; k++)
+      for (const t of k ? [sg.len / 2 + k * 12, sg.len / 2 - k * 12] : [sg.len / 2])
+        for (const side of [1, -1]) out.push({ rank: k * segs.length + i, box: at(t, side) });
+  });
+  return out.sort((p, q) => p.rank - q.rank).map((s) => s.box);
 }
 
 function labelBox(label: string, center: Point): Box {

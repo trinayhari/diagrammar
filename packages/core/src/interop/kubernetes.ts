@@ -325,7 +325,8 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
       delete attrs.shape;
       delete attrs.color;
     }
-    b.node(r.id, `${r.name}\n${detail}`, attrs, r.namespace && nsGroup.has(r.namespace) ? nsGroup.get(r.namespace)! : null);
+    attrs.sublabel = detail;
+    b.node(r.id, r.name, attrs, r.namespace && nsGroup.has(r.namespace) ? nsGroup.get(r.namespace)! : null);
 
     // StatefulSet volumeClaimTemplates: one cylinder per template
     if (r.kind === 'StatefulSet') {
@@ -334,7 +335,7 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
         if (!name) continue;
         const vid = b.uniqueId(`pvc.${name}-${r.name}`, 'pvc');
         const size = t.spec?.resources?.requests?.storage;
-        b.node(vid, `${name}\nper-pod PVC${size ? ' ' + size : ''}`, { icon: 'k8s:pvc' }, r.namespace && nsGroup.has(r.namespace) ? nsGroup.get(r.namespace)! : null);
+        b.node(vid, name, { icon: 'k8s:pvc', sublabel: `per-pod PVC${size ? ' ' + size : ''}` }, r.namespace && nsGroup.has(r.namespace) ? nsGroup.get(r.namespace)! : null);
         b.edge(r.id, vid, { dedupe: true });
       }
     }
