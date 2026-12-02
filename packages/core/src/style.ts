@@ -59,7 +59,7 @@ export const THEME_DEFS: Record<string, Theme> = {
     groupFillNested: '#ffffff',
     groupStroke: '#e3e0e1',
     groupText: '#373737',
-    edge: '#9a9596',
+    edge: '#8e898a',
     edgeLabelBg: '#ffffff',
     edgeLabelBorder: '#e8e6e7',
     edgeLabelText: '#5e5a5b',

@@ -731,7 +731,7 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     const o = orient(from, to, { style, start: head(s.startArrow, 'none'), end: head(s.endArrow, 'arrow'), thick: width >= 2.5 && style === 'solid' });
     const { op, attrs } = edgeOperator(o.sem);
     const color = normalizeColor(s.strokeColor);
-    if (color && !/^#(000|000000|64748b|8b8e98|9a9596)$/.test(color)) attrs.color = paletteName(color)!;
+    if (color && !/^#(000|000000|64748b|8b8e98|9a9596|8e898a)$/.test(color)) attrs.color = paletteName(color)!;
     if (width >= 2 && width < 2.5) attrs.thickness = String(width);
     if (width > 3) attrs.thickness = String(width);
     const label = [text(e), ...(edgeLabels.get(e.id) ?? [])].filter(Boolean).join(' ');

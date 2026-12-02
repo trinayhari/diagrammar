@@ -36,7 +36,7 @@ describe('theme tokens', () => {
       groupFillNested: '#ffffff',
       groupStroke: '#e3e0e1',
       groupText: '#373737',
-      edge: '#9a9596',
+      edge: '#8e898a',
       edgeLabelBg: '#ffffff',
       edgeLabelBorder: '#e8e6e7',
       edgeLabelText: '#5e5a5b',
@@ -268,7 +268,7 @@ describe('group kinds', () => {
 describe('edges', () => {
   it('draws 1.5 px lines, dashed 6 4, dotted round dots, thick 2.5, with 8 px corners', async () => {
     const { svg } = await render('a -> b\nb ..> c\nc -> d [style: dotted]\nd => e', { icons });
-    expect(svg).toContain('stroke="#9a9596" stroke-width="1.5" stroke-linejoin="round"');
+    expect(svg).toContain('stroke="#8e898a" stroke-width="1.5" stroke-linejoin="round"');
     expect(svg).toContain('stroke-dasharray="6 4"');
     expect(svg).toContain('stroke-width="2" stroke-dasharray="0 4.5" stroke-linecap="round"');
     expect(svg).toContain('stroke-width="2.5"');
@@ -280,11 +280,11 @@ describe('edges', () => {
     const tip = pts.at(-1)!;
     expect(tip.x).toBeCloseTo(r.layout.nodes.b.x, 5);
     const edge = r.svg.slice(r.svg.indexOf('data-fd-kind="edge"'));
-    const head = /<path d="M([\d.]+),([\d.]+)L([\d.]+),([\d.]+)L([\d.]+),([\d.]+)Z" fill="#9a9596"\/>/.exec(edge)!.slice(1).map(Number);
+    const head = /<path d="M([\d.]+),([\d.]+)L([\d.]+),([\d.]+)L([\d.]+),([\d.]+)Z" fill="#8e898a"\/>/.exec(edge)!.slice(1).map(Number);
     expect(head[0]).toBeCloseTo(tip.x, 0);
     expect(head[0] - head[2]).toBeCloseTo(8, 0);
     expect(Math.abs(head[3] - head[5])).toBeCloseTo(8, 0);
-    const line = /<path d="M[\d.]+,[\d.]+L([\d.]+),[\d.]+" fill="none" stroke="#9a9596"/.exec(edge)!;
+    const line = /<path d="M[\d.]+,[\d.]+L([\d.]+),[\d.]+" fill="none" stroke="#8e898a"/.exec(edge)!;
     expect(tip.x - Number(line[1])).toBeCloseTo(7, 0);
   });
 
