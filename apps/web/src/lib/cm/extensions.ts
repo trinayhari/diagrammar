@@ -1,8 +1,8 @@
 /** CodeMirror extensions for Diagrammar: autocomplete, diagnostics, the synced-selection line, color chips. */
 import { autocompletion, type Completion, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete';
 import { setDiagnostics, type Diagnostic as CMDiagnostic } from '@codemirror/lint';
-import { RangeSetBuilder, StateEffect, StateField, type EditorState, type Text } from '@codemirror/state';
-import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view';
+import { RangeSet, RangeSetBuilder, StateEffect, StateField, type EditorState, type StateEffectType, type Text } from '@codemirror/state';
+import { Decoration, EditorView, GutterMarker, ViewPlugin, WidgetType, gutterLineClass, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { PALETTE, PALETTE_NAMES, SHAPES, THEMES, cssColor, isColor, type Diagnostic } from '@diagrammar/core';
 import { completionContext } from './context';
 import { parseCached } from '../engine';
@@ -162,28 +162,63 @@ export function pushDiagnostics(view: EditorView, diags: Diagnostic[]) {
   view.dispatch(setDiagnostics(view.state, toCmDiagnostics(view.state.doc, diags)));
 }
 
-// --- Synced-selection line highlight (canvas selection → code) ----------------------------------
+// --- Line marks: the synced selection (canvas → code) and lines an agent changed ----------------
+
+class LineNumberClass extends GutterMarker {
+  constructor(readonly elementClass: string) {
+    super();
+  }
+}
+const syncedNum = new LineNumberClass('cm-fd-synced-num');
+const agentNum = new LineNumberClass('cm-fd-agent-num');
+
+/** A set of whole lines, drawn on the line and its gutter number; kept on their lines through edits. */
+function lineMarks(lineClass: string, marker: GutterMarker, set: StateEffectType<number[]>, add?: StateEffectType<number[]>) {
+  const build = (state: EditorState, lines: Iterable<number>) => {
+    const b = new RangeSetBuilder<Decoration>();
+    for (const ln of [...new Set(lines)].sort((a, c) => a - c)) {
+      if (ln < 1 || ln > state.doc.lines) continue;
+      const l = state.doc.line(ln);
+      b.add(l.from, l.from, Decoration.line({ class: lineClass }));
+    }
+    return b.finish();
+  };
+  const linesOf = (deco: DecorationSet, state: EditorState) => {
+    const out: number[] = [];
+    deco.between(0, state.doc.length, (from) => {
+      out.push(state.doc.lineAt(from).number);
+    });
+    return out;
+  };
+  const field = StateField.define<DecorationSet>({
+    create: () => Decoration.none,
+    update(deco, tr) {
+      deco = deco.map(tr.changes);
+      for (const e of tr.effects) {
+        if (e.is(set)) deco = build(tr.state, e.value);
+        else if (add && e.is(add)) deco = build(tr.state, [...linesOf(deco, tr.state), ...e.value]);
+      }
+      return deco;
+    },
+    provide: (f) => [
+      EditorView.decorations.from(f),
+      gutterLineClass.from(f, (deco) => {
+        const b = new RangeSetBuilder<GutterMarker>();
+        for (let it = deco.iter(); it.value; it.next()) b.add(it.from, it.from, marker);
+        return b.finish() as RangeSet<GutterMarker>;
+      }),
+    ],
+  });
+  return field;
+}
 
 export const setSyncedLines = StateEffect.define<number[]>();
+export const syncedLines = lineMarks('cm-fd-synced', syncedNum, setSyncedLines);
 
-export const syncedLines = StateField.define<DecorationSet>({
-  create: () => Decoration.none,
-  update(deco, tr) {
-    deco = deco.map(tr.changes);
-    for (const e of tr.effects)
-      if (e.is(setSyncedLines)) {
-        const b = new RangeSetBuilder<Decoration>();
-        for (const ln of [...new Set(e.value)].sort((a, c) => a - c)) {
-          if (ln < 1 || ln > tr.state.doc.lines) continue;
-          const l = tr.state.doc.line(ln);
-          b.add(l.from, l.from, Decoration.line({ class: 'cm-fd-synced' }));
-        }
-        deco = b.finish();
-      }
-    return deco;
-  },
-  provide: (f) => EditorView.decorations.from(f),
-});
+/** Lines an agent added or changed: violet until the person reviews them (setAgentLines([]) clears). */
+export const setAgentLines = StateEffect.define<number[]>();
+export const addAgentLines = StateEffect.define<number[]>();
+export const agentLines = lineMarks('cm-fd-agent', agentNum, setAgentLines, addAgentLines);
 
 // --- Flash of lines changed by someone else ------------------------------------------------------
 

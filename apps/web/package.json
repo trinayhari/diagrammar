@@ -22,8 +22,10 @@
     "@codemirror/view": "^6.44.2",
     "@diagrammar/core": "workspace:*",
     "@diagrammar/icons": "workspace:*",
+    "@fontsource/geist": "^5.3.0",
+    "@fontsource/geist-mono": "^5.3.0",
     "@lezer/highlight": "^1.2.5",
-    "lucide-react": "^1.85.0",
+    "lucide-react": "^1.86.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

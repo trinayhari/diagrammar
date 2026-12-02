@@ -132,6 +132,13 @@ export class ApiBackend implements Backend {
     return [...(r.entries ?? [])].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
   }
 
+  /** Fresh server info (agent presence changes; the rest doesn't). */
+  async refreshInfo(): Promise<BackendInfo> {
+    const info = await this.req<Omit<BackendInfo, 'kind'>>('GET', '/api/info');
+    Object.assign(this.info, info, { kind: 'api' });
+    return this.info;
+  }
+
   async historySource(name: string, id: string): Promise<string> {
     const r = await this.req<{ source: string }>('GET', `/api/diagrams/${encodeName(name)}/history/${encodeURIComponent(id)}`);
     return r.source;
@@ -160,7 +167,7 @@ export class ApiBackend implements Backend {
   private connect() {
     const es = this.makeES(`${this.base}/api/events`);
     this.es = es;
-    const on = (type: 'change' | 'delete' | 'rename') =>
+    const on = (type: 'change' | 'delete' | 'rename' | 'agent') =>
       es.addEventListener(type, (e: MessageEvent) => {
         try {
           const data = JSON.parse(e.data);
@@ -172,6 +179,7 @@ export class ApiBackend implements Backend {
     on('change');
     on('delete');
     on('rename');
+    on('agent');
     es.onopen = () => this.emit({ type: 'status', connected: true });
     // EventSource reconnects by itself; tell the UI meanwhile.
     es.onerror = () => this.emit({ type: 'status', connected: false });

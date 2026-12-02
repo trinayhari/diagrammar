@@ -3,6 +3,8 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffec
 import { addNodeOps, connectOps, connectToNewNodeOps, dragParent, dragRoots, draggedNodes, dropTargetGroup, labelOp, movedPositions, reparentOps, withParent } from '../lib/canvasOps';
 import { changedIds, dragLayout, type LayoutPart, type View } from '../lib/engine';
 import { ARROW_DIRECTIONS, currentNode, cycleNode, nearestInDirection, nearestTo } from '../lib/keynav';
+import { snapDelta, type Guide } from '../lib/snap';
+import { Pin, Sparkles } from 'lucide-react';
 
 const KINDS: Array<[LayoutPart, string]> = [
   ['nodes', 'node'],
@@ -53,6 +55,14 @@ export interface CanvasProps {
   emptyHint?: ReactNode;
   /** Width covered by floating UI on the right (the inspector); reveals keep elements out from under it. */
   rightInset?: number;
+  /** The toolbar's tool: with "connect", dragging from anywhere on a node draws an edge. */
+  tool?: 'select' | 'connect';
+  /** Called when a connector tool gesture ends (the tool goes back to select). */
+  onToolDone?: () => void;
+  /** Elements an agent just changed: a violet ring and name badge while `fresh`, then a dot until looked at. */
+  agent?: { keys: Selection; fresh: boolean; label: string } | null;
+  /** Nodes with a problem (unknown icon): node id → message, drawn as a dashed red ring and a pill. */
+  problems?: Record<string, string>;
 }
 
 type Gesture =
@@ -69,6 +79,8 @@ type Gesture =
       parent: string | null;
       /** The group a drop puts them in (when it differs from `parent`), with where to show the hint. */
       target?: { group: string | null; at: Point };
+      /** The delta after alignment snapping, applied on drop. */
+      snap?: { dx: number; dy: number };
     }
   | { kind: 'connect'; from: string; start: Point; cur: Point; target: string | null; overUi?: boolean }
   | { kind: 'marquee'; start: Point; cur: Point; additive: boolean; base: Selection }
@@ -110,6 +122,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
   /** Elements of the rendered SVG replaced in place during a drag (React's innerHTML is restored after). */
   const patched = useRef<Record<LayoutPart, Set<string>>>({ nodes: new Set(), groups: new Set(), edges: new Set() });
   const [hover, setHover] = useState<string | null>(null);
+  const [guides, setGuides] = useState<Guide[]>([]);
   const [space, setSpace] = useState(false);
   const [editing, setEditing] = useState<{ key: string; value: string; box: Box } | null>(null);
   const raf = useRef(0);
@@ -155,8 +168,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       if (!box || !host) return;
       const W = host.clientWidth;
       const H = host.clientHeight;
-      // Leave room for the toolbar on the left and the zoom controls at the bottom.
-      const m = { l: 76, r: 28, t: 36, b: 64 };
+      // Leave room for the floating toolbar and zoom controls at the bottom (and the agent toast on top).
+      const m = { l: 32, r: 32 + (propsRef.current.rightInset ?? 0), t: 60, b: 76 };
       const aw = Math.max(80, W - m.l - m.r);
       const ah = Math.max(80, H - m.t - m.b);
       const s = clamp(Math.min(aw / box.w, ah / box.h), MIN_ZOOM, 1.25);
@@ -341,6 +354,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
         gRef.current = null;
         setGesture(null);
         setDrag(null);
+        setGuides([]);
         restoreRef.current();
         return;
       }
@@ -443,6 +457,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
         if (!v) return;
         const l = dragLayout(v, positions, intoGroup === undefined ? v.diagram : withParent(v.diagram, roots, intoGroup));
         patchDrag(l);
+        // The moved nodes lift while they're dragged.
+        const root = svgHost.current?.querySelector('svg');
+        for (const id of Object.keys(positions)) root?.querySelector(`[data-fd-kind="node"][data-fd-id="${CSS.escape(id)}"]`)?.classList.add('fd-lift');
         setDrag({ layout: l });
       });
     },
@@ -470,6 +487,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
     }
     const key = hitKey(e.target);
     const sel = propsRef.current.selection;
+    // Connector tool: a drag from anywhere on a node draws an edge from it.
+    if (key && props.tool === 'connect' && !readOnly && key.startsWith('node:') && view?.layout.nodes[parseRefKey(key).id]) {
+      const b = view.layout.nodes[parseRefKey(key).id];
+      el.current!.setPointerCapture(e.pointerId);
+      setGestureBoth({ kind: 'connect', from: parseRefKey(key).id, start: { x: b.x + b.w / 2, y: b.y + b.h / 2 }, cur: world, target: null });
+      return;
+    }
     if (key) {
       const additive = e.shiftKey || e.metaKey || e.ctrlKey;
       let next = sel;
@@ -527,7 +551,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       const r = el.current!.getBoundingClientRect();
       const target = over !== g.parent ? { group: over, at: { x: e.clientX - r.left, y: e.clientY - r.top } } : undefined;
       if (target || g.target) setGestureBoth({ ...g, target });
-      renderDrag(movedPositions(g.starts, dx, dy, e.altKey ? 0 : 1), target ? target.group : undefined, g.roots);
+      // Align with other nodes (Alt drags freely): snap the delta and show pink guides.
+      const snapped = e.altKey || !v ? { dx, dy, guides: [] } : snapToOthers(v, g, dx, dy, 6 / vpRef.current.s);
+      g.snap = { dx: snapped.dx, dy: snapped.dy };
+      setGuides(snapped.guides);
+      renderDrag(movedPositions(g.starts, snapped.dx, snapped.dy, e.altKey ? 0 : 1), target ? target.group : undefined, g.roots);
     } else if (g.kind === 'connect') {
       const under = document.elementFromPoint(e.clientX, e.clientY);
       // Over the inspector or the toolbars, a drop means nothing (it must not add a node hidden under them).
@@ -560,9 +588,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
     const world = toWorld(e.clientX, e.clientY);
     if (g.kind === 'drag') {
       cancelAnimationFrame(raf.current);
+      setGuides([]);
       if (g.moved) {
-        const dx = (e.clientX - g.startClient.x) / vpRef.current.s;
-        const dy = (e.clientY - g.startClient.y) / vpRef.current.s;
+        const dx = g.snap?.dx ?? (e.clientX - g.startClient.x) / vpRef.current.s;
+        const dy = g.snap?.dy ?? (e.clientY - g.startClient.y) / vpRef.current.s;
         const positions = movedPositions(g.starts, dx, dy, e.altKey ? 0 : 1);
         // A membership change re-runs ELK (async): keep the drag frame on screen until its SVG replaces it.
         if (g.target && view) {
@@ -583,6 +612,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       }
       setDrag(null);
     } else if (g.kind === 'connect' && view) {
+      if (props.tool === 'connect') props.onToolDone?.();
       if (g.target) {
         const to = parseRefKey(g.target).id;
         const ops = connectOps(view.diagram, g.from, to);
@@ -657,72 +687,155 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
     if (op) props.onApply([op], { select: [ed.key] });
   };
 
-  // Overlay ----------------------------------------------------------------------------------
+  // Overlay (editor-only states, docs/DESIGN.md section E; never exported) ---------------------
   const s = vp.s;
   const overlay: ReactNode[] = [];
+  const badges: ReactNode[] = [];
+  const toScreen = (p: Point) => ({ x: vp.x + p.x * s, y: vp.y + p.y * s });
   if (layout) {
-    const outline = (key: string, cls: string) => {
+    const RING = 4 / s;
+    const edgePath = (id: string) => {
+      const route = layout.edges[id];
+      return route?.points.length ? route.points.map((p, i) => `${i ? 'L' : 'M'}${p.x},${p.y}`).join('') : null;
+    };
+    const outline = (key: string, cls: string, pad = RING) => {
       const r = parseRefKey(key);
       if (r.kind === 'edge') {
-        const route = layout.edges[r.id];
-        if (!route?.points.length) return null;
-        const d = route.points.map((p, i) => `${i ? 'L' : 'M'}${p.x},${p.y}`).join('');
+        const d = edgePath(r.id);
+        const label = layout.edges[r.id]?.label;
+        if (!d) return null;
         return (
           <g key={cls + key} className={cls}>
             <path d={d} className="ov-edge" />
-            {route.label && <rect x={route.label.x - 3} y={route.label.y - 2} width={route.label.w + 6} height={route.label.h + 4} rx={5} className="ov-edge-label" />}
+            {label && <rect x={label.x - 3} y={label.y - 2} width={label.w + 6} height={label.h + 4} rx={(label.h + 4) / 2} className="ov-edge-label" />}
           </g>
         );
       }
       const b = r.kind === 'node' ? layout.nodes[r.id] : layout.groups[r.id];
       if (!b) return null;
-      const pad = 4 / Math.max(s, 0.5);
-      return <rect key={cls + key} className={cx(cls, r.kind === 'group' && 'group')} x={b.x - pad} y={b.y - pad} width={b.w + pad * 2} height={b.h + pad * 2} rx={r.kind === 'group' ? 12 : 9} />;
+      return <rect key={cls + key} className={cx(cls, r.kind === 'group' && 'group')} x={b.x - pad} y={b.y - pad} width={b.w + pad * 2} height={b.h + pad * 2} rx={(r.kind === 'group' ? 12 : 10) + pad} />;
     };
-    if (hover && !gesture && !props.selection.includes(`node:${hover}`)) overlay.push(outline(`node:${hover}`, 'ov-hover'));
+    const ports = (id: string, out: number, key: string) => {
+      const b = layout.nodes[id];
+      if (!b) return null;
+      const pts = [
+        { x: b.x + b.w + out, y: b.y + b.h / 2, side: 'r' },
+        { x: b.x + b.w / 2, y: b.y + b.h + out, side: 'b' },
+        { x: b.x - out, y: b.y + b.h / 2, side: 'l' },
+        { x: b.x + b.w / 2, y: b.y - out, side: 't' },
+      ];
+      return (
+        <g key={key} className="ov-handles">
+          {pts.map((p) => (
+            <g key={p.side} data-handle={id} data-x={p.x} data-y={p.y} className="ov-handle">
+              <circle cx={p.x} cy={p.y} r={11 / s} className="ov-handle-hit" />
+              <circle cx={p.x} cy={p.y} r={4 / s} className="ov-handle-dot" />
+            </g>
+          ))}
+        </g>
+      );
+    };
+
+    // Problems: a dashed red ring and the message below the node.
+    for (const [id, msg] of Object.entries(props.problems ?? {})) {
+      const b = layout.nodes[id];
+      if (!b) continue;
+      overlay.push(<rect key={`problem-${id}`} className="ov-problem" x={b.x - RING} y={b.y - RING} width={b.w + RING * 2} height={b.h + RING * 2} rx={10 + RING} />);
+      const p = toScreen({ x: b.x + b.w / 2, y: b.y + b.h });
+      badges.push(
+        <span key={`pp-${id}`} className="problem-pill" style={{ left: p.x, top: p.y + 8 }}>
+          {msg}
+        </span>,
+      );
+    }
+    // Changed by an agent: violet ring and wash with a name badge while fresh, then a dot until looked at.
+    const ag = props.agent;
+    if (ag?.keys.length) {
+      for (const k of ag.keys) {
+        const r = parseRefKey(k);
+        if (r.kind === 'edge') {
+          const d = edgePath(r.id);
+          const label = layout.edges[r.id]?.label;
+          if (d && ag.fresh)
+            overlay.push(
+              <g key={`agent-${k}`}>
+                <path d={d} className="ov-agent-edge" />
+                {label && <rect x={label.x - 1} y={label.y} width={label.w + 2} height={label.h} rx={label.h / 2} className="ov-agent-pill" />}
+              </g>,
+            );
+          continue;
+        }
+        const b = r.kind === 'node' ? layout.nodes[r.id] : layout.groups[r.id];
+        if (!b) continue;
+        if (ag.fresh) {
+          overlay.push(outline(k, 'ov-agent'));
+          if (r.kind === 'node') {
+            const p = toScreen({ x: b.x + b.w + RING, y: b.y - RING });
+            badges.push(
+              <span key={`ab-${k}`} className="agent-badge" style={{ left: p.x + 10, top: p.y }} data-testid="agent-badge">
+                <Sparkles size={11} strokeWidth={2} />
+                {ag.label}
+              </span>,
+            );
+          }
+        } else if (r.kind === 'node') overlay.push(<circle key={`ad-${k}`} className="ov-agent-dot" cx={b.x + b.w} cy={b.y} r={4 / s} />);
+      }
+    }
+    if (hover && !gesture && !props.selection.includes(`node:${hover}`)) overlay.push(outline(`node:${hover}`, 'ov-hover', 0));
     for (const k of props.selection) overlay.push(outline(k, 'ov-sel'));
-    for (const k of props.flash.keys) overlay.push(<g key={`flash-${props.flash.seq}-${k}`}>{outline(k, 'ov-flash')}</g>);
+    for (const k of props.flash.keys) if (!ag?.keys.includes(k)) overlay.push(<g key={`flash-${props.flash.seq}-${k}`}>{outline(k, 'ov-agent')}</g>);
     if (gesture?.kind === 'connect') {
-      if (gesture.target) overlay.push(outline(gesture.target, 'ov-target'));
+      if (gesture.target) {
+        const tr = parseRefKey(gesture.target);
+        const b = tr.kind === 'node' ? layout.nodes[tr.id] : layout.groups[tr.id];
+        if (b) {
+          overlay.push(<rect key="target-halo" className="ov-target-halo" x={b.x - 1.5 / s} y={b.y - 1.5 / s} width={b.w + 3 / s} height={b.h + 3 / s} rx={10} />);
+          overlay.push(<rect key="target" className="ov-target" x={b.x} y={b.y} width={b.w} height={b.h} rx={10} />);
+        }
+      }
       overlay.push(<line key="connect" className="ov-connect" x1={gesture.start.x} y1={gesture.start.y} x2={gesture.cur.x} y2={gesture.cur.y} />);
-      overlay.push(<circle key="connect-end" className="ov-connect-end" cx={gesture.cur.x} cy={gesture.cur.y} r={4 / s} />);
+      overlay.push(<circle key="connect-end" className="ov-connect-end" cx={gesture.cur.x} cy={gesture.cur.y} r={3 / s} />);
     }
     if (gesture?.kind === 'drag' && gesture.target?.group) overlay.push(outline(`group:${gesture.target.group}`, 'ov-drop'));
     if (gesture?.kind === 'marquee') {
       const r = rectFrom(gesture.start, gesture.cur);
-      overlay.push(<rect key="marquee" className="ov-marquee" x={r.x} y={r.y} width={r.w} height={r.h} />);
+      overlay.push(<rect key="marquee" className="ov-marquee" x={r.x} y={r.y} width={r.w} height={r.h} rx={4 / s} />);
     }
-    // Connect handles on the hovered (or single selected) node.
-    const handleFor = !readOnly && !gesture && !editing ? (hover ?? (props.selection.length === 1 && props.selection[0].startsWith('node:') ? props.selection[0].slice(5) : null)) : null;
-    if (handleFor && layout.nodes[handleFor]) {
-      const b = layout.nodes[handleFor];
-      const off = 12 / s;
-      const pts = [
-        { x: b.x + b.w + off, y: b.y + b.h / 2, side: 'r' },
-        { x: b.x + b.w / 2, y: b.y + b.h + off, side: 'b' },
-        { x: b.x - off, y: b.y + b.h / 2, side: 'l' },
-        { x: b.x + b.w / 2, y: b.y - off, side: 't' },
-      ];
+    for (const g of guides)
       overlay.push(
-        <g key="handles" className="ov-handles">
-          {pts.map((p) => (
-            <g key={p.side} data-handle={handleFor} data-x={p.x} data-y={p.y} className="ov-handle">
-              <circle cx={p.x} cy={p.y} r={11 / s} className="ov-handle-hit" />
-              <circle cx={p.x} cy={p.y} r={5 / s} className="ov-handle-dot" />
-            </g>
-          ))}
-        </g>,
+        g.axis === 'x' ? (
+          <line key={`guide-x-${g.at}`} className="ov-snap" x1={g.at} x2={g.at} y1={g.from - 12 / s} y2={g.to + 12 / s} />
+        ) : (
+          <line key={`guide-y-${g.at}`} className="ov-snap" y1={g.at} y2={g.at} x1={g.from - 12 / s} x2={g.to + 12 / s} />
+        ),
+      );
+    // Connect ports: on the hovered node's sides, or on the single selected node's ring.
+    if (!readOnly && !gesture && !editing) {
+      const sel1 = props.selection.length === 1 && props.selection[0].startsWith('node:') ? props.selection[0].slice(5) : null;
+      if (sel1 && layout.nodes[sel1]) overlay.push(ports(sel1, RING, 'ports-sel'));
+      if (hover && hover !== sel1 && layout.nodes[hover]) overlay.push(ports(hover, 0, 'ports-hover'));
+    }
+    // Pinned nodes (placed by hand) show a pin while hovered, selected or dragged.
+    const pinned = view?.diagram.positions ?? {};
+    const pinFor = new Set<string>([...(hover ? [hover] : []), ...props.selection.filter((k) => k.startsWith('node:')).map((k) => k.slice(5)), ...(gesture?.kind === 'drag' ? Object.keys(gesture.starts) : [])]);
+    for (const id of pinFor) {
+      const b = layout.nodes[id];
+      if (!b || !pinned[id]) continue;
+      const p = toScreen({ x: b.x, y: b.y });
+      badges.push(
+        <span key={`pin-${id}`} className="pin-badge" style={{ left: p.x - 2, top: p.y - 2 }} title="Position pinned">
+          <Pin size={13} />
+        </span>,
       );
     }
   }
 
   const cursor = gesture?.kind === 'pan' || space ? (gesture?.kind === 'pan' ? 'grabbing' : 'grab') : gesture?.kind === 'connect' ? 'crosshair' : gesture?.kind === 'drag' && gesture.moved ? 'grabbing' : undefined;
-  const dotColor = props.dark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.09)';
   const grid = 20 * s;
 
   return (
     <div
-      className={cx('canvas', readOnly && 'read-only', hover && 'hovering')}
+      className={cx('canvas', readOnly && 'read-only', hover && 'hovering', props.tool === 'connect' && 'tool-connect')}
       ref={el}
       tabIndex={0}
       role="application"
@@ -731,7 +844,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       data-testid="canvas"
       style={{
         backgroundColor: props.background,
-        backgroundImage: `radial-gradient(${dotColor} ${Math.max(0.8, 1.1 * Math.min(s, 1.5))}px, transparent 0)`,
+        // The dot grid: 1 px dots every 20 px (scaled with the zoom, never under 0.8 px).
+        backgroundImage: `radial-gradient(var(--dot) ${Math.max(0.8, Math.min(s, 1.4))}px, transparent ${Math.max(0.8, Math.min(s, 1.4))}px)`,
         backgroundSize: `${grid}px ${grid}px`,
         backgroundPosition: `${vp.x % grid}px ${vp.y % grid}px`,
         cursor,
@@ -741,6 +855,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       onPointerUp={onPointerUp}
       onPointerCancel={() => {
         cancelAnimationFrame(raf.current);
+        setGuides([]);
         setGestureBoth(null);
         setDrag(null);
         restoreSvg();
@@ -765,6 +880,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
           />
         )}
       </div>
+      <div className="canvas-badges" aria-hidden="true">
+        {badges}
+      </div>
       {gesture?.kind === 'drag' && gesture.target && view && (
         <div className="drop-hint" style={{ left: gesture.target.at.x + 14, top: gesture.target.at.y + 18 }} data-testid="drop-hint">
           {gesture.target.group
@@ -780,6 +898,23 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
     </div>
   );
 });
+
+/** Snap a drag of these nodes to the other nodes' edges and centres. */
+function snapToOthers(v: View, g: { starts: Record<string, Point> }, dx: number, dy: number, threshold: number) {
+  const ids = Object.keys(g.starts);
+  const boxes = ids.map((id) => v.layout.nodes[id]).filter((b): b is Box => !!b);
+  if (!boxes.length) return { dx, dy, guides: [] as Guide[] };
+  const x0 = Math.min(...boxes.map((b) => b.x));
+  const y0 = Math.min(...boxes.map((b) => b.y));
+  const box = { x: x0, y: y0, w: Math.max(...boxes.map((b) => b.x + b.w)) - x0, h: Math.max(...boxes.map((b) => b.y + b.h)) - y0 };
+  const moving = new Set(ids);
+  const others = v.diagram.nodes
+    .filter((n) => !moving.has(n.id))
+    .map((n) => v.layout.nodes[n.id])
+    .filter((b): b is Box => !!b)
+    .slice(0, 500);
+  return snapDelta(box, others, dx, dy, threshold);
+}
 
 /** What a screen reader hears for a selected element. */
 function selectionLabel(view: View, key: string): string {

@@ -20,6 +20,7 @@ import {
   type EditOp,
   type Layout,
 } from '@diagrammar/core';
+import type { AgentActivity } from './activity.js';
 import { ConflictError, ExistsError, DiagrammarError, NotFoundError } from './errors.js';
 import { DATA_DIRS } from './names.js';
 import { defaultIcons, type IconRegistry } from './icons.js';
@@ -45,6 +46,10 @@ export interface McpOptions {
    * that's / or the home folder), the workspace and the --allow-read folders, after following symlinks.
    */
   allowWrite?: string[];
+  /** Where to record which agent called which tool (the editor's agent presence). */
+  activity?: AgentActivity;
+  /** The transport this server is connected to, for `activity` (default "stdio"). */
+  transport?: 'stdio' | 'http';
 }
 
 /** Longest side of images returned to agents: big enough to read labels, small enough for their context. */
@@ -441,6 +446,20 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
     { name: 'diagrammar', title: 'Diagrammar', version: packageVersion() },
     { instructions: SERVER_INSTRUCTIONS, capabilities: { logging: {} } },
   );
+
+  // Agent presence: every tool call is recorded with the client's name (over stdio it's known from
+  // initialize; stateless HTTP requests don't carry it, so the HTTP handler records hellos itself).
+  const activity = opts.activity;
+  const transport = opts.transport ?? 'stdio';
+  if (activity) {
+    if (transport === 'stdio') server.server.oninitialized = () => activity.hello(server.server.getClientVersion()?.name, 'stdio');
+    const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
+    (server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (name: unknown, config: unknown, cb: unknown) =>
+      register(name, config, (args: unknown, extra: unknown) => {
+        activity.toolCall(String(name), args, { client: transport === 'stdio' ? server.server.getClientVersion()?.name : undefined, transport });
+        return (cb as (a: unknown, e: unknown) => unknown)(args, extra);
+      });
+  }
 
   /** Render and build the standard "here's your diagram" answer: summary, diagnostics, link and image. */
   async function diagramReport(headline: string, name: string, source: string, version: string, extra: string[] = []): Promise<ToolContent> {

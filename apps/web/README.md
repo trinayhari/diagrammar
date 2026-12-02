@@ -31,6 +31,11 @@ dev proxy elsewhere.
 | One undo history for both panes | `src/lib/undo.ts` |
 | CodeMirror language, autocomplete, lint, color chips | `src/lib/cm/` |
 | Backends | `src/lib/backend/` |
+| Agent presence, the "Changed by agent" toast, agent line and canvas marks | `src/lib/agents.ts`, `App.tsx` |
+| Floating toolbar, inspector, canvas states (rings, ports, snap guides) | `src/components/Toolbar.tsx`, `Inspector.tsx`, `Canvas.tsx`, `src/lib/snap.ts` |
+
+The look follows `docs/DESIGN.md` (tokens in `src/styles/app.css`): Geist and Geist Mono, self-hosted from
+`@fontsource`, and Lucide icons (16 px, stroke 1.75, set once with `LucideProvider` in `main.tsx`).
 
 ELK runs without pinned positions and its result is cached by the layout-relevant structure (ids, labels,
 shapes, sizes, groups, edges, direction, spacing). Dragging, recoloring and re-pinning therefore never
@@ -38,11 +43,14 @@ re-run ELK: `applyPinned` moves the pinned nodes and re-routes their edges, whic
 every frame of a drag.
 
 ## Screenshots
-Also see `docs/images/`: `editor.png` (light), `editor-dark.png` (dark mode: dark canvas, and a diagram with no `theme`
-drawn dark), `connect-agent.png` (MCP config snippets). Here:
-- `screenshots/selection-sync.png`: a node selected on the canvas, its line highlighted in the code, the inspector
+Also see `docs/images/`: `editor.png` (light), `editor-dark.png` (dark), `connect-agent.png` (client cards, command,
+live status). Here (1440×900):
+- `screenshots/editor-light.png`, `screenshots/editor-dark.png`: an agent's change (toast, violet ring and badge, violet
+  source lines) with a node selected (selection ring and ports, its line highlighted, the inspector)
+- `screenshots/connect-agent.png`: Connect an agent
+- `screenshots/selection-sync.png`: same as editor-light
 - `screenshots/new-diagram.png`: new diagram from a template
 - `screenshots/import-mermaid.png`: the import dialog (paste or files, detected format, live preview, warnings)
 - `screenshots/conflict-banner.png`: an agent's change while you had unsaved edits, ready to merge
-- `screenshots/history.png`: history with one line per change and author chips
+- `screenshots/history.png`: history (the Saved badge opens it), one line per change with author chips
 - `screenshots/export-menu.png`: SVG, PNG, draw.io, Excalidraw, Mermaid

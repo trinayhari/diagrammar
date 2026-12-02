@@ -1,11 +1,12 @@
-import { EXAMPLES } from '@diagrammar/core';
-import { Check, Copy, FileText, Sparkles } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import type { BackendInfo } from '../lib/backend/types';
+import { EXAMPLES, SYNTAX_GUIDE } from '@diagrammar/core';
+import { Asterisk, BookOpen, Check, CircleCheck, CodeXml, Copy, FileText, Globe, Monitor, MousePointer2, Server, Sparkles, Terminal } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { agentLabel, agentStatus } from '../lib/agents';
+import type { AgentPresence, BackendInfo } from '../lib/backend/types';
 import { diffLines } from '../lib/diff';
-import { isMac, normalizeDiagramName } from '../lib/util';
+import { isMac, normalizeDiagramName, timeAgo } from '../lib/util';
 import { WELCOME_SOURCE } from '../lib/welcome';
-import { Button, Dialog, cx, useCopy } from './ui';
+import { Button, Dialog, IconButton, cx, radioGroupKeys, useCopy } from './ui';
 
 export function ConfirmDialog(props: { title: string; message: React.ReactNode; confirm: string; danger?: boolean; onConfirm: () => void; onClose: () => void }) {
   return (
@@ -171,33 +172,6 @@ export function NewDiagramDialog(props: {
   );
 }
 
-function Snippet({ label, code, note }: { label: string; code: string; note?: React.ReactNode }) {
-  const copy = useCopy();
-  const [done, setDone] = useState(false);
-  return (
-    <div className="snippet">
-      <div className="snippet-head">
-        <span>{label}</span>
-        <button
-          type="button"
-          className="link-btn"
-          onClick={() => {
-            void copy(code, `${label} copied`);
-            setDone(true);
-            setTimeout(() => setDone(false), 1500);
-          }}
-        >
-          {done ? <Check size={13} /> : <Copy size={13} />} {done ? 'Copied' : 'Copy'}
-        </button>
-      </div>
-      <pre>
-        <code>{code}</code>
-      </pre>
-      {note && <div className="snippet-note">{note}</div>}
-    </div>
-  );
-}
-
 /** How agents start this Diagrammar: what the server says (a source checkout runs `node …/cli.js`), else npx. */
 export function connectLaunch(info: BackendInfo | null): { command: string; args: string[] } {
   const l = info?.launch;
@@ -209,64 +183,244 @@ export function shellLine(words: string[]): string {
   return words.map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`)).join(' ');
 }
 
-export function ConnectDialog(props: { info: BackendInfo | null; onClose: () => void }) {
+export type ClientId = 'claude-code' | 'codex' | 'cursor' | 'claude-desktop' | 'vscode' | 'http';
+
+interface ClientSetup {
+  /** Step 2's title. */
+  step: string;
+  /** A terminal command (shown after a `$`), or a config file's JSON. */
+  code: string;
+  kind: 'shell' | 'json' | 'url';
+  note?: ReactNode;
+}
+
+/** The six clients the dialog knows, with their logo tile. */
+export const CLIENTS: Array<{ id: ClientId; name: string; color: string; Icon: typeof Asterisk }> = [
+  { id: 'claude-code', name: 'Claude Code', color: '#D97757', Icon: Asterisk },
+  { id: 'codex', name: 'Codex', color: '#1C1D21', Icon: Terminal },
+  { id: 'cursor', name: 'Cursor', color: '#2B2C31', Icon: MousePointer2 },
+  { id: 'claude-desktop', name: 'Claude Desktop', color: '#C4673F', Icon: Monitor },
+  { id: 'vscode', name: 'VS Code', color: '#0078D4', Icon: CodeXml },
+  { id: 'http', name: 'Any client (HTTP)', color: '#5B5E66', Icon: Globe },
+];
+
+/** What to run or paste for each client, for this server (its launch command, folder and MCP URL). */
+export function clientSetup(id: ClientId, info: BackendInfo | null, origin = typeof location !== 'undefined' ? location.origin : 'http://127.0.0.1:5178'): ClientSetup {
+  const launch = connectLaunch(info);
+  const dir = info?.dir;
+  const args = [...launch.args, 'mcp', ...(dir ? ['--dir', dir] : ['--dir', './diagrams'])];
+  const line = shellLine([launch.command, ...args]);
+  const url = info?.mcpUrl ?? `${origin}/mcp`;
+  const server = { command: launch.command, args };
+  switch (id) {
+    case 'claude-code':
+      return { step: "Add the server, in your project's folder", kind: 'shell', code: `claude mcp add diagrammar -- ${line}` };
+    case 'codex':
+      return { step: "Add the server, in your project's folder", kind: 'shell', code: `codex mcp add diagrammar -- ${line}` };
+    case 'vscode':
+      return { step: 'Add the server to VS Code', kind: 'shell', code: `code --add-mcp ${shellLine([JSON.stringify({ name: 'diagrammar', ...server })])}` };
+    case 'cursor':
+      return { step: 'Add it to .cursor/mcp.json in your project', kind: 'json', code: JSON.stringify({ mcpServers: { diagrammar: server } }, null, 2), note: 'Or Cursor Settings › MCP › Add new server.' };
+    case 'claude-desktop':
+      return {
+        step: 'Add it to claude_desktop_config.json',
+        kind: 'json',
+        code: JSON.stringify({ mcpServers: { diagrammar: server } }, null, 2),
+        note: 'Claude Desktop: Settings › Developer › Edit config, then restart the app.',
+      };
+    case 'http':
+      return { step: 'Point your client at the MCP endpoint (Streamable HTTP)', kind: 'url', code: url, note: <>Claude Code over HTTP: <code>claude mcp add --transport http diagrammar {url}</code></> };
+  }
+}
+
+function CopyButton(props: { text: string; what: string }) {
+  const copy = useCopy();
+  const [done, setDone] = useState(false);
+  return (
+    <IconButton
+      label={`Copy ${props.what}`}
+      onClick={() => {
+        void copy(props.text, `${props.what[0].toUpperCase()}${props.what.slice(1)} copied`);
+        setDone(true);
+        setTimeout(() => setDone(false), 1500);
+      }}
+    >
+      {done ? <Check /> : <Copy />}
+    </IconButton>
+  );
+}
+
+/** A one-line command that may be wider than its box: it scrolls (focusable, for keys) and fades at the edge. */
+function ScrollPre(props: { text: string; label: string }) {
+  const ref = useRef<HTMLPreElement>(null);
+  const [over, setOver] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const check = () => setOver(el.scrollWidth - el.clientWidth > 1 && el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+    check();
+    el.addEventListener('scroll', check, { passive: true });
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(check) : null;
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener('scroll', check);
+      ro?.disconnect();
+    };
+  }, [props.text]);
+  return (
+    <pre ref={ref} className={cx(over && 'overflows')} tabIndex={over ? 0 : undefined} aria-label={props.label} title={over ? props.text : undefined}>
+      {props.text}
+    </pre>
+  );
+}
+
+/** "2 min ago" / "12s ago" for the status box. */
+function since(at: string | number, now: number): string {
+  const s = Math.max(0, Math.round((now - new Date(at).getTime()) / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  return timeAgo(at);
+}
+
+const PROMPT = 'Draw our checkout flow as a Diagrammar diagram';
+
+export function ConnectDialog(props: { info: BackendInfo | null; agents?: AgentPresence[]; onSyntax: () => void; onClose: () => void }) {
   const api = props.info?.kind === 'api';
-  const dir = props.info?.dir;
-  const httpUrl = props.info?.mcpUrl ?? `${location.origin}/mcp`;
-  const launch = connectLaunch(props.info);
-  const args = [...launch.args, 'mcp', ...(dir ? ['--dir', dir] : [])];
-  const json = JSON.stringify({ mcpServers: { diagrammar: { command: launch.command, args } } }, null, 2);
-  const [tab, setTab] = useState<'claude-code' | 'desktop' | 'http'>('claude-code');
+  const latest = props.agents?.[0];
+  const detected = CLIENTS.find((c) => latest && agentLabel(latest.client) === c.name)?.id;
+  const [client, setClient] = useState<ClientId>(() => {
+    const saved = localStorage.getItem('diagrammar:client') as ClientId | null;
+    return detected ?? (saved && CLIENTS.some((c) => c.id === saved) ? saved : 'claude-code');
+  });
+  const pick = (id: ClientId) => {
+    setClient(id);
+    try {
+      localStorage.setItem('diagrammar:client', id);
+    } catch {
+      /* private mode */
+    }
+  };
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const setup = clientSetup(client, props.info);
+  const status = agentStatus(props.agents, now);
+  const url = props.info?.mcpUrl ?? `${location.origin}/mcp`;
   return (
     <Dialog
       title="Connect an agent"
-      description="Agents edit the same diagrams through Diagrammar's MCP server: they read and change the source with structured edits, and you see their changes here live."
+      description="Agents read and edit your diagrams through Diagrammar's MCP server. Their changes show up here live, marked with the agent's name, and you can undo any of them."
       onClose={props.onClose}
-      width={620}
-    >
-      <div className="tabs" role="tablist">
-        {(
-          [
-            ['claude-code', 'Claude Code'],
-            ['desktop', 'Claude Desktop / Cursor'],
-            ['http', 'HTTP (any client)'],
-          ] as const
-        ).map(([id, label]) => (
-          <button type="button" key={id} role="tab" aria-selected={tab === id} className={cx('tab', tab === id && 'on')} onClick={() => setTab(id)}>
-            {label}
-          </button>
-        ))}
-      </div>
-      {tab === 'claude-code' && (
-        <Snippet
-          label="Terminal"
-          code={`claude mcp add diagrammar -- ${shellLine([launch.command, ...args])}`}
-          note={
-            <>
-              Then ask: <em>“Draw our checkout flow as a Diagrammar diagram.”</em> Run it in the folder that holds your diagrams (or keep <code>--dir</code>).
-            </>
-          }
-        />
-      )}
-      {tab === 'desktop' && (
-        <Snippet
-          label="claude_desktop_config.json · .cursor/mcp.json"
-          code={json}
-          note="Claude Desktop: Settings → Developer → Edit config. Cursor: Settings → MCP → Add new server. Restart the app afterwards."
-        />
-      )}
-      {tab === 'http' && (
+      width={604}
+      className="connect-dialog"
+      footer={
         <>
-          <Snippet label="MCP endpoint (Streamable HTTP)" code={httpUrl} note={api ? 'Served by this diagrammar serve process; changes appear here instantly.' : 'Available while `npx diagrammar serve` is running.'} />
-          <Snippet label="Claude Code over HTTP" code={`claude mcp add --transport http diagrammar ${httpUrl}`} />
+          <span className="foot-url" title={api ? `Workspace folder: ${props.info?.dir ?? ''}` : undefined}>
+            <Server size={14} />
+            <span className="ellipsis">{api ? url : 'Browser-only mode: no MCP server'}</span>
+          </span>
+          <Button onClick={props.onSyntax}>
+            <BookOpen size={14} /> Syntax reference
+          </Button>
+          <Button variant="primary" onClick={props.onClose}>
+            Done
+          </Button>
         </>
-      )}
-      {!api && (
-        <div className="callout">
-          <strong>You're in browser-only mode.</strong> Diagrams here live in this browser, where agents can't reach them. Run <code>npx diagrammar serve</code> in a project to edit
-          its <code>diagrams/</code> folder together with agents.
+      }
+    >
+      <div className="step">
+        <div className="step-title">
+          <span className="step-num">1</span>
+          <span>Pick your agent</span>
         </div>
-      )}
+        <div className="client-grid" role="radiogroup" aria-label="Agent" onKeyDown={(e) => radioGroupKeys(e, CLIENTS.map((c) => c.id), client, pick)}>
+          {CLIENTS.map((c) => (
+            <button type="button" key={c.id} role="radio" aria-checked={client === c.id} tabIndex={client === c.id ? 0 : -1} className={cx('client-card', client === c.id && 'on')} onClick={() => pick(c.id)}>
+              <span className="client-logo" style={{ background: c.color }} aria-hidden="true">
+                <c.Icon size={14} strokeWidth={2} />
+              </span>
+              <span className="ellipsis">{c.name}</span>
+              {client === c.id && <CircleCheck size={16} className="check" aria-hidden="true" />}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="step">
+        <div className="step-title">
+          <span className="step-num">2</span>
+          <span>{setup.step}</span>
+        </div>
+        <div className="cmd-block" data-testid="connect-command">
+          {setup.kind === 'shell' && <span className="cmd-prompt" aria-hidden="true">$</span>}
+          <ScrollPre text={setup.code} label={setup.kind === 'json' ? 'Config' : setup.kind === 'url' ? 'MCP URL' : 'Command'} />
+          <CopyButton text={setup.code} what={setup.kind === 'json' ? 'config' : setup.kind === 'url' ? 'URL' : 'command'} />
+        </div>
+        {setup.note && <div className="cmd-note">{setup.note}</div>}
+      </div>
+      <div className="step">
+        <div className="step-title">
+          <span className="step-num">3</span>
+          <span>Ask for a diagram</span>
+        </div>
+        <div className="cmd-block prose">
+          <pre>{PROMPT}</pre>
+          <CopyButton text={PROMPT} what="prompt" />
+        </div>
+      </div>
+      <div className="status-box" data-testid="connect-status" aria-live="polite">
+        {!api ? (
+          <>
+            <div className="status-line">
+              <span className="pulse-dot off" />
+              <span>Browser-only mode</span>
+            </div>
+            <div className="status-sub">
+              Diagrams here live in this browser, where agents can't reach them. Run <code>npx diagrammar serve</code> in your project to work with agents.
+            </div>
+          </>
+        ) : status?.connected ? (
+          <>
+            <div className="status-line">
+              <span className="pulse-dot" />
+              <span>{status.label} connected</span>
+              <span className="status-meta">
+                · {since(status.agent.connectedAt, now)} · {status.agent.toolCalls} tool call{status.agent.toolCalls === 1 ? '' : 's'}
+              </span>
+            </div>
+            {status.agent.lastTool && (
+              <div className="status-sub">
+                Last: <code>{status.agent.lastTool.name}</code>
+                {status.agent.lastTool.diagram && (
+                  <>
+                    <span> on </span>
+                    <code>{status.agent.lastTool.diagram}.dg</code>
+                  </>
+                )}
+                <span> · {since(status.agent.lastTool.at, now)}</span>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="status-line">
+              <span className="pulse-dot waiting" />
+              <span>Waiting for an agent…</span>
+            </div>
+            <div className="status-sub">{status ? `${status.label} was last here ${since(status.agent.lastSeenAt, now)}.` : 'This updates as soon as an agent calls the server.'}</div>
+          </>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+/** The language reference (core's SYNTAX_GUIDE, what agents read too). */
+export function SyntaxDialog(props: { onClose: () => void }) {
+  return (
+    <Dialog title="Syntax reference" description="The Diagrammar language, as agents read it from the MCP server's diagram_syntax tool." onClose={props.onClose} width={720}>
+      <pre className="guide">{SYNTAX_GUIDE}</pre>
     </Dialog>
   );
 }

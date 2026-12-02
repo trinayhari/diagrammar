@@ -7,6 +7,7 @@ import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { EXAMPLES, THEMES, parse, type Diagnostic } from '@diagrammar/core';
+import { AgentActivity } from './activity.js';
 import { DiagrammarError } from './errors.js';
 import { defaultIcons } from './icons.js';
 import { createApp, startServer, type RunningServer } from './http.js';
@@ -198,10 +199,10 @@ function sameDir(a: string, b: string) {
  */
 async function startOrReuse(
   store: DiagramStore,
-  opts: { port: number; host: string; web?: string; urlRef: { url?: string }; allowRead?: string[]; allowWrite?: string[] },
+  opts: { port: number; host: string; web?: string; urlRef: { url?: string }; allowRead?: string[]; allowWrite?: string[]; activity?: AgentActivity },
 ): Promise<{ url: string; server?: RunningServer; reused: boolean }> {
   const allowedHosts = opts.host === '0.0.0.0' || opts.host === '::' ? ['*'] : [opts.host];
-  const app = createApp({ store, webDir: opts.web, baseUrl: () => opts.urlRef.url, allowedHosts, cwd: process.cwd(), allowRead: opts.allowRead, allowWrite: opts.allowWrite });
+  const app = createApp({ store, webDir: opts.web, baseUrl: () => opts.urlRef.url, allowedHosts, cwd: process.cwd(), allowRead: opts.allowRead, allowWrite: opts.allowWrite, activity: opts.activity });
   for (let port = opts.port, tries = 0; tries < 20; port++, tries++) {
     try {
       const server = await startServer(app, { port, host: opts.host });
@@ -313,7 +314,20 @@ async function cmdMcp(argv: string[]) {
 
   const allowRead = allowReadOf(values['allow-read']);
   const allowWrite = allowWriteOf(values['allow-write']);
-  const mcp = createMcpServer(store, { editorUrl: () => urlRef.url, cwd: process.cwd(), allowRead, allowWrite });
+  // Agent presence for the editor: ours when this process serves it, forwarded when it reuses another's.
+  const activity = new AgentActivity();
+  let forwardTo: string | undefined;
+  let forwarded = '';
+  activity.on('update', () => {
+    const a = activity.list()[0];
+    if (!forwardTo || !a) return;
+    const key = a.lastTool ? `${a.client} ${a.lastTool.at}` : a.client;
+    if (key === forwarded) return;
+    forwarded = key;
+    const body = a.lastTool ? { client: a.client, tool: a.lastTool.name, args: { name: a.lastTool.diagram } } : { client: a.client };
+    void fetch(`${forwardTo}/api/agent-activity`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(1500) }).catch(() => {});
+  });
+  const mcp = createMcpServer(store, { editorUrl: () => urlRef.url, cwd: process.cwd(), allowRead, allowWrite, activity });
   const transport = new StdioServerTransport();
   let closing = false;
   const shutdown = async () => {
@@ -334,12 +348,13 @@ async function cmdMcp(argv: string[]) {
   // restore_version can bring them back) and are credited to "external" rather than to the agent.
   await store.watch().catch((e) => log(`Could not watch ${store.dir} (${(e as Error).message}); changes made by other programs won't be in history.`));
 
-  const editorOpts = { port: parsePort(values.port), host: values.host ?? DEFAULT_HOST, web: values.web ? resolve(values.web) : undefined, urlRef, allowRead, allowWrite };
+  const editorOpts = { port: parsePort(values.port), host: values.host ?? DEFAULT_HOST, web: values.web ? resolve(values.web) : undefined, urlRef, allowRead, allowWrite, activity };
   const startEditor = async () => {
     try {
       const res = await startOrReuse(store, editorOpts);
       urlRef.url = res.url;
       server = res.server;
+      forwardTo = res.reused ? res.url : undefined;
       log(res.reused ? `Using the Diagrammar editor already running at ${res.url}` : `Editor: ${res.url}`);
       if (res.reused) followReused(res.url);
     } catch (e) {

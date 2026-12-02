@@ -22,6 +22,7 @@ describe('summaryLines', () => {
 describe('changedBy', () => {
   it('says who changed the diagram in the conflict banner', () => {
     expect(changedBy('agent')).toEqual(['An agent', 'changed this diagram']);
+    expect(changedBy('agent', 'Claude Code')).toEqual(['Claude Code', 'changed this diagram']);
     expect(changedBy('external')).toEqual(['The file', 'changed on disk']);
     expect(changedBy('user')).toEqual(['You', 'changed this diagram in another tab']);
     expect(changedBy('someone')).toEqual(['Someone else', 'changed this diagram']);

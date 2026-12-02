@@ -185,18 +185,16 @@ function tokenCode(stream: StringStream, state: State): string | null {
   return 'invalid';
 }
 
+/** Syntax colours (docs/DESIGN.md, section B): CSS variables, so light and dark switch with the app. */
 export const diagrammarHighlight = HighlightStyle.define([
   { tag: t.comment, color: 'var(--syn-comment)', fontStyle: 'italic' },
-  { tag: t.keyword, color: 'var(--syn-keyword)', fontWeight: '600' },
-  { tag: t.operator, color: 'var(--syn-operator)', fontWeight: '600' },
-  { tag: t.definition(t.variableName), color: 'var(--syn-def)', fontWeight: '500' },
-  { tag: t.variableName, color: 'var(--syn-var)' },
+  { tag: t.keyword, color: 'var(--syn-keyword)' },
+  { tag: t.operator, color: 'var(--syn-operator)' },
+  { tag: [t.definition(t.variableName), t.variableName], color: 'var(--syn-id)' },
   { tag: t.string, color: 'var(--syn-string)' },
   { tag: t.labelName, color: 'var(--syn-label)' },
-  { tag: t.propertyName, color: 'var(--syn-prop)' },
-  { tag: t.atom, color: 'var(--syn-atom)' },
-  { tag: t.color, color: 'var(--syn-atom)' },
-  { tag: t.number, color: 'var(--syn-number)' },
+  { tag: t.propertyName, color: 'var(--syn-key)' },
+  { tag: [t.atom, t.color, t.number], color: 'var(--syn-value)' },
   { tag: [t.brace, t.squareBracket, t.punctuation], color: 'var(--syn-punct)' },
   { tag: t.invalid, color: 'var(--syn-invalid)' },
 ]);

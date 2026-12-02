@@ -50,6 +50,12 @@ test('editor + agent loop against the real server', async ({ page, baseURL }) =>
   await expect(node(page, 'from_agent')).toBeVisible();
   await expect(page.locator('.cm-content')).toContainText('from_agent: From the agent');
   expect(await serverSource(page, 'welcome')).toMatch(/layout \{[^}]*\bzeta:/);
+  // The change is marked: a toast naming the agent, a violet badge on the node, violet source lines, presence.
+  await expect(page.getByTestId('agent-toast')).toContainText('e2e-agent added From the agent and 1 edge');
+  await expect(page.getByTestId('agent-badge')).toHaveText('e2e-agent');
+  await expect(page.locator('.cm-line.cm-fd-agent')).toHaveCount(2);
+  await expect(page.getByTestId('mcp-card')).toContainText('e2e-agent is editing');
+  await expect(page.getByRole('img', { name: 'e2e-agent is editing' })).toBeVisible();
 
   // 5. Undo undoes the person's last step (the drag), not the agent's change.
   await page.getByTestId('canvas').click({ position: { x: 300, y: 30 } });
@@ -74,7 +80,7 @@ test('import: paste Mermaid, upload draw.io, preview live, create diagrams', asy
   // Paste a Mermaid flowchart: detected, converted and previewed in the browser.
   await page.getByTestId('import-button').click();
   await page.getByTestId('import-text').fill('flowchart LR\n  subgraph backend [Backend]\n    api(API) --> db[(Orders DB)]\n  end\n  web[Web app] -->|HTTPS| api\n');
-  await expect(page.getByTestId('import-format')).toContainText('Auto: Mermaid flowchart');
+  await expect(page.getByTestId('import-format')).toHaveText('Mermaid flowchart');
   await expect(page.getByTestId('import-counts')).toHaveText('3 nodes · 2 edges · 1 group');
   await expect(page.getByTestId('import-preview').locator('svg [data-fd-kind="node"][data-fd-id="db"]')).toBeVisible();
   await page.getByTestId('import-name').fill('from-mermaid');
@@ -89,7 +95,7 @@ test('import: paste Mermaid, upload draw.io, preview live, create diagrams', asy
   await page.getByTestId('import-button').click();
   const fixture = new URL('../../../packages/core/test/interop/fixtures/drawio/handmade.drawio', import.meta.url).pathname;
   await page.getByTestId('import-file').setInputFiles(fixture);
-  await expect(page.getByTestId('import-format')).toContainText('Auto: draw.io');
+  await expect(page.getByTestId('import-format')).toHaveText('draw.io');
   await expect(page.getByLabel('draw.io page')).toBeVisible();
   await expect(page.getByTestId('import-warnings')).toContainText('not connected at both ends');
   await expect(page.getByTestId('import-name')).toHaveValue('handmade');
@@ -106,7 +112,7 @@ test('import: paste Mermaid, upload draw.io, preview live, create diagrams', asy
     return d;
   });
   for (const type of ['dragenter', 'dragover', 'drop']) await page.locator('.cm-content').dispatchEvent(type, { dataTransfer: dt });
-  await expect(page.getByTestId('import-format')).toContainText('Auto: Docker Compose');
+  await expect(page.getByTestId('import-format')).toHaveText('Docker Compose');
   await expect(page.getByTestId('import-counts')).toContainText('2 nodes');
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('import-dialog')).toHaveCount(0);
@@ -175,19 +181,114 @@ test('dark mode: the canvas and diagrams without a theme turn dark; exports keep
   await expect(page.locator('html')).toHaveAttribute('data-appearance', 'dark');
   await expect(page.locator('.diagram-svg svg')).toHaveAttribute('data-fd-theme', 'dark');
   const bg = await page.getByTestId('canvas').evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(bg).toBe('rgb(11, 17, 32)');
+  expect(bg).toBe('rgb(11, 11, 13)'); // the dark canvas token (#0B0B0D)
   // The export is the diagram's own theme (light, as it names none).
   const svg = await (await page.request.get('/api/diagrams/darkmode/export.svg?download=0')).text();
   expect(svg).toContain('data-fd-theme="default"');
 
   // Choosing Light writes the theme, so the diagram stays light in dark mode.
-  await page.getByRole('button', { name: 'Diagram theme: Auto' }).click();
-  await page.getByText('Light', { exact: true }).click();
+  await page.getByRole('button', { name: 'Diagram theme: Default' }).click();
+  await page.getByRole('menuitem', { name: 'Light', exact: true }).click();
   await expect.poll(() => serverSource(page, 'darkmode')).toContain('theme default');
   await expect(page.locator('.diagram-svg svg')).toHaveAttribute('data-fd-theme', 'default');
   // And Auto drops it again.
   await page.getByRole('button', { name: 'Diagram theme: Light' }).click();
-  await page.getByText('Auto (light or dark)').click();
+  await page.getByRole('menuitem', { name: /Default \(follows light or dark\)/ }).click();
   await expect.poll(() => serverSource(page, 'darkmode')).not.toContain('theme');
   await expect(page.locator('.diagram-svg svg')).toHaveAttribute('data-fd-theme', 'dark');
+});
+
+test('floating toolbar and inspector: add, connect, restyle, reveal in source', async ({ page }) => {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => m.type() === 'error' && problems.push(`console: ${m.text()}`));
+  const source = 'title "Tools"\nweb: Web app\napi: API\nweb -> api: HTTPS\n';
+  expect((await page.request.post('/api/diagrams', { data: { name: 'tools', source } })).status()).toBe(201);
+  await page.goto('/d/tools');
+  await expect(node(page, 'api')).toBeVisible();
+
+  // The toolbar is one floating row at the bottom centre, with Select active.
+  const toolbar = page.getByTestId('toolbar');
+  const tb = (await toolbar.boundingBox())!;
+  const canvasBox = (await page.getByTestId('canvas').boundingBox())!;
+  expect(Math.abs(tb.x + tb.width / 2 - (canvasBox.x + canvasBox.width / 2))).toBeLessThan(2);
+  expect(canvasBox.y + canvasBox.height - (tb.y + tb.height)).toBeCloseTo(16, 0);
+  expect(tb.height).toBeCloseTo(42, 0);
+  await expect(toolbar.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
+
+  // Add a cylinder from the toolbar: it's written to the source and its label opens for editing.
+  await toolbar.getByRole('button', { name: 'Add cylinder' }).click();
+  await expect(page.locator('.label-editor')).toBeVisible();
+  await page.keyboard.type('Orders DB');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => serverSource(page, 'tools')).toMatch(/cylinder: Orders DB \[shape: cylinder\]/);
+
+  // The connector tool draws an edge from anywhere on a node, then goes back to Select.
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('inspector')).toHaveCount(0);
+  await toolbar.getByRole('button', { name: 'Connect' }).click();
+  await expect(toolbar.getByRole('button', { name: 'Connect' })).toHaveAttribute('aria-pressed', 'true');
+  const a = (await node(page, 'web').boundingBox())!;
+  const c = (await node(page, 'cylinder').boundingBox())!;
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await expect.poll(() => serverSource(page, 'tools')).toContain('web -> cylinder');
+  await expect(toolbar.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
+
+  // The inspector floats top right: shape grid, colours with Auto, connections, reveal in source.
+  await node(page, 'api').click();
+  const insp = page.getByTestId('inspector');
+  await expect(insp).toBeVisible();
+  const ib = (await insp.boundingBox())!;
+  expect(ib.width).toBeCloseTo(264, 0);
+  expect(canvasBox.x + canvasBox.width - (ib.x + ib.width)).toBeCloseTo(12, 0);
+  await expect(insp.getByRole('radio', { name: 'Auto color' })).toHaveAttribute('aria-checked', 'true');
+  await expect(insp.getByRole('button', { name: /^Shape / })).toHaveCount(12);
+  await insp.getByRole('button', { name: 'Shape hexagon' }).click();
+  await insp.getByRole('radio', { name: 'teal' }).click();
+  await expect.poll(() => serverSource(page, 'tools')).toMatch(/api: API \[shape: hexagon, color: teal\]/);
+  await expect(insp.getByRole('button', { name: 'From web, HTTPS' })).toBeVisible();
+  await expect(insp.getByRole('button', { name: /^To / })).toHaveCount(0);
+  await expect(insp).toContainText('Line 3 in source');
+  await insp.getByRole('button', { name: 'Reveal' }).click();
+  await expect(page.locator('.cursor-pos')).toHaveText('Ln 3, Col 1');
+  // A connection row selects its edge.
+  await node(page, 'api').click();
+  await insp.getByRole('button', { name: 'From web, HTTPS' }).click();
+  await expect(insp).toContainText('web->api · edge');
+  await page.keyboard.press('Escape');
+  await expect(insp).toHaveCount(0);
+
+  // Format re-indents the source; the code header counts lines.
+  await expect(page.locator('.code-lines')).toHaveText(/\d+ lines/);
+  expect(problems).toEqual([]);
+});
+
+test('narrow windows: the floating toolbar stays inside the canvas and clear of the zoom control', async ({ page }) => {
+  const source = 'title "Narrow"\nweb: Web app\napi: API\nweb -> api\n';
+  expect((await page.request.post('/api/diagrams', { data: { name: 'narrow', source } })).status()).toBe(201);
+  const apart = (a: { x: number; width: number }, b: { x: number; width: number }) => a.x + a.width <= b.x || b.x + b.width <= a.x;
+  for (const width of [1280, 1024, 860, 720]) {
+    await page.setViewportSize({ width, height: 760 });
+    await page.goto('/d/narrow');
+    await expect(node(page, 'api')).toBeVisible();
+    const canvas = (await page.getByTestId('canvas').boundingBox())!;
+    const tb = (await page.getByTestId('toolbar').boundingBox())!;
+    expect(tb.x).toBeGreaterThanOrEqual(canvas.x);
+    expect(tb.x + tb.width).toBeLessThanOrEqual(canvas.x + canvas.width);
+    const zoom = await page.getByTestId('zoom').boundingBox();
+    if (zoom) expect(apart(tb, zoom), `toolbar and zoom overlap at ${width}px`).toBe(true);
+    // Whatever the bar leaves out on a narrow canvas is still in More shapes.
+    if (!(await page.getByRole('button', { name: 'Add cylinder' }).isVisible())) {
+      await page.getByRole('button', { name: 'More shapes' }).click();
+      await expect(page.getByRole('menuitem', { name: 'Add cylinder' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: 'Undo' })).toBeVisible();
+      await page.keyboard.press('Escape');
+    }
+  }
+  // The file name keeps its room in the top bar; the wordmark goes first.
+  await expect(page.locator('.wordmark')).toBeHidden();
+  expect((await page.locator('.doc-name .ellipsis').boundingBox())!.width).toBeGreaterThan(40);
 });
