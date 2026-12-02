@@ -9,5 +9,5 @@ export default defineConfig({
   clean: true,
   sourcemap: true,
   // Resolve @diagrammar/core from its built package at runtime, not through the tsconfig path alias.
-  external: ['@diagrammar/core'],
+  external: ['@diagrammar/core', '@diagrammar/icons'],
 });

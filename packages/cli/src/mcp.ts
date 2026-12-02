@@ -54,7 +54,7 @@ export const SERVER_INSTRUCTIONS = `Diagrammar makes diagrams (architecture, clo
 
 How to diagram with Diagrammar:
 1. Call diagram_syntax once to learn the language (it's small); pass example: "aws-serverless" etc. to see full examples.
-2. Use search_icons for product logos (logos:aws-lambda, logos:postgresql) — never guess icon names.
+2. Use search_icons for icons — the official AWS, Azure, Google Cloud and Kubernetes architecture icons (aws:lambda, azure:functions, gcp:cloud-run, k8s:pod) and product logos (logos:postgresql) — never guess icon names.
 3. create_diagram with a descriptive name ("payments/checkout-flow"). It returns errors with line numbers and hints (fix them and call again), a structure summary, the editor link, and a PNG: look at it and fix what reads badly.
 4. For changes, prefer edit_diagram (structured operations): it keeps a person's layout, comments and formatting. Call read_diagram first when a person may have edited the diagram.
 5. Give the user the editor link; export_diagram writes svg/png/drawio/mermaid/excalidraw files.
@@ -277,7 +277,7 @@ export async function resolveExportTarget(
 const attrValue = z.union([z.string(), z.number(), z.boolean()]);
 const attrs = z
   .record(z.string(), attrValue)
-  .describe('Attributes, e.g. {"shape": "cylinder", "color": "green"} or {"icon": "logos:aws-lambda"}. Same keys as in the [key: value] syntax.');
+  .describe('Attributes, e.g. {"shape": "cylinder", "color": "green"} or {"icon": "aws:lambda"}. Same keys as in the [key: value] syntax.');
 const attrPatch = z
   .record(z.string(), z.union([attrValue, z.null()]))
   .describe('Attributes to change; null removes one. e.g. {"color": "red", "icon": null}');
@@ -519,7 +519,7 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
         .join('\n');
       const sets = icons
         .listSets()
-        .map((s) => `- ${s.prefix}: ${s.description}`)
+        .map((s) => `- ${s.prefix}: ${s.name}${s.version ? ` (${s.version})` : ''}. ${s.description}`)
         .join('\n');
       const text = `${SYNTAX_GUIDE}\n## Examples\nCall diagram_syntax with example: "<name>" for the full source.\n${examples}\n\n## Icon sets (find names with search_icons)\n${sets}\n`;
       return { content: [{ type: 'text', text }] };
@@ -533,7 +533,7 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
       title: 'Create a diagram',
       description: `Create a new diagram from Diagrammar source, save it in the workspace, and render it. Returns diagnostics (line numbers + hints), a structure summary, the editor URL to give the user, and the rendered PNG so you can check what you drew.
 Refuses to save source with errors (fix them and call again) unless force is true. Fails if the name exists, unless overwrite is true (to change an existing diagram use edit_diagram).
-Example: {"name": "shop/checkout", "source": "title \\"Checkout\\"\\ndirection right\\n\\nuser: Shopper [shape: person]\\napi: API [icon: logos:aws-api-gateway]\\ndb: Orders [shape: cylinder]\\nuser -> api: HTTPS\\napi -> db"}`,
+Example: {"name": "shop/checkout", "source": "title \\"Checkout\\"\\ndirection right\\n\\nuser: Shopper [shape: person]\\napi: API [icon: aws:api-gateway]\\ndb: Orders [shape: cylinder]\\nuser -> api: HTTPS\\napi -> db"}`,
       inputSchema: {
         name: z.string().describe('Diagram name: lowercase words with "-", "/" for folders, e.g. "aws/serverless-api". No extension.'),
         source: z.string().describe('Diagrammar source (see diagram_syntax)'),
@@ -930,7 +930,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
     {
       title: 'Search icons',
       description:
-        'Find icon names for [icon: ...] by product or concept, e.g. "lambda", "postgres", "kafka", "user", "database". Search several at once with commas: "lambda, dynamodb, s3, api gateway". Prefix a query with a set to search only it: "lucide:server". Never guess icon names: unknown ones render as a "?" box.',
+        'Find icon names for [icon: ...] by product or concept, e.g. "lambda", "cosmos db", "bigquery", "k8s deployment", "postgres", "user". Cloud services come from the official AWS, Azure, Google Cloud and Kubernetes architecture icon sets (aws:lambda, azure:functions, gcp:cloud-run, k8s:pod); put a vendor first to pick its set ("azure sql", "gcp storage"). Search several at once with commas: "lambda, dynamodb, s3, api gateway". Prefix a query with a set to search only it: "lucide:server". Never guess icon names: unknown ones render as a "?" box.',
       inputSchema: {
         query: z.string().describe('One or more searches, comma-separated'),
         limit: z.number().int().min(1).max(50).optional().describe('Results per search (default 6)'),
@@ -947,16 +947,18 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
       const lines = queries.map((q) => {
         const found = icons.searchScored(q, Math.max(limit ?? 6, 10));
         const strong = found.filter((r) => r.match >= 60).slice(0, limit ?? 6);
-        if (strong.length) return `"${q}": ${strong.map((r) => r.name).join(', ')}`;
-        if (found.length) return `"${q}": no close match; loosely related: ${found.slice(0, 3).map((r) => r.name).join(', ')}`;
+        // "aws:lambda (AWS Lambda · AWS)", "logos:redis (Logos)": what the icon is and which set it's from.
+        const label = (r: { name: string; set: string; title?: string }) => `${r.name} (${r.title ? `${r.title} · ` : ''}${icons.setLabel(r.set)})`;
+        if (strong.length) return `"${q}": ${strong.map(label).join(', ')}`;
+        if (found.length) return `"${q}": no close match; loosely related: ${found.slice(0, 3).map(label).join(', ')}`;
         return `"${q}": no matches (try another word, or use a shape like [shape: cylinder])`;
       });
-      const best = icons.search(queries[0], 1)[0]?.name ?? 'logos:aws-lambda';
+      const best = icons.search(queries[0], 1)[0]?.name ?? 'aws:lambda';
       return {
         content: [
           {
             type: 'text',
-            text: `${lines.join('\n')}\n\nBest matches come first. Use one as [icon: ${best}]. logos are full-color product logos, lucide and mdi generic icons, simple-icons monochrome brand logos. For datastores, queues and people, shapes ([shape: cylinder], [shape: queue], [shape: person]) often read better than icons.`,
+            text: `${lines.join('\n')}\n\nBest matches come first. Use one as [icon: ${best}]. aws, azure, gcp and k8s are the vendors' official architecture icons (aws service icons are already colored tiles: use them on icon nodes, [shape: icon]; aws:group-* icons go on groups, group vpc "VPC" [icon: aws:group-vpc]); logos are full-color product logos, devicon developer-tool logos, lucide and mdi generic icons, simple-icons monochrome brand logos. A Google Cloud product without an icon of its own (gcp:pub-sub) draws its category's icon, as Google's own diagrams do. For datastores, queues and people, shapes ([shape: cylinder], [shape: queue], [shape: person]) often read better than icons.`,
           },
         ],
       };

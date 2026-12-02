@@ -9,10 +9,10 @@ const top = (q: string, n = 1) => icons.search(q, n).map((r) => r.name);
 
 describe('resolveIcon', () => {
   it('resolves prefixed names with their sizes', () => {
-    const lambda = icons.resolve('logos:aws-lambda')!;
+    const lambda = icons.resolve('aws:lambda')!;
     expect(lambda.body).toContain('<path');
-    expect(lambda.width).toBe(256);
-    expect(lambda.height).toBeGreaterThan(0);
+    expect(lambda).toMatchObject({ width: 64, height: 64 });
+    expect(icons.resolve('logos:kafka-icon')).toMatchObject({ width: 256, height: expect.any(Number) });
     expect(icons.resolve('lucide:database')).toMatchObject({ width: 24, height: 24 });
     expect(icons.resolve('simple-icons:googlebigquery')).toBeDefined();
     expect(icons.resolve('mdi:kubernetes')).toBeDefined();
@@ -33,7 +33,9 @@ describe('resolveIcon', () => {
   });
 
   it('resolves bare names through the sets in order and returns undefined for unknown ones', () => {
-    expect(icons.resolve('aws-s3')).toEqual(icons.resolve('logos:aws-s3'));
+    // the official sets come first: a bare "aws-s3" is AWS's own S3 icon
+    expect(icons.resolve('aws-s3')).toEqual(icons.resolve('aws:s3'));
+    expect(icons.resolve('kafka-icon')).toEqual(icons.resolve('logos:kafka-icon'));
     expect(icons.resolve('logos:not-a-real-icon')).toBeUndefined();
     expect(icons.resolve('nope:x')).toBeUndefined();
     expect(icons.resolve('')).toBeUndefined();
@@ -47,19 +49,88 @@ describe('resolveIcon', () => {
 
   it('lists sets with licenses', () => {
     const sets = icons.listSets();
-    expect(sets.map((s) => s.prefix)).toEqual(['logos', 'lucide', 'simple-icons', 'mdi']);
-    expect(sets.every((s) => s.total > 1000 && s.license !== 'unknown')).toBe(true);
+    expect(sets.map((s) => s.prefix)).toEqual(['aws', 'azure', 'gcp', 'k8s', 'logos', 'lucide', 'simple-icons', 'devicon', 'mdi']);
+    expect(sets.every((s) => s.total > 40 && s.license !== 'unknown')).toBe(true);
+    expect(sets.filter((s) => s.official).map((s) => s.prefix)).toEqual(['aws', 'azure', 'gcp', 'k8s']);
+    expect(sets[0]).toMatchObject({ name: 'AWS Architecture Icons', version: '2026.07.31' });
+    expect(sets.find((s) => s.prefix === 'k8s')!.license).toBe('Apache-2.0');
   });
 });
 
+describe('official cloud sets', () => {
+  it('resolves the official names and their aliases', () => {
+    for (const n of ['aws:lambda', 'aws:api-gateway', 'aws:dynamodb', 'aws:s3', 'aws:group-vpc', 'azure:functions', 'azure:app-service', 'azure:cosmos-db', 'gcp:cloud-run', 'gcp:bigquery', 'k8s:pod', 'k8s:deploy'])
+      expect(icons.resolve(n), n).toBeDefined();
+    expect(icons.resolve('aws:apigateway')).toEqual(icons.resolve('aws:api-gateway'));
+    expect(icons.resolve('aws:amazon-dynamodb')).toEqual(icons.resolve('aws:dynamodb'));
+    expect(icons.resolve('aws:simple-storage-service')).toEqual(icons.resolve('aws:s3'));
+    expect(icons.resolve('azure:function-app')).toEqual(icons.resolve('azure:functions'));
+    expect(icons.resolve('k8s:deployment')).toEqual(icons.resolve('k8s:deploy'));
+    // a Google Cloud product without an icon of its own draws its category's icon (aliases of aliases)
+    expect(icons.resolve('gcp:pubsub')).toEqual(icons.resolve('gcp:category-data-analytics'));
+    expect(icons.describeIcon('gcp:pubsub')).toMatchObject({ title: 'Pub/Sub', kind: 'product' });
+    expect(icons.describeIcon('aws:apigateway')).toMatchObject({ title: 'Amazon API Gateway', category: 'Networking Content Delivery' });
+    expect(icons.describeIcon('aws:group-vpc')).toMatchObject({ kind: 'group', color: '#8C4FFF' });
+    // logos:* names keep working; logos:aws-* draw AWS's current icons, the rest stay Iconify's
+    expect(icons.resolve('logos:aws-lambda')).toEqual(icons.resolve('aws:lambda'));
+    expect(icons.resolve('logos:aws-route53')).toEqual(icons.resolve('aws:route-53'));
+    expect(icons.resolve('logos:aws')).toMatchObject({ width: 256 });
+    expect(icons.search('lambda', 10).map((r) => r.name)).not.toContain('logos:aws-lambda');
+  });
+
+  it('keeps ids, gradients and classes from clashing between icons', () => {
+    // Azure icons use gradients; their ids are prefixed with the icon's own name, and no <style> or class is left
+    const fn = icons.resolve('azure:functions')!;
+    expect(fn.body).toMatch(/<linearGradient id="azure-functions_[a-z]+"/);
+    expect(fn.body).toMatch(/url\(#azure-functions_[a-z]+\)/);
+    for (const n of ['gcp:bigquery', 'gcp:cloud-run', 'azure:cosmos-db', 'k8s:pod', 'aws:group-vpc']) {
+      const b = icons.resolve(n)!.body;
+      expect(b, n).not.toMatch(/<style|\sclass=|xlink:|sodipodi|inkscape:/);
+    }
+  });
+
+});
+
 describe('searchIcons ranking', () => {
-  it('puts the cloud product first for service names', () => {
-    expect(top('lambda')).toEqual(['logos:aws-lambda']);
-    expect(top('s3')).toEqual(['logos:aws-s3']);
-    expect(top('dynamodb')).toEqual(['logos:aws-dynamodb']);
-    expect(top('api gateway')).toEqual(['logos:aws-api-gateway']);
-    expect(top('cloud run')).toEqual(['logos:google-cloud-run']);
-    expect(top('bigquery')).toEqual(['simple-icons:googlebigquery']);
+  it('puts the official cloud icon first for service names', () => {
+    expect(top('lambda')).toEqual(['aws:lambda']);
+    expect(top('s3')).toEqual(['aws:s3']);
+    expect(top('dynamodb')).toEqual(['aws:dynamodb']);
+    expect(top('api gateway')).toEqual(['aws:api-gateway']);
+    expect(top('cloud run')).toEqual(['gcp:cloud-run']);
+    expect(top('bigquery')).toEqual(['gcp:bigquery']);
+    expect(top('cosmos')).toEqual(['azure:cosmos-db']);
+    expect(top('cosmos db')).toEqual(['azure:cosmos-db']);
+    expect(top('app service')).toEqual(['azure:app-service']);
+    expect(top('pub/sub')).toEqual(['gcp:pub-sub']);
+    expect(top('deployment')).toEqual(['k8s:deploy']);
+    expect(top('statefulset')).toEqual(['k8s:sts']);
+    expect(top('vpc group')[0]).toMatch(/^aws:group-vpc$|^aws:vpc$/);
+  });
+
+  it('shows an alias as the icon it stands for, once', () => {
+    const r = icons.search('apigateway', 5).map((x) => x.name);
+    expect(r[0]).toBe('aws:api-gateway');
+    expect(r.filter((n) => n === 'aws:api-gateway')).toHaveLength(1);
+    expect(icons.search('lambda', 1)[0]).toEqual({ name: 'aws:lambda', set: 'aws', title: 'AWS Lambda' });
+  });
+
+  it('prefers the set a vendor word names', () => {
+    expect(top('aws lambda')).toEqual(['aws:lambda']);
+    expect(top('azure functions')).toEqual(['azure:functions']);
+    expect(top('gcp storage')).toEqual(['gcp:cloud-storage']);
+    expect(top('google cloud run')).toEqual(['gcp:cloud-run']);
+    expect(top('k8s service')).toEqual(['k8s:svc']);
+    expect(top('kubernetes secret')).toEqual(['k8s:secret']);
+    expect(top('azure postgres')).toEqual(['azure:database-postgresql-server']);
+  });
+
+  it("doesn't let an official alias steal a brand's or a concept's name", () => {
+    expect(top('redis')).toEqual(['logos:redis']); // not Azure Cache for Redis
+    expect(top('postgres')).toEqual(['logos:postgresql']);
+    expect(top('firebase')).toEqual(['logos:firebase-icon']);
+    expect(top('users')).toEqual(['lucide:users']); // not Azure's or AWS's "Users" glyph
+    expect(top('search')).toEqual(['lucide:search']);
   });
 
   it('maps common short names', () => {
@@ -95,11 +166,17 @@ describe('searchIcons ranking', () => {
     expect(icons.search('zzzzqqqq', 5)).toEqual([]);
   });
 
-  it('suggests real icons for wrong names', () => {
-    expect(icons.suggest('logos:aws-dynamo')[0]).toBe('logos:aws-dynamodb');
+  it('suggests real icons for wrong names, in the named set first and then across sets', () => {
+    expect(icons.suggest('logos:aws-dynamo')[0]).toBe('aws:dynamodb');
     expect(icons.suggest('lucide:databse')[0]).toBe('lucide:database');
-    expect(icons.suggest('logos:aws-api-gw')[0]).toBe('logos:aws-api-gateway');
-    expect(icons.suggest('logos:gcp-bigquery')[0]).toBe('simple-icons:googlebigquery');
+    expect(icons.suggest('logos:aws-lambdaa')[0]).toBe('aws:lambda');
+    expect(icons.suggest('logos:kafka-icn')[0]).toBe('logos:kafka-icon');
+    expect(icons.suggest('aws:lamda')[0]).toBe('aws:lambda');
+    expect(icons.suggest('logos:aws-api-gw')[0]).toBe('aws:api-gateway');
+    expect(icons.suggest('logos:gcp-bigquery')[0]).toBe('gcp:bigquery');
+    expect(icons.suggest('aws:bigquery')[0]).toBe('gcp:bigquery');
+    expect(icons.suggest('azure:cosmosdb-account')[0]).toBe('azure:cosmos-db');
+    expect(icons.suggest('k8s:deploymnt')[0]).toBe('k8s:deploy');
   });
 });
 
@@ -129,10 +206,24 @@ describe('PNG', () => {
   });
 
   it('draws icons (an icon diagram differs from the same diagram with unknown icons)', async () => {
-    const good = await renderDiagram('fn: Lambda [icon: logos:aws-lambda]');
-    const bad = await renderDiagram('fn: Lambda [icon: logos:aws-lambdaa]');
+    const good = await renderDiagram('fn: Kafka [icon: logos:kafka-icon]');
+    const bad = await renderDiagram('fn: Kafka [icon: logos:kafka-icn]');
     expect(good.diagnostics).toEqual([]);
-    expect(bad.diagnostics[0].hint).toContain('Did you mean logos:aws-lambda');
-    expect(good.svg).toContain('viewBox="0 0 256 256"');
+    expect(bad.diagnostics[0].hint).toContain('Did you mean logos:kafka-icon');
+    expect(good.svg).toContain('viewBox="0 0 256');
+    expect(svgToPng(good.svg).equals(svgToPng(bad.svg))).toBe(false);
+  });
+
+  it('draws the official icons: tiles, gradients and group icons', async () => {
+    const src = 'group vpc "VPC" [icon: aws:group-vpc, color: #8C4FFF] {\n  fn: Lambda [icon: aws:lambda]\n  db: Cosmos [icon: azure:cosmos-db]\n}\nfn -> db';
+    const good = await renderDiagram(src);
+    expect(good.diagnostics).toEqual([]);
+    // group header icon, an AWS tile and an Azure icon whose gradient ids are made unique per drawing
+    expect(good.svg).toContain('viewBox="0 0 40 40"');
+    expect(good.svg).toMatch(/id="fdi\d+-azure-cosmos-db_[a-z]+"/);
+    const bad = await renderDiagram(src.replace('aws:group-vpc', 'aws:group-vpcc'));
+    expect(bad.diagnostics[0]).toMatchObject({ line: 1, message: 'Unknown icon "aws:group-vpcc"' });
+    expect(bad.diagnostics[0].hint).toContain('aws:group-vpc');
+    expect(svgToPng(good.svg).equals(svgToPng(bad.svg))).toBe(false);
   });
 });

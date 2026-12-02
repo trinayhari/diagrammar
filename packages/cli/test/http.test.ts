@@ -171,16 +171,26 @@ describe('icons API', () => {
   it('searches, resolves and caches icons', async () => {
     let res = await req('/api/icons/search?q=lambda&limit=3');
     const { icons } = await res.json();
-    expect(icons[0]).toEqual({ name: 'logos:aws-lambda', set: 'logos' });
+    expect(icons[0]).toEqual({ name: 'aws:lambda', set: 'aws', title: 'AWS Lambda' });
     expect(icons).toHaveLength(3);
     res = await req('/api/icons/logos/aws-lambda');
     expect(res.headers.get('cache-control')).toContain('immutable');
-    expect(await res.json()).toMatchObject({ body: expect.stringContaining('<'), width: 256, height: expect.any(Number) });
+    // logos:aws-* draw the official AWS icons
+    expect(await res.json()).toMatchObject({ body: expect.stringContaining('<'), width: 64, height: 64 });
     res = await req('/api/icons/logos/aws-lambdaa');
     expect(res.status).toBe(404);
-    expect((await res.json()).suggestions[0]).toBe('logos:aws-lambda');
+    expect((await res.json()).suggestions[0]).toBe('aws:lambda');
+    // the official sets are served like the Iconify ones
+    res = await req('/api/icons/aws/lambda');
+    expect(await res.json()).toMatchObject({ body: expect.stringContaining('fill="#ed7100"'), width: 64, height: 64 });
+    res = await req('/api/icons/azure/function-app');
+    expect(res.status).toBe(200);
+    res = await req('/api/icons/aws/lamda');
+    expect((await res.json()).suggestions[0]).toBe('aws:lambda');
     res = await req('/api/icons/sets');
-    expect((await res.json()).sets.map((s: { prefix: string }) => s.prefix)).toContain('lucide');
+    const { sets } = await res.json();
+    expect(sets.map((s: { prefix: string }) => s.prefix)).toEqual(expect.arrayContaining(['aws', 'azure', 'gcp', 'k8s', 'lucide', 'devicon']));
+    expect(sets.find((s: { prefix: string }) => s.prefix === 'aws')).toMatchObject({ name: 'AWS Architecture Icons', version: '2026.07.31', official: true });
     expect(await (await req('/api/icons/search?q=')).json()).toEqual({ icons: [] });
   });
 });

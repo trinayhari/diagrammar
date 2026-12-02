@@ -35,7 +35,9 @@
   },
   "dependencies": {
     "@diagrammar/core": "workspace:*",
+    "@diagrammar/icons": "workspace:*",
     "@hono/node-server": "^2.1.11",
+    "@iconify-json/devicon": "^1.2.87",
     "@iconify-json/logos": "^1.2.21",
     "@iconify-json/lucide": "^1.2.163",
     "@iconify-json/mdi": "^1.2.3",
