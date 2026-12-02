@@ -35,7 +35,7 @@ describe('agents', () => {
 
   it('describes an agent change for the toast', () => {
     const before = parse('a: A\nb: B\na -> b\n').diagram;
-    expect(text(describeChange(summarize(before, parse('a: A\nb: B\nr: Receipts\na -> b\nb -> r\n').diagram)))).toBe('added **Receipts** and 1 edge');
+    expect(text(describeChange(summarize(before, parse('a: A\nb: B\nr: Receipts\na -> b\nb -> r\n').diagram)))).toBe('added **Receipts** + 1 edge');
     expect(text(describeChange(summarize(before, parse('a: A\nb: Bee\na -> b\n').diagram)))).toBe('changed 1 element');
     expect(text(describeChange(summarize(before, parse('a: A\nb: B\n').diagram)))).toBe('removed 1 element');
     expect(text(describeChange(summarize(before, parse('a: A\nb: B\na -> b\nb -> a\n').diagram)))).toBe('added 1 edge');

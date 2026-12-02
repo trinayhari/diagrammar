@@ -32,7 +32,7 @@ export interface CodePaneHandle {
   /** Highlight declaration lines (canvas selection) and optionally scroll the first into view. */
   syncLines(lines: number[], scroll: boolean): void;
   flash(lines: number[]): void;
-  /** Mark lines an agent changed (violet) until clearAgentLines; added to those already marked. */
+  /** Mark lines an agent changed (pink) until clearAgentLines; added to those already marked. */
   markAgentLines(lines: number[]): void;
   clearAgentLines(): void;
   setDiagnostics(d: Diagnostic[]): void;

@@ -218,7 +218,7 @@ function lineMarks(lineClass: string, marker: GutterMarker, set: StateEffectType
 export const setSyncedLines = StateEffect.define<number[]>();
 export const syncedLines = lineMarks('cm-fd-synced', syncedNum, setSyncedLines);
 
-/** Lines an agent added or changed: violet until the person reviews them (setAgentLines([]) clears). */
+/** Lines an agent added or changed: pink until the person reviews them (setAgentLines([]) clears). */
 export const setAgentLines = StateEffect.define<number[]>();
 export const addAgentLines = StateEffect.define<number[]>();
 export const agentLines = lineMarks('cm-fd-agent', agentNum, setAgentLines, addAgentLines);

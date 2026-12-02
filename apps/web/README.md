@@ -45,7 +45,7 @@ every frame of a drag.
 ## Screenshots
 Also see `docs/images/`: `editor.png` (light), `editor-dark.png` (dark), `connect-agent.png` (client cards, command,
 live status). Here (1440×900):
-- `screenshots/editor-light.png`, `screenshots/editor-dark.png`: an agent's change (toast, violet ring and badge, violet
+- `screenshots/editor-light.png`, `screenshots/editor-dark.png`: an agent's change (toast, pink ring and badge, pink
   source lines) with a node selected (selection ring and ports, its line highlighted, the inspector)
 - `screenshots/connect-agent.png`: Connect an agent
 - `screenshots/selection-sync.png`: same as editor-light

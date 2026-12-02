@@ -12,7 +12,7 @@ import {
   nodeGeometry,
 } from './layout.js';
 import { textWidth } from './measure.js';
-import { HEX_INSET, NOTE_FOLD, PERSON_BODY, PERSON_FIGURE, PERSON_HEAD, SKEW, TILE_RADIUS, cylinderLid, documentWave, queueCap } from './outline.js';
+import { HEX_INSET, NODE_RADIUS, NOTE_FOLD, PERSON_BODY, PERSON_FIGURE, PERSON_HEAD, SKEW, TILE_RADIUS, cylinderLid, documentWave, queueCap } from './outline.js';
 import {
   THEME_DEFS,
   edgeColor,
@@ -44,8 +44,9 @@ export interface RenderOptions {
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const r = (n: number) => Math.round(n * 10) / 10;
 
-/** The diagram title: 18/600, -0.01em, in a 40 px band above the drawing. */
-const TITLE_SIZE = 18;
+/** The diagram title: 20/400, -0.02em (-0.4 px), in a 40 px band above the drawing. */
+const TITLE_SIZE = 20;
+const TITLE_TRACKING = -0.4;
 const TITLE_BAND = 40;
 
 let iconSeq = 0;
@@ -66,7 +67,7 @@ export function renderSvg(d: Diagram, layout: Layout, opts: RenderOptions = {}):
   if (opts.background !== false) out.push(`<rect x="${r(vx)}" y="${r(vy)}" width="${r(vw)}" height="${r(vh)}" fill="${theme.background}" data-fd-kind="background"/>`);
   if (d.title)
     out.push(
-      `<text x="${r(b.x)}" y="${r(b.y - titleH + 12)}" font-size="${TITLE_SIZE}" font-weight="600" letter-spacing="-0.18" fill="${theme.text}" dominant-baseline="central" data-fd-kind="title">${esc(d.title)}</text>`,
+      `<text x="${r(b.x)}" y="${r(b.y - titleH + 12)}" font-size="${TITLE_SIZE}" font-weight="400" letter-spacing="${TITLE_TRACKING}" fill="${theme.text}" dominant-baseline="central" data-fd-kind="title">${esc(d.title)}</text>`,
     );
 
   // Groups, outermost first
@@ -104,7 +105,7 @@ export function renderSvg(d: Diagram, layout: Layout, opts: RenderOptions = {}):
 }
 
 function measureTitle(t: string) {
-  return textWidth(t, TITLE_SIZE, true) - 0.18 * t.length;
+  return textWidth(t, TITLE_SIZE) + TITLE_TRACKING * t.length;
 }
 
 /** Chip behind a namespace's "ns": light and dark. */
@@ -308,7 +309,7 @@ function shapePath(shape: string, w: number, h: number, fill: string, stroke: st
     case 'person':
       return '';
     default:
-      return `<rect width="${w}" height="${h}" rx="10" ${a}/>`;
+      return `<rect width="${w}" height="${h}" rx="${NODE_RADIUS}" ${a}/>`;
   }
 }
 
