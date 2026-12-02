@@ -2,11 +2,13 @@ export { DiagramStore, contentVersion, normalizeName, isValidName, summarizeChan
 export type { Author, DiagramSummary, DiagramFile, WriteResult, HistoryEntry, ChangeEvent, StoreEvents, StoreOptions } from './store.js';
 export { DiagrammarError, InvalidNameError, NotFoundError, ExistsError, ConflictError, NotImplementedError } from './errors.js';
 export { IconRegistry, DEFAULT_ICON_SETS, defaultIcons } from './icons.js';
-export type { IconSetSpec, IconSearchResult, IconSetInfo } from './icons.js';
+export type { IconSetSpec, IconSearchResult, IconSetInfo, IconRegistryOptions } from './icons.js';
+export { OfficialIconStore, defaultOfficialStore, iconCacheDir } from './official-icons.js';
+export type { OfficialIconStoreOptions, OfficialSetStatus, OfficialSetState, OfficialSetLocation, DownloadSources, PinnedZip } from './official-icons.js';
 export { svgToPng, svgSize, bundledFonts, needsSystemFonts } from './png.js';
 export type { PngOptions } from './png.js';
 export { renderDiagram, renderPng, exportSource, formatFromPath, EXPORT_FORMATS, CONTENT_TYPES, EXTENSIONS } from './rendering.js';
-export type { ExportFormat, ExportOutput, RenderOpts, PngRenderOpts } from './rendering.js';
+export type { ExportFormat, ExportOutput, RenderOpts, PngRenderOpts, DiagramRender } from './rendering.js';
 export {
   IMPORT_FORMATS,
   IMPORT_LIMITS,

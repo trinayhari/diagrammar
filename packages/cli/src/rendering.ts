@@ -1,4 +1,4 @@
-import { THEMES, exportDrawio, exportExcalidraw, exportMermaid, render, type Diagnostic, type RenderResult } from '@diagrammar/core';
+import { THEMES, exportDrawio, exportExcalidraw, exportMermaid, render, type Diagnostic, type IconResolver, type RenderResult } from '@diagrammar/core';
 import { defaultIcons, type IconRegistry } from './icons.js';
 import { svgToPng } from './png.js';
 
@@ -27,18 +27,44 @@ export function formatFromPath(path: string): ExportFormat | undefined {
 export interface RenderOpts {
   theme?: string;
   icons?: IconRegistry;
+  /**
+   * AWS and Google Cloud icons are downloaded on first use. When a diagram uses one that isn't here yet: wait up to
+   * this many ms for the download (started now) and draw the real icons (`Infinity`: until it's done); 0 starts it and
+   * draws placeholders; `false` doesn't download. Default 0.
+   */
+  iconWait?: number | false;
+}
+
+export interface DiagramRender extends RenderResult {
+  /** One line per icon set drawn as placeholders (downloading, or how to install it). Empty when all icons drew. */
+  notices: string[];
 }
 
 /**
  * Render source with the icon registry, and make unknown-icon warnings actionable by naming the
  * closest real icons ("Did you mean aws:dynamodb?").
  */
-export async function renderDiagram(source: string, opts: RenderOpts = {}): Promise<RenderResult> {
+export async function renderDiagram(source: string, opts: RenderOpts = {}): Promise<DiagramRender> {
   const icons = opts.icons ?? defaultIcons();
   const theme = opts.theme && THEMES.includes(opts.theme) ? opts.theme : undefined;
-  const result = await render(source, { icons: icons.resolver, theme });
+  const placeholders = new Set<string>();
+  const resolver: IconResolver = (name) => {
+    const icon = icons.resolve(name);
+    const set = icons.placeholderSet(icon);
+    if (set) placeholders.add(set);
+    return icon;
+  };
+  let result = await render(source, { icons: resolver, theme });
+  const wait = opts.iconWait ?? 0;
+  if (placeholders.size && wait !== false) {
+    const sets = [...placeholders];
+    if (await icons.ensureSets(sets, wait)) {
+      placeholders.clear();
+      result = await render(source, { icons: resolver, theme });
+    }
+  }
   result.diagnostics = result.diagnostics.map((d) => improveIconDiagnostic(d, icons));
-  return result;
+  return { ...result, notices: [...placeholders].map((p) => icons.notice(p)).filter(Boolean) };
 }
 
 function improveIconDiagnostic(d: Diagnostic, icons: IconRegistry): Diagnostic {
@@ -56,7 +82,7 @@ export interface PngRenderOpts extends RenderOpts {
   maxSize?: number;
 }
 
-export async function renderPng(source: string, opts: PngRenderOpts = {}): Promise<{ png: Buffer; result: RenderResult }> {
+export async function renderPng(source: string, opts: PngRenderOpts = {}): Promise<{ png: Buffer; result: DiagramRender }> {
   const result = await renderDiagram(source, opts);
   return { png: svgToPng(result.svg, { scale: opts.scale, maxSize: opts.maxSize }), result };
 }
@@ -65,7 +91,7 @@ export interface ExportOutput {
   data: string | Buffer;
   contentType: string;
   extension: string;
-  result: RenderResult;
+  result: DiagramRender;
 }
 
 export async function exportSource(source: string, format: ExportFormat, opts: PngRenderOpts = {}): Promise<ExportOutput> {
