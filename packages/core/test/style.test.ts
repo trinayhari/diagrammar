@@ -26,42 +26,48 @@ const group = (src: string) => parse(src).diagram.groups[0];
 describe('theme tokens', () => {
   it('match the design (default and dark)', () => {
     expect(THEME_DEFS.default).toMatchObject({
-      background: '#ffffff',
-      text: '#1c1d21',
-      mutedText: '#62656e',
+      background: '#fafafa',
+      text: '#1a1718',
+      mutedText: '#6b6768',
       nodeFill: '#ffffff',
-      nodeStroke: '#c9ccd3',
+      nodeStroke: '#dad6d7',
       nodeStrokeWidth: 1.25,
-      groupFill: '#f8f9fa',
-      groupStroke: '#dcdee3',
-      groupText: '#3a3d44',
-      edge: '#8b8e98',
+      groupFill: '#f5f4f4',
+      groupFillNested: '#ffffff',
+      groupStroke: '#e3e0e1',
+      groupText: '#373737',
+      edge: '#9a9596',
       edgeLabelBg: '#ffffff',
-      edgeLabelBorder: '#e3e4e8',
-      edgeLabelText: '#5b5e66',
+      edgeLabelBorder: '#e8e6e7',
+      edgeLabelText: '#5e5a5b',
+      tileFill: '#f0efef',
+      tileGlyph: '#373737',
+      person: '#4a4647',
+      noteFill: '#ffffe0',
       font: 'Geist, Inter, system-ui, sans-serif',
     });
     expect(THEME_DEFS.dark).toMatchObject({
-      background: '#111113',
-      text: '#e6e7ea',
-      mutedText: '#9a9da5',
-      nodeFill: '#1a1b1e',
-      nodeStroke: '#3a3c42',
-      groupFill: '#141517',
-      groupStroke: '#2e3035',
-      edge: '#70737d',
-      edgeLabelBg: '#18191c',
-      edgeLabelBorder: '#2c2e33',
-      edgeLabelText: '#a9acb4',
+      background: '#151314',
+      text: '#edebec',
+      mutedText: '#a19c9d',
+      nodeFill: '#1e1c1d',
+      nodeStroke: '#3a3637',
+      groupFill: '#191718',
+      groupStroke: '#2e2a2b',
+      edge: '#7e797a',
+      edgeLabelBg: '#1c1a1b',
+      edgeLabelBorder: '#332f30',
+      edgeLabelText: '#b5b0b1',
+      brandTileFill: '#ffffff',
       dark: true,
     });
   });
 
-  it('draws the title 18/600 and nodes at 1.25 with radius 10', async () => {
+  it('draws the title 20/400 and nodes at 1.25 with radius 12', async () => {
     const { svg } = await render('title "Shop"\na: API', { icons });
-    expect(svg).toMatch(/font-size="18" font-weight="600"[^>]*data-fd-kind="title"/);
-    expect(svg).toContain('rx="10" fill="#ffffff" stroke="#c9ccd3" stroke-width="1.25"');
-    expect(svg).toMatch(/font-size="13" font-weight="500" fill="#1c1d21"[^>]*>API</);
+    expect(svg).toMatch(/font-size="20" font-weight="400" letter-spacing="-0.4"[^>]*data-fd-kind="title"/);
+    expect(svg).toContain('rx="12" fill="#ffffff" stroke="#dad6d7" stroke-width="1.25"');
+    expect(svg).toMatch(/font-size="13" font-weight="500" fill="#1a1718"[^>]*>API</);
   });
 
   it('keeps mono and sketch working', async () => {
@@ -77,9 +83,9 @@ describe('palette', () => {
   it('has stroke, fill and label for light and dark', () => {
     expect(Object.keys(PALETTE)).toHaveLength(17);
     expect(PALETTE.blue).toEqual({
-      accent: '#3b82f6',
-      light: { stroke: '#3b82f6', fill: '#eff5ff', label: '#1d4ed8' },
-      dark: { stroke: '#60a5fa', fill: '#15233d', label: '#93c5fd' },
+      accent: '#6d93e8',
+      light: { stroke: '#6d93e8', fill: '#eef3fe', label: '#2f55b8' },
+      dark: { stroke: '#8dabed', fill: '#232736', label: '#b6c9f3' },
     });
     for (const p of Object.values(PALETTE)) for (const v of [p.light, p.dark]) for (const c of Object.values(v)) expect(c).toMatch(/^#[0-9a-f]{6}$/);
     expect(paletteColor('Red', true)).toEqual(PALETTE.red.dark);
@@ -89,22 +95,22 @@ describe('palette', () => {
 
   it('colours a node with stroke and fill, leaving its label neutral', () => {
     const n = node('a: A [color: green]');
-    expect(nodeColors(n, THEME_DEFS.default)).toMatchObject({ stroke: '#22c55e', fill: '#eefbf3', text: '#1c1d21' });
-    expect(nodeColors(n, THEME_DEFS.dark)).toMatchObject({ stroke: '#4ade80', fill: '#12291b', text: '#e6e7ea' });
-    expect(nodeColors(node('a: A [text: red]'), THEME_DEFS.default).text).toBe('#b91c1c');
+    expect(nodeColors(n, THEME_DEFS.default)).toMatchObject({ stroke: '#5db07f', fill: '#eaf6ee', text: '#1a1718' });
+    expect(nodeColors(n, THEME_DEFS.dark)).toMatchObject({ stroke: '#81c19b', fill: '#212c25', text: '#edebec' });
+    expect(nodeColors(node('a: A [text: red]'), THEME_DEFS.default).text).toBe('#ae3640');
   });
 
   it('colours a group with the fill, the stroke at 55% and the label color for its title', () => {
     const st = groupStyle(group('group g "G" [color: blue] {\n  a\n}'), 0, THEME_DEFS.default);
-    expect(st).toMatchObject({ fill: '#eff5ff', stroke: '#3b82f68c', title: '#1d4ed8', radius: 12, strokeWidth: 1 });
+    expect(st).toMatchObject({ fill: '#eef3fe', stroke: '#6d93e88c', title: '#2f55b8', radius: 12, strokeWidth: 1 });
   });
 
   it('tints only the line and the head of a coloured edge', async () => {
     const { svg } = await render('a -> b: hi [color: red]', { icons });
     const edge = svg.slice(svg.indexOf('data-fd-kind="edge"'));
-    expect(edge).toContain('stroke="#ef4444" stroke-width="1.5"');
-    expect(edge).toContain('fill="#ef4444"/>'); // the arrow head
-    expect(edge).toContain('fill="#5b5e66"'); // the pill's text stays neutral
+    expect(edge).toContain('stroke="#e0737a" stroke-width="1.5"');
+    expect(edge).toContain('fill="#e0737a"/>'); // the arrow head
+    expect(edge).toContain('fill="#5e5a5b"'); // the pill's text stays neutral
   });
 });
 
@@ -150,10 +156,10 @@ describe('icon nodes', () => {
     const of = (id: string) => svg.slice(svg.indexOf(`data-fd-id="${id}"`), svg.indexOf('</g>', svg.indexOf(`data-fd-id="${id}"`)));
     expect(of('a')).not.toContain('rx="10" fill='); // AWS's square is the tile
     expect(of('a')).toMatch(/<svg x="[\d.]+" y="0" width="48" height="48"/);
-    expect(of('b')).toContain('rx="10" fill="#ffffff" stroke="#e6e7eb" stroke-width="1"');
+    expect(of('b')).toContain('rx="10" fill="#ffffff" stroke="#e8e6e7" stroke-width="1"');
     expect(of('b')).toMatch(/width="28" height="28"/);
-    expect(of('c')).toContain('rx="10" fill="#f1f2f4"');
-    expect(of('c')).toContain('color="#3a3d44"');
+    expect(of('c')).toContain('rx="10" fill="#f0efef"');
+    expect(of('c')).toContain('color="#373737"');
     expect(of('d')).toMatch(/width="40" height="40"/); // Azure at 40, as Microsoft's guide shows it
   });
 
@@ -161,13 +167,13 @@ describe('icon nodes', () => {
     const { svg } = await render('theme dark\np: PagerDuty [icon: simple-icons:pagerduty]', { icons });
     const of = svg.slice(svg.indexOf('data-fd-id="p"'));
     expect(of).toContain('rx="10" fill="#ffffff"');
-    expect(of).toMatch(/width="28" height="28" viewBox="0 0 24 24" color="#1c1d21"/);
+    expect(of).toMatch(/width="28" height="28" viewBox="0 0 24 24" color="#1a1718"/);
   });
 
   it('draws inline AWS icons clipped to a radius of 4 and glyphs on a 20 px tile', async () => {
     const { svg } = await render('a: orders-api [shape: rounded, icon: aws:fargate]\nb: Cache [shape: rounded, icon: lucide:database]', { icons });
     expect(svg).toMatch(/<clipPath id="fdc\d+"><rect [^>]*width="20" height="20" rx="4"\/>/);
-    expect(svg).toContain('width="20" height="20" rx="5" fill="#f1f2f4"');
+    expect(svg).toContain('width="20" height="20" rx="5" fill="#f0efef"');
   });
 
   it('marks an unknown icon with a dashed "?" box and reports it', async () => {
@@ -244,8 +250,8 @@ describe('group kinds', () => {
   it('draws plain groups as soft panels with a 32 px header and 12/600 title', async () => {
     const { svg, layout } = await render('group b "Backend" {\n  a\n}', { icons });
     const box = layout.groups.b;
-    expect(svg).toContain(`rx="12" fill="#f8f9fa" stroke="#dcdee3" stroke-width="1"/>`);
-    expect(svg).toMatch(new RegExp(`<text x="${box.x + 12}" y="${box.y + 16}" font-size="12" font-weight="600" fill="#3a3d44"`));
+    expect(svg).toContain(`rx="12" fill="#f5f4f4" stroke="#e3e0e1" stroke-width="1"/>`);
+    expect(svg).toMatch(new RegExp(`<text x="${box.x + 12}" y="${box.y + 16}" font-size="12" font-weight="600" fill="#373737"`));
     // GROUP_PAD: 44 on top, 20 at the sides and the bottom.
     const a = layout.nodes.a;
     expect(a.y - box.y).toBe(44);
@@ -262,7 +268,7 @@ describe('group kinds', () => {
 describe('edges', () => {
   it('draws 1.5 px lines, dashed 6 4, dotted round dots, thick 2.5, with 8 px corners', async () => {
     const { svg } = await render('a -> b\nb ..> c\nc -> d [style: dotted]\nd => e', { icons });
-    expect(svg).toContain('stroke="#8b8e98" stroke-width="1.5" stroke-linejoin="round"');
+    expect(svg).toContain('stroke="#9a9596" stroke-width="1.5" stroke-linejoin="round"');
     expect(svg).toContain('stroke-dasharray="6 4"');
     expect(svg).toContain('stroke-width="2" stroke-dasharray="0 4.5" stroke-linecap="round"');
     expect(svg).toContain('stroke-width="2.5"');
@@ -274,11 +280,11 @@ describe('edges', () => {
     const tip = pts.at(-1)!;
     expect(tip.x).toBeCloseTo(r.layout.nodes.b.x, 5);
     const edge = r.svg.slice(r.svg.indexOf('data-fd-kind="edge"'));
-    const head = /<path d="M([\d.]+),([\d.]+)L([\d.]+),([\d.]+)L([\d.]+),([\d.]+)Z" fill="#8b8e98"\/>/.exec(edge)!.slice(1).map(Number);
+    const head = /<path d="M([\d.]+),([\d.]+)L([\d.]+),([\d.]+)L([\d.]+),([\d.]+)Z" fill="#9a9596"\/>/.exec(edge)!.slice(1).map(Number);
     expect(head[0]).toBeCloseTo(tip.x, 0);
     expect(head[0] - head[2]).toBeCloseTo(8, 0);
     expect(Math.abs(head[3] - head[5])).toBeCloseTo(8, 0);
-    const line = /<path d="M[\d.]+,[\d.]+L([\d.]+),[\d.]+" fill="none" stroke="#8b8e98"/.exec(edge)!;
+    const line = /<path d="M[\d.]+,[\d.]+L([\d.]+),[\d.]+" fill="none" stroke="#9a9596"/.exec(edge)!;
     expect(tip.x - Number(line[1])).toBeCloseTo(7, 0);
   });
 
@@ -290,8 +296,8 @@ describe('edges', () => {
     expect(lab.x + lab.w / 2).toBeCloseTo(p.x, 1);
     expect(lab.y + lab.h / 2).toBeCloseTo((p.y + q.y) / 2, 1);
     expect(lab.y - p.y).toBeGreaterThanOrEqual(12);
-    expect(r.svg).toMatch(/rx="9.5" fill="#ffffff" stroke="#e3e4e8" stroke-width="1" data-fd-kind="edge-label"/);
-    expect(r.svg).toMatch(/font-size="11" font-weight="500" fill="#5b5e66"[^>]*>POST \/checkout</);
+    expect(r.svg).toMatch(/rx="9.5" fill="#ffffff" stroke="#e8e6e7" stroke-width="1" data-fd-kind="edge-label"/);
+    expect(r.svg).toMatch(/font-size="11" font-weight="500" fill="#5e5a5b"[^>]*>POST \/checkout</);
   });
 
   it('keeps pills off nodes and each other', async () => {

@@ -12,6 +12,8 @@ export const PERSON_BODY = { cy: 39, r: 13.33 };
 export const PERSON_BODY_Y = 32;
 /** Corner radius of an icon tile, and how far a hexagon's points stick out, a parallelogram leans, a note folds. */
 export const TILE_RADIUS = 10;
+/** Corner radius of the default rounded node. */
+export const NODE_RADIUS = 12;
 export const HEX_INSET = 22;
 export const SKEW = 16;
 export const NOTE_FOLD = 12;
@@ -160,7 +162,7 @@ export function nodeOutline(n: DiagramNode, w: number, h: number, labelWidth: nu
     case 'text':
       return label(0);
     default:
-      return [roundedRect(0, 0, w, h, 10)];
+      return [roundedRect(0, 0, w, h, NODE_RADIUS)];
   }
 }
 

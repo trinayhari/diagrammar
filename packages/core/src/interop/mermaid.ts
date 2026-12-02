@@ -110,7 +110,7 @@ export function exportMermaid(diagram: Diagram, opts: MermaidExportOptions = {})
     const label = e.label ? `|"${mermaidText(e.label).replace(/\|/g, '#124;')}"|` : '';
     out.push(`  ${mid(e.from)} ${link}${label} ${mid(e.to)}`);
     const st: string[] = [];
-    if (e.color) st.push(`stroke:${opaque(cssOr(e.color, '#8b8e98'))}`);
+    if (e.color) st.push(`stroke:${opaque(cssOr(e.color, '#9a9596'))}`);
     if (e.thickness !== 1.5 && e.thickness !== 2.5) st.push(`stroke-width:${e.thickness}px`);
     if (e.style === 'dotted') st.push('stroke-dasharray:2 4');
     if (st.length) linkStyles.push(`  linkStyle ${i} ${st.join(',')}`);
