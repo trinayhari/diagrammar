@@ -1,5 +1,5 @@
 import type { Diagnostic } from '@diagrammar/core';
-import { AlertTriangle, ChevronUp, CircleAlert, CircleCheck, Eye, GitMerge, RotateCcw, Trash2, X } from 'lucide-react';
+import { CircleAlert, CircleCheck, Eye, GitMerge, RotateCcw, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useState } from 'react';
 import type { IncomingChange } from '../lib/session';
 import { timeAgo } from '../lib/util';
@@ -70,42 +70,50 @@ export function PreviewBanner(props: { preview: HistoryPreview; onRestore: () =>
   );
 }
 
-export function ProblemsStrip(props: { diagnostics: Diagnostic[]; onJump: (line: number, col: number) => void }) {
+export function ProblemsStrip(props: { diagnostics: Diagnostic[]; onJump: (line: number, col: number) => void; cursor?: { line: number; col: number } }) {
   const [open, setOpen] = useState(false);
   const errors = props.diagnostics.filter((d) => d.severity === 'error').length;
   const warnings = props.diagnostics.length - errors;
+  const first = props.diagnostics[0];
+  const any = props.diagnostics.length > 0;
   return (
     <div className={cx('problems', open && 'open')} data-testid="problems">
-      <button type="button" className="problems-bar" onClick={() => props.diagnostics.length && setOpen((o) => !o)} aria-expanded={open}>
-        {props.diagnostics.length === 0 ? (
-          <span className="ok">
-            <CircleCheck size={13} /> No problems
-          </span>
+      <button type="button" className={cx('problems-bar', any && 'clickable')} onClick={() => any && setOpen((o) => !o)} aria-expanded={any ? open : undefined} >
+        {!any ? (
+          <>
+            <CircleCheck size={14} className="ok" />
+            <span>No problems</span>
+          </>
         ) : (
           <>
+            {errors > 0 ? <CircleAlert size={14} className="err" /> : <TriangleAlert size={14} className="warn" />}
             {errors > 0 && (
-              <span className="err">
-                <CircleAlert size={13} /> {errors} error{errors === 1 ? '' : 's'}
+              <span className="problems-count err">
+                {errors} error{errors === 1 ? '' : 's'}
               </span>
             )}
             {warnings > 0 && (
-              <span className="warn">
-                <AlertTriangle size={13} /> {warnings} warning{warnings === 1 ? '' : 's'}
+              <span className="problems-count warn">
+                {warnings} warning{warnings === 1 ? '' : 's'}
               </span>
             )}
-            <span className="problems-first">
-              Line {props.diagnostics[0].line}: {props.diagnostics[0].message}
+            <span className="problems-first" title={first.hint ? `${first.message}\n${first.hint}` : first.message}>
+              Line {first.line} · {first.message}
             </span>
-            <ChevronUp size={13} className={cx('chev', open && 'open')} />
           </>
         )}
+        {props.cursor && (
+          <span className="cursor-pos" aria-label={`Line ${props.cursor.line}, column ${props.cursor.col}`}>
+            Ln {props.cursor.line}, Col {props.cursor.col}
+          </span>
+        )}
       </button>
-      {open && (
+      {open && any && (
         <ul className="problems-list">
           {props.diagnostics.map((d, i) => (
             <li key={i}>
               <button type="button" onClick={() => props.onJump(d.line, d.col)}>
-                {d.severity === 'error' ? <CircleAlert size={13} className="err" /> : <AlertTriangle size={13} className="warn" />}
+                {d.severity === 'error' ? <CircleAlert size={13} className="err" /> : <TriangleAlert size={13} className="warn" />}
                 <span className="problem-loc">
                   {d.line}:{d.col}
                 </span>

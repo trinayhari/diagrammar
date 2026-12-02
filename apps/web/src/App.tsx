@@ -1,19 +1,20 @@
 import { THEME_DEFS, parse, renderSvg, type EditOp, type Layout, type Point, type Shape, type SourceFile } from '@diagrammar/core';
-import { Import, MousePointerClick } from 'lucide-react';
+import { FileInput, MousePointerClick } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, type CanvasHandle } from './components/Canvas';
-import { CodePane, type CodePaneHandle } from './components/CodePane';
-import { ConfirmDialog, ConnectDialog, DiffDialog, NewDiagramDialog, ShortcutsDialog } from './components/dialogs';
-import { iconMarkup } from './components/glyphs';
+import { CodeHeader, CodePane, type CodePaneHandle } from './components/CodePane';
+import { ConfirmDialog, ConnectDialog, DiffDialog, NewDiagramDialog, ShortcutsDialog, SyntaxDialog } from './components/dialogs';
+import { iconMarkup } from './components/shapes';
 import { HistoryPanel, type HistoryPreview } from './components/HistoryPanel';
 import { ImportDialog } from './components/ImportDialog';
 import { Inspector } from './components/Inspector';
 import { Banners, PreviewBanner, ProblemsStrip } from './components/Banners';
 import { Sidebar } from './components/Sidebar';
-import { Toolbar, ZoomControls } from './components/Toolbar';
+import { Toolbar, ZoomControls, type Tool } from './components/Toolbar';
 import { TopBar, type Appearance, type LayoutMode } from './components/TopBar';
-import { Button, cx, useCopy, useToast } from './components/ui';
-import { detectBackend, NotFoundError, type Backend, type DiagramMeta } from './lib/backend';
+import { Avatar, Button, cx, useCopy, useToast } from './components/ui';
+import { agentStatus, describeChange, initialsOf, summarize } from './lib/agents';
+import { ApiBackend, detectBackend, NotFoundError, type AgentPresence, type Backend, type DiagramMeta } from './lib/backend';
 import { addGroupOps, addNodeOps, commitMove, deleteOps, draggedNodes, duplicateOps, tryApply } from './lib/canvasOps';
 import { diffLines, merge3 } from './lib/diff';
 import { IconCache, LayoutEngine, parseCached, displayTheme, svgFor, viewDiagnostics, type View } from './lib/engine';
@@ -23,6 +24,7 @@ import { dragHasFiles, filesFromDrop } from './lib/importers';
 import { focusedControlOwnsKey } from './lib/keynav';
 import { DiagramSession, type SessionSnapshot } from './lib/session';
 import { UndoStack } from './lib/undo';
+import { formatSource } from './lib/format';
 import { clamp, kbd, modKey, sleep, timeAgo } from './lib/util';
 import { WELCOME_SOURCE } from './lib/welcome';
 
@@ -31,7 +33,32 @@ const rebaseMerge = (base: string, mine: string, theirs: string) => {
   return m.ok ? m.source : null;
 };
 
-type DialogState = null | { kind: 'new' } | { kind: 'import'; files?: SourceFile[] } | { kind: 'connect' } | { kind: 'delete'; name: string } | { kind: 'diff' } | { kind: 'shortcuts' };
+type DialogState =
+  | null
+  | { kind: 'new'; folder?: string }
+  | { kind: 'import'; files?: SourceFile[] }
+  | { kind: 'connect' }
+  | { kind: 'delete'; name: string }
+  | { kind: 'diff' }
+  | { kind: 'shortcuts' }
+  | { kind: 'syntax' };
+
+/** An agent's change, shown until the person reviews or undoes it: the toast, the canvas marks, the code lines. */
+interface AgentChange {
+  name: string;
+  before: string;
+  after: string;
+  /** Elements it added or changed that the person hasn't looked at yet. */
+  keys: Selection;
+  /** All it added or changed (what Review selects). */
+  all: Selection;
+  at: number;
+  label: string;
+  text: Array<{ text: string; strong?: boolean }>;
+}
+
+/** How long the ring and name badge stay on what an agent changed; a dot stays after that. */
+const AGENT_FRESH_MS = 8000;
 type Origin = 'code' | 'canvas' | 'undo' | 'remote' | 'load' | 'restore';
 
 function useLocalState<T>(key: string, initial: T): [T, (v: T | ((p: T) => T)) => void] {
@@ -89,7 +116,7 @@ export function App() {
   const [flash, setFlash] = useState<{ keys: Selection; seq: number }>({ keys: [], seq: 0 });
   const [mode, setMode] = useLocalState<LayoutMode>('diagrammar:mode', 'split');
   const [sidebarOpen, setSidebarOpen] = useLocalState('diagrammar:sidebar', true);
-  const [split, setSplit] = useLocalState('diagrammar:split', 0.42);
+  const [split, setSplit] = useLocalState('diagrammar:split', 0.382);
   const [appearance, setAppearance] = useLocalState<Appearance>('diagrammar:appearance', 'system');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [preview, setPreview] = useState<HistoryPreview | null>(null);
@@ -100,6 +127,20 @@ export function App() {
   const [undoFlags, setUndoFlags] = useState({ canUndo: false, canRedo: false });
   const [booting, setBooting] = useState(true);
   const [fileDrag, setFileDrag] = useState(false);
+  const [tool, setTool] = useState<Tool>('select');
+  const [cursor, setCursor] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
+  const [agents, setAgents] = useState<AgentPresence[]>([]);
+  const [agentChange, setAgentChange] = useState<AgentChange | null>(null);
+  const agentChangeRef = useRef<AgentChange | null>(null);
+  agentChangeRef.current = agentChange;
+  const agentsRef = useRef<AgentPresence[]>([]);
+  agentsRef.current = agents;
+  // Re-evaluate time-based presence ("is editing", the 8 s agent ring, "12s ago").
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
   const engine = useMemo(() => new LayoutEngine(), []);
   const icons = useMemo(() => new IconCache((names) => (backendRef.current ? backendRef.current.icons.load(names) : Promise.resolve({}))), []);
   const backendRef = useRef<Backend | null>(null);
@@ -265,6 +306,14 @@ export function App() {
     }
   }, [view]);
 
+  // Looking at an element an agent changed (selecting it) clears its mark.
+  useEffect(() => {
+    const c = agentChangeRef.current;
+    if (!c || !selection.length) return;
+    const left = c.keys.filter((k) => !selection.includes(k));
+    if (left.length !== c.keys.length) setAgentChange({ ...c, keys: left });
+  }, [selection]);
+
   // Canvas selection → highlight (and scroll to) declaration lines.
   useEffect(() => {
     if (!view) return;
@@ -354,13 +403,23 @@ export function App() {
           const before = parse(ev.before).diagram;
           const after = parse(ev.source).diagram;
           const changed = changedElements(before, after);
-          setFlash((f) => ({ keys: changed, seq: f.seq + 1 }));
           revealChanged.current = changed;
-          setTimeout(() => setFlash((f) => ({ ...f, keys: [] })), 1800);
           const lines = diffLines(ev.before, ev.source)
             .filter((o) => o.type === 'add')
             .map((o) => o.b!);
-          code.current?.flash(lines);
+          if (ev.author === 'agent') {
+            // An agent's change stays marked (toast, violet canvas ring, violet code lines) until reviewed.
+            const label = agentStatus(agentsRef.current)?.label ?? 'An agent';
+            const prev = agentChangeRef.current?.name === s.name ? agentChangeRef.current : null;
+            const keys = [...new Set([...(prev?.keys ?? []), ...changed])];
+            const all = [...new Set([...(prev?.all ?? []), ...changed])];
+            setAgentChange({ name: s.name, before: prev?.before ?? ev.before, after: ev.source, keys, all, at: Date.now(), label, text: describeChange(summarize(prev ? parse(prev.before).diagram : before, after)) });
+            code.current?.markAgentLines(lines);
+          } else {
+            setFlash((f) => ({ keys: changed, seq: f.seq + 1 }));
+            setTimeout(() => setFlash((f) => ({ ...f, keys: [] })), 1800);
+            code.current?.flash(lines);
+          }
         }
         if (ev.type === 'renamed') {
           history.replaceState(null, '', pathFor(ev.to));
@@ -372,6 +431,7 @@ export function App() {
       setSelection([]);
       setPreview(null);
       setView(null);
+      setAgentChange(null);
       try {
         localStorage.setItem('diagrammar:last', doc.name);
       } catch {
@@ -416,15 +476,21 @@ export function App() {
       if (cancelled) return;
       backendRef.current = b;
       setBackend(b);
+      setAgents(b.info.agents ?? []);
       let refreshTimer: ReturnType<typeof setTimeout> | undefined;
       let wasConnected = true;
       unsub = b.subscribe((ev) => {
+        if (ev.type === 'agent') {
+          setAgents(ev.agents);
+          return;
+        }
         if (ev.type === 'status') {
           setConnected(ev.connected);
           // Back after a drop: events sent meanwhile are lost, so catch up on the list and the open diagram.
           if (ev.connected && !wasConnected) {
             void refreshList();
             void sessionRef.current?.resync();
+            if (b instanceof ApiBackend) void b.refreshInfo().then((info) => setAgents(info.agents ?? [])).catch(() => {});
           }
           wasConnected = ev.connected;
           return;
@@ -615,6 +681,47 @@ export function App() {
     }
   };
 
+  // --- Agent changes: Review selects them and clears the marks; Undo reverts just the agent's change. ---
+  const dismissAgentChange = useCallback(() => {
+    setAgentChange(null);
+    code.current?.clearAgentLines();
+  }, []);
+  const reviewAgentChange = () => {
+    const c = agentChangeRef.current;
+    const v = viewRef.current;
+    if (!c || !v) return dismissAgentChange();
+    const keys = pruneSelection(c.all, v.diagram);
+    dismissAgentChange();
+    if (keys.length) {
+      selectFromCanvas(keys);
+      requestAnimationFrame(() => canvas.current?.revealAll(keys));
+    }
+  };
+  const undoAgentChange = () => {
+    const c = agentChangeRef.current;
+    if (!c) return;
+    // Take back the agent's lines only: a three-way merge keeps what the person changed since.
+    const m = merge3(c.after, sourceRef.current, c.before);
+    if (!m.ok) {
+      toast({ message: `Couldn't undo ${c.label}'s change`, hint: 'You changed the same lines since. Use History to compare versions.', kind: 'error' });
+      return;
+    }
+    dismissAgentChange();
+    applySource(m.source, 'canvas');
+    toast({ message: `Undid ${c.label}'s change`, hint: `${kbd('Z')} to bring it back`, kind: 'success' });
+  };
+
+  const formatCode = () => {
+    const next = formatSource(sourceRef.current);
+    if (next === sourceRef.current) toast({ message: 'Already formatted', kind: 'success' });
+    else applySource(next, 'canvas');
+  };
+
+  const revealLine = (line: number) => {
+    if (mode === 'diagram') setMode('split');
+    requestAnimationFrame(() => code.current?.goTo(line));
+  };
+
   const resolveIncoming = (choice: 'mine' | 'theirs' | 'merge') => {
     const s = sessionRef.current;
     if (!s) return;
@@ -671,7 +778,12 @@ export function App() {
           deleteSelection();
         }
       } else if (e.key === 'Escape') {
-        setSelection([]);
+        if (tool !== 'select') setTool('select');
+        else setSelection([]);
+      } else if (!mod && !e.altKey && !e.shiftKey && k === 'v') {
+        setTool('select');
+      } else if (!mod && !e.altKey && !e.shiftKey && k === 'c') {
+        setTool((t) => (t === 'connect' ? 'select' : 'connect'));
       } else if (mod && k === 'a') {
         e.preventDefault();
         selectFromCanvas([...v.diagram.nodes.map((n) => `node:${n.id}`), ...v.diagram.groups.map((g) => `group:${g.id}`)]);
@@ -784,8 +896,23 @@ export function App() {
     [icons, searchIcons],
   );
   const isEmpty = !!view && view.diagram.nodes.length === 0 && view.diagram.groups.length === 0;
+  const status = backend?.info.kind === 'api' ? agentStatus(agents, now) : null;
+  // A diagram an agent is changing right now: from presence, or the open one when its change just came in.
+  const agentFile = status?.editing ? (status.diagram ?? null) : agentChange && now - agentChange.at < 45_000 ? agentChange.name : null;
+  const agentMarks = agentChange && agentChange.name === name && !preview ? { keys: agentChange.keys, fresh: now - agentChange.at < AGENT_FRESH_MS, label: agentChange.label } : null;
+  // Nodes whose icon doesn't exist: a dashed red ring and the message on the canvas.
+  const problems = useMemo(() => {
+    const out: Record<string, string> = {};
+    if (!view) return out;
+    for (const n of view.diagram.nodes) if (n.icon && icons.isMissing(n.icon)) out[n.id] = `Unknown icon ${n.icon}`;
+    return out;
+  }, [view, icons, iconTick]);
+  // Canvas colour: the app's canvas for the light and dark themes, the theme's own background otherwise.
+  const canvasBg = theme === THEME_DEFS.default || theme === THEME_DEFS.dark || !shownView ? (theme.dark === appDark ? 'var(--canvas)' : theme.background) : theme.background;
   const hasPins = !!view && Object.keys(view.diagram.positions).length > 0;
 
+  const userName = backend?.info.user;
+  const inspectorOpen = !preview && !!view && selection.length > 0 && !inspectorHidden;
   return (
     <div className={cx('app', `mode-${mode}`, !sidebarOpen && 'no-sidebar')}>
       <TopBar
@@ -810,11 +937,13 @@ export function App() {
         }}
         onConnect={() => setDialog({ kind: 'connect' })}
         onImport={() => setDialog({ kind: 'import' })}
-        appearance={appearance}
-        onAppearance={setAppearance}
+        appDark={appDark}
+        onToggleAppearance={() => setAppearance(appDark ? 'light' : 'dark')}
         sidebarOpen={sidebarOpen}
         onSidebar={() => setSidebarOpen((o) => !o)}
-        onShortcuts={() => setDialog({ kind: 'shortcuts' })}
+        agent={status}
+        userInitials={initialsOf(userName)}
+        userName={userName}
         readOnly={!!preview}
       />
       <Banners
@@ -839,19 +968,26 @@ export function App() {
             current={name}
             info={backend?.info ?? null}
             connected={connected}
+            agent={status}
+            agentFile={agentFile}
             onOpen={(n) => n !== name && void openDiagram(n)}
-            onNew={() => setDialog({ kind: 'new' })}
-            onImport={() => setDialog({ kind: 'import' })}
+            onNew={(folder) => setDialog({ kind: 'new', folder })}
             onRename={renameDiagram}
             onDelete={(n) => setDialog({ kind: 'delete', name: n })}
+            onConnect={() => setDialog({ kind: 'connect' })}
+            onSyntax={() => setDialog({ kind: 'syntax' })}
+            onShortcuts={() => setDialog({ kind: 'shortcuts' })}
+            appearance={appearance}
+            onAppearance={setAppearance}
           />
         )}
         <main className="workspace" ref={mainRef}>
           <section className="pane code-pane" style={{ flexBasis: mode === 'split' ? `${split * 100}%` : undefined }}>
-            <CodePane ref={code} onChange={(t) => applySource(t, 'code')} onCursor={onCursor} onUndo={doUndo} onRedo={doRedo} onSave={save} completion={completionDeps} readOnly={booting} />
-            <ProblemsStrip diagnostics={diagnostics} onJump={(l, c) => code.current?.goTo(l, c)} />
+            <CodeHeader name={name} lines={source ? source.replace(/\n$/, '').split('\n').length : 0} onFormat={formatCode} onCopy={() => void copy(sourceRef.current, 'Source copied')} readOnly={booting || !!preview} />
+            <CodePane ref={code} onChange={(t) => applySource(t, 'code')} onCursor={onCursor} onCaret={(line, col) => setCursor((c) => (c.line === line && c.col === col ? c : { line, col }))} onUndo={doUndo} onRedo={doRedo} onSave={save} completion={completionDeps} readOnly={booting} />
+            <ProblemsStrip diagnostics={diagnostics} onJump={(l, c) => code.current?.goTo(l, c)} cursor={cursor} />
           </section>
-          <div className="splitter" onPointerDown={startSplit} onDoubleClick={() => setSplit(0.42)} role="separator" aria-orientation="vertical" aria-label="Resize panes" />
+          <div className="splitter" onPointerDown={startSplit} onDoubleClick={() => setSplit(0.382)} role="separator" aria-orientation="vertical" aria-label="Resize panes" />
           <section className="pane preview-pane">
             <Canvas
               ref={canvas}
@@ -859,7 +995,7 @@ export function App() {
               view={shownView}
               svg={preview ? previewSvg : svg}
               renderLayout={renderLayout}
-              background={theme.background}
+              background={canvasBg}
               dark={theme.dark}
               selection={preview ? [] : selection}
               onSelect={selectFromCanvas}
@@ -868,7 +1004,11 @@ export function App() {
               flash={flash}
               readOnly={!!preview}
               onViewport={(vp) => setZoom(vp.s)}
-              rightInset={!preview && selection.length > 0 && !inspectorHidden ? 292 : 0}
+              rightInset={inspectorOpen ? 288 : 0}
+              tool={tool}
+              onToolDone={() => setTool('select')}
+              agent={agentMarks}
+              problems={preview ? undefined : problems}
               emptyHint={
                 isEmpty && !preview ? (
                   <div className="empty-hint">
@@ -893,9 +1033,26 @@ export function App() {
                   }}
                 />
               )}
-              {!preview && view && selection.length > 0 && !inspectorHidden && (
+              {!preview && agentChange && agentChange.name === name && (
+                <div className={cx('agent-toast canvas-ui', inspectorOpen && 'with-inspector')} role="status" data-testid="agent-toast">
+                  <Avatar agent size="sm" />
+                  <span className="agent-toast-text">
+                    <strong>{agentChange.label}</strong>{' '}
+                    {agentChange.text.map((p, i) => (p.strong ? <strong key={i}>{p.text}</strong> : <span key={i}>{p.text}</span>))}
+                  </span>
+                  <span className="agent-toast-time">{Math.max(0, Math.round((now - agentChange.at) / 1000)) < 60 ? `${Math.max(0, Math.round((now - agentChange.at) / 1000))}s ago` : timeAgo(agentChange.at)}</span>
+                  <span className="vsep" />
+                  <button type="button" className="toast-btn agent" onClick={reviewAgentChange}>
+                    Review
+                  </button>
+                  <button type="button" className="toast-btn" onClick={undoAgentChange}>
+                    Undo
+                  </button>
+                </div>
+              )}
+              {inspectorOpen && (
                 <Inspector
-                  diagram={view.diagram}
+                  diagram={view!.diagram}
                   selection={selection}
                   icons={icons}
                   searchIcons={searchIcons}
@@ -903,21 +1060,35 @@ export function App() {
                   onDelete={deleteSelection}
                   onClose={() => setSelection([])}
                   onRenameId={(id, newId) => applyOps([{ op: 'rename_node', id, newId }], { select: [`node:${newId}`] })}
+                  onSelect={selectFromCanvas}
+                  onReveal={revealLine}
                 />
               )}
-              {!preview && <Toolbar
-                onAddNode={addNode}
-                onAddGroup={addGroup}
-                onAutoLayout={() => applyOps([{ op: 'unpin' }])}
-                hasPins={hasPins}
-                direction={view?.diagram.direction ?? 'right'}
-                onDirection={(d) => setDirective('direction', d)}
-                onUndo={doUndo}
-                onRedo={doRedo}
-                canUndo={undoFlags.canUndo}
-                canRedo={undoFlags.canRedo}
-                readOnly={!!preview}
-              />}
+              {!preview && (
+                <Toolbar
+                  tool={tool}
+                  onTool={setTool}
+                  onAddNode={addNode}
+                  onAddIcon={(icon) => {
+                    const v = viewRef.current;
+                    if (!v) return;
+                    const { ops, id } = addNodeOps(v.diagram, { icon, label: icon.split(':')[1]?.replace(/-/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) });
+                    applyOps(ops, { select: [`node:${id}`], editLabel: `node:${id}` });
+                  }}
+                  onAddGroup={addGroup}
+                  onAutoLayout={() => applyOps([{ op: 'unpin' }])}
+                  hasPins={hasPins}
+                  direction={view?.diagram.direction ?? 'right'}
+                  onDirection={(d) => setDirective('direction', d)}
+                  onUndo={doUndo}
+                  onRedo={doRedo}
+                  canUndo={undoFlags.canUndo}
+                  canRedo={undoFlags.canRedo}
+                  icons={icons}
+                  searchIcons={searchIcons}
+                  readOnly={!!preview}
+                />
+              )}
               <ZoomControls zoom={zoom} onZoomIn={() => canvas.current?.zoomBy(1.25)} onZoomOut={() => canvas.current?.zoomBy(0.8)} onFit={() => canvas.current?.fit()} onReset={() => canvas.current?.zoomTo(1)} />
             </Canvas>
           </section>
@@ -945,7 +1116,7 @@ export function App() {
       {dialog?.kind === 'new' && (
         <NewDiagramDialog
           existing={diagrams.map((d) => d.name)}
-          folder={name?.includes('/') ? name.slice(0, name.lastIndexOf('/')) : undefined}
+          folder={dialog.folder ?? (name?.includes('/') ? name.slice(0, name.lastIndexOf('/')) : undefined)}
           renderPreview={async (src) => {
             const v = await engine.view(src);
             await Promise.race([icons.ensure(icons.needed(v.diagram)), sleep(1500)]);
@@ -964,7 +1135,7 @@ export function App() {
           renderPreview={async (src) => {
             const v = await engine.view(src);
             await Promise.race([icons.ensure(icons.needed(v.diagram)), sleep(1500)]);
-            return svgFor(v, icons, { background: true, padding: 12, theme: displayTheme(v.diagram, appDark) });
+            return svgFor(v, icons, { background: false, padding: 12, theme: displayTheme(v.diagram, appDark) });
           }}
           onCreate={async (n, src) => {
             await createDiagram(n, src);
@@ -976,13 +1147,14 @@ export function App() {
       {fileDrag && (
         <div className="drop-overlay" aria-hidden="true">
           <div>
-            <Import size={26} />
+            <FileInput size={26} />
             Drop to import
             <span>Mermaid, draw.io, DOT, Kubernetes, Compose, Terraform or .dg</span>
           </div>
         </div>
       )}
-      {dialog?.kind === 'connect' && <ConnectDialog info={backend?.info ?? null} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'connect' && <ConnectDialog info={backend?.info ?? null} agents={agents} onSyntax={() => setDialog({ kind: 'syntax' })} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'syntax' && <SyntaxDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === 'shortcuts' && <ShortcutsDialog mod={modKey} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'delete' && (
         <ConfirmDialog

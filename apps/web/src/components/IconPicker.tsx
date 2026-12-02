@@ -1,7 +1,7 @@
 import { Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { IconCache } from '../lib/engine';
-import { IconPreview, iconMarkup } from './glyphs';
+import { IconPreview, iconMarkup } from './shapes';
 import { cx } from './ui';
 
 export const POPULAR_ICONS = [

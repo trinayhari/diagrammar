@@ -1,4 +1,4 @@
-import { Bot, Clock, FileClock, HardDrive, RotateCcw, User, X } from 'lucide-react';
+import { Clock, HardDrive, RotateCcw, RotateCcwClock, Sparkles, UserRound, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Backend, HistoryEntry } from '../lib/backend/types';
 import { summaryLines, timeAgo } from '../lib/util';
@@ -36,9 +36,9 @@ function useTick(ms: number) {
 }
 
 export function AuthorIcon({ author, size = 13 }: { author: string; size?: number }) {
-  if (author === 'agent') return <Bot size={size} />;
+  if (author === 'agent') return <Sparkles size={size} />;
   if (author === 'external') return <HardDrive size={size} />;
-  return <User size={size} />;
+  return <UserRound size={size} />;
 }
 
 export function HistoryPanel(props: {
@@ -83,7 +83,7 @@ export function HistoryPanel(props: {
   return (
     <aside className="history" data-testid="history">
       <div className="panel-head">
-        <FileClock size={15} />
+        <RotateCcwClock size={14} />
         <span>History</span>
         <IconButton label="Close history" size="sm" onClick={props.onClose}>
           <X size={14} />
