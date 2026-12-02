@@ -50,8 +50,8 @@ test('editor + agent loop against the real server', async ({ page, baseURL }) =>
   await expect(node(page, 'from_agent')).toBeVisible();
   await expect(page.locator('.cm-content')).toContainText('from_agent: From the agent');
   expect(await serverSource(page, 'welcome')).toMatch(/layout \{[^}]*\bzeta:/);
-  // The change is marked: a toast naming the agent, a violet badge on the node, violet source lines, presence.
-  await expect(page.getByTestId('agent-toast')).toContainText('e2e-agent added From the agent and 1 edge');
+  // The change is marked: a toast naming the agent, a pink badge on the node, pink source lines, presence.
+  await expect(page.getByTestId('agent-toast')).toContainText('e2e-agent added From the agent + 1 edge');
   await expect(page.getByTestId('agent-badge')).toHaveText('e2e-agent');
   await expect(page.locator('.cm-line.cm-fd-agent')).toHaveCount(2);
   await expect(page.getByTestId('mcp-card')).toContainText('e2e-agent is editing');
@@ -181,7 +181,7 @@ test('dark mode: the canvas and diagrams without a theme turn dark; exports keep
   await expect(page.locator('html')).toHaveAttribute('data-appearance', 'dark');
   await expect(page.locator('.diagram-svg svg')).toHaveAttribute('data-fd-theme', 'dark');
   const bg = await page.getByTestId('canvas').evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(bg).toBe('rgb(11, 11, 13)'); // the dark canvas token (#0B0B0D)
+  expect(bg).toBe('rgb(16, 15, 15)'); // the dark canvas token (#100F0F)
   // The export is the diagram's own theme (light, as it names none).
   const svg = await (await page.request.get('/api/diagrams/darkmode/export.svg?download=0')).text();
   expect(svg).toContain('data-fd-theme="default"');
@@ -207,13 +207,15 @@ test('floating toolbar and inspector: add, connect, restyle, reveal in source', 
   await page.goto('/d/tools');
   await expect(node(page, 'api')).toBeVisible();
 
-  // The toolbar is one floating row at the bottom centre, with Select active.
+  // The toolbar is one floating pill at the bottom centre (46 tall), clear of the zoom pill, with Select active.
   const toolbar = page.getByTestId('toolbar');
   const tb = (await toolbar.boundingBox())!;
   const canvasBox = (await page.getByTestId('canvas').boundingBox())!;
   expect(Math.abs(tb.x + tb.width / 2 - (canvasBox.x + canvasBox.width / 2))).toBeLessThan(2);
   expect(canvasBox.y + canvasBox.height - (tb.y + tb.height)).toBeCloseTo(16, 0);
-  expect(tb.height).toBeCloseTo(42, 0);
+  expect(tb.height).toBeCloseTo(46, 0);
+  const zb = (await page.getByTestId('zoom').boundingBox())!;
+  expect(zb.x).toBeGreaterThan(tb.x + tb.width);
   await expect(toolbar.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
 
   // Add a cylinder from the toolbar: it's written to the source and its label opens for editing.
@@ -237,12 +239,15 @@ test('floating toolbar and inspector: add, connect, restyle, reveal in source', 
   await expect.poll(() => serverSource(page, 'tools')).toContain('web -> cylinder');
   await expect(toolbar.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
 
-  // The inspector floats top right: shape grid, colours with Auto, connections, reveal in source.
+  // The inspector floats top right: shape grid, colours with Auto, connections, reveal in source. (Close the new
+  // edge's inspector first: its sectioned card can cover the node on the right at this size.)
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('inspector')).toHaveCount(0);
   await node(page, 'api').click();
   const insp = page.getByTestId('inspector');
   await expect(insp).toBeVisible();
   const ib = (await insp.boundingBox())!;
-  expect(ib.width).toBeCloseTo(264, 0);
+  expect(ib.width).toBeCloseTo(272, 0);
   expect(canvasBox.x + canvasBox.width - (ib.x + ib.width)).toBeCloseTo(12, 0);
   await expect(insp.getByRole('radio', { name: 'Auto color' })).toHaveAttribute('aria-checked', 'true');
   await expect(insp.getByRole('button', { name: /^Shape / })).toHaveCount(12);

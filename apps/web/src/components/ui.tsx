@@ -110,7 +110,7 @@ export function Segmented<T extends string>(props: {
   );
 }
 
-/** A person's avatar (initials) or an agent's (violet, sparkles). */
+/** A person's avatar (initials) or an agent's (pink, sparkles). */
 export function Avatar(props: { agent?: boolean; initials?: string; title?: string; size?: 'sm' | 'md' }) {
   return (
     <span className={cx('avatar', props.agent && 'agent', props.size === 'sm' && 'sm')} title={props.title} aria-label={props.title} role={props.title ? 'img' : undefined}>
