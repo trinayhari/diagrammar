@@ -1,86 +1,33 @@
 import type { Box, Diagram, DiagramEdge, DiagramGroup, DiagramNode, IconResolver, Layout, Point } from './types.js';
-import { FONT_SIZE, ICON_SIZE, INLINE_ICON, INLINE_ICON_GAP, LINE_HEIGHT, edgeLabelSize, layoutBounds, nodeGeometry } from './layout.js';
-import { cssColor, paletteEntry, tint } from './colors.js';
+import {
+  ICON_LABEL_GAP,
+  ICON_SIZE,
+  INLINE_ICON,
+  INLINE_ICON_GAP,
+  SUB_LINE_HEIGHT,
+  SUB_SIZE,
+  EDGE_LABEL_SIZE,
+  edgeLabelSize,
+  layoutBounds,
+  nodeGeometry,
+} from './layout.js';
 import { textWidth } from './measure.js';
+import { HEX_INSET, NOTE_FOLD, PERSON_BODY, PERSON_FIGURE, PERSON_HEAD, SKEW, TILE_RADIUS, cylinderLid, documentWave, queueCap } from './outline.js';
+import {
+  THEME_DEFS,
+  edgeColor,
+  groupHeader,
+  groupStyle,
+  iconStyle,
+  isTileIcon,
+  nodeColors,
+  officialIconSize,
+  themeOf,
+  type Theme,
+} from './style.js';
 
-export interface Theme {
-  name: string;
-  background: string;
-  text: string;
-  mutedText: string;
-  nodeFill: string;
-  nodeStroke: string;
-  groupFill: string;
-  groupStroke: string;
-  groupText: string;
-  edge: string;
-  edgeLabelBg: string;
-  font: string;
-  dark: boolean;
-}
-
-export const THEME_DEFS: Record<string, Theme> = {
-  default: {
-    name: 'default',
-    background: '#ffffff',
-    text: '#0f172a',
-    mutedText: '#475569',
-    nodeFill: '#ffffff',
-    nodeStroke: '#334155',
-    groupFill: '#f8fafc',
-    groupStroke: '#cbd5e1',
-    groupText: '#334155',
-    edge: '#64748b',
-    edgeLabelBg: '#ffffff',
-    font: "Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif",
-    dark: false,
-  },
-  dark: {
-    name: 'dark',
-    background: '#0b1120',
-    text: '#e2e8f0',
-    mutedText: '#94a3b8',
-    nodeFill: '#1e293b',
-    nodeStroke: '#94a3b8',
-    groupFill: '#111827',
-    groupStroke: '#334155',
-    groupText: '#cbd5e1',
-    edge: '#94a3b8',
-    edgeLabelBg: '#0b1120',
-    font: "Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif",
-    dark: true,
-  },
-  mono: {
-    name: 'mono',
-    background: '#ffffff',
-    text: '#000000',
-    mutedText: '#333333',
-    nodeFill: '#ffffff',
-    nodeStroke: '#000000',
-    groupFill: '#ffffff',
-    groupStroke: '#000000',
-    groupText: '#000000',
-    edge: '#000000',
-    edgeLabelBg: '#ffffff',
-    font: "'Helvetica Neue', Helvetica, Arial, sans-serif",
-    dark: false,
-  },
-  sketch: {
-    name: 'sketch',
-    background: '#fffdf7',
-    text: '#1c1917',
-    mutedText: '#57534e',
-    nodeFill: '#fffdf7',
-    nodeStroke: '#292524',
-    groupFill: '#fef9ec',
-    groupStroke: '#a8a29e',
-    groupText: '#44403c',
-    edge: '#44403c',
-    edgeLabelBg: '#fffdf7',
-    font: "Virgil, 'Comic Neue', 'Comic Sans MS', 'Segoe Print', cursive",
-    dark: false,
-  },
-};
+export { THEME_DEFS };
+export type { Theme };
 
 export interface RenderOptions {
   icons?: IconResolver;
@@ -97,13 +44,17 @@ export interface RenderOptions {
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const r = (n: number) => Math.round(n * 10) / 10;
 
+/** The diagram title: 18/600, -0.01em, in a 40 px band above the drawing. */
+const TITLE_SIZE = 18;
+const TITLE_BAND = 40;
+
 let iconSeq = 0;
 
 export function renderSvg(d: Diagram, layout: Layout, opts: RenderOptions = {}): string {
-  const theme = THEME_DEFS[opts.theme ?? d.theme] ?? THEME_DEFS.default;
+  const theme = themeOf(opts.theme ?? d.theme);
   const pad = opts.padding ?? 24;
   const b = layoutBounds(layout);
-  const titleH = d.title ? 40 : 0;
+  const titleH = d.title ? TITLE_BAND : 0;
   const vx = b.x - pad;
   const vy = b.y - pad - titleH;
   const vw = Math.max(b.w + pad * 2, d.title ? measureTitle(d.title) + pad * 2 : 0);
@@ -115,7 +66,7 @@ export function renderSvg(d: Diagram, layout: Layout, opts: RenderOptions = {}):
   if (opts.background !== false) out.push(`<rect x="${r(vx)}" y="${r(vy)}" width="${r(vw)}" height="${r(vh)}" fill="${theme.background}" data-fd-kind="background"/>`);
   if (d.title)
     out.push(
-      `<text x="${r(b.x)}" y="${r(b.y - titleH + 14)}" font-size="20" font-weight="600" fill="${theme.text}" dominant-baseline="middle" data-fd-kind="title">${esc(d.title)}</text>`,
+      `<text x="${r(b.x)}" y="${r(b.y - titleH + 12)}" font-size="${TITLE_SIZE}" font-weight="600" letter-spacing="-0.18" fill="${theme.text}" dominant-baseline="central" data-fd-kind="title">${esc(d.title)}</text>`,
     );
 
   // Groups, outermost first
@@ -153,25 +104,43 @@ export function renderSvg(d: Diagram, layout: Layout, opts: RenderOptions = {}):
 }
 
 function measureTitle(t: string) {
-  return textWidth(t, 20, true);
+  return textWidth(t, TITLE_SIZE, true) - 0.18 * t.length;
 }
 
-/** A group's header icon (`[icon: aws:group-vpc]`): drawn at the header's left, the label after it. */
-export const GROUP_ICON = 22;
+/** Chip behind a namespace's "ns": light and dark. */
+const CHIP = { light: '#eaf0fd', dark: '#1c2340', darkText: '#9eb1ff' };
+/** Lucide's "box" glyph (ISC), the cube on an Azure resource group's tile. */
+const CUBE_GLYPH =
+  '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>';
 
 function renderGroup(g: DiagramGroup, box: Box, t: Theme, depth: number, opts: RenderOptions): string {
-  const pal = paletteEntry(g.color);
-  const stroke = cssColor(g.stroke ?? (pal ? undefined : g.color), pal ? pal.accent : t.groupStroke);
-  let fill = g.fill ? cssColor(g.fill, t.groupFill) : pal ? (t.dark ? pal.dark + '55' : pal.light) : depth % 2 ? (t.dark ? '#0f172a' : '#ffffff') : t.groupFill;
-  if (g.color && !pal && !g.fill && /^#[0-9a-f]{6}$/i.test(g.color)) fill = t.dark ? g.color + '22' : tint(g.color, 0.92);
-  const textColor = pal ? (t.dark ? tint(pal.accent, 0.4) : pal.accent) : t.groupText;
-  return (
-    `<g data-fd-kind="group" data-fd-id="${esc(g.id)}">` +
-    `<rect x="${r(box.x)}" y="${r(box.y)}" width="${r(box.w)}" height="${r(box.h)}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="1.25"${pal || g.stroke ? '' : ' stroke-dasharray="6 4"'}/>` +
-    (g.icon ? iconSvg(g.icon, box.x + 9, box.y + 20 - GROUP_ICON / 2, GROUP_ICON, opts, g.id, stroke, t) : '') +
-    `<text x="${r(box.x + (g.icon ? 9 + GROUP_ICON + 7 : 14))}" y="${r(box.y + 20)}" font-size="13" font-weight="600" fill="${textColor}" dominant-baseline="middle">${esc(g.label)}</text>` +
-    `</g>`
-  );
+  const st = groupStyle(g, depth, t);
+  const hd = groupHeader(g);
+  const sw = st.strokeWidth;
+  let s = `<g data-fd-kind="group" data-fd-id="${esc(g.id)}"${st.kind ? ` data-fd-group-kind="${st.kind}"` : ''}>`;
+  s += `<rect x="${r(box.x)}" y="${r(box.y)}" width="${r(box.w)}" height="${r(box.h)}"${st.radius ? ` rx="${st.radius}"` : ''} fill="${st.fill}" stroke="${st.stroke}" stroke-width="${sw}"${st.dash ? ` stroke-dasharray="${st.dash}"` : ''}/>`;
+  if (hd.icon) {
+    const ic = hd.icon;
+    s += iconSvg(ic.name, box.x + ic.x, box.y + ic.y, ic.size, opts, g.id, st.title, t, ic.own);
+  }
+  if (hd.chip) {
+    const c = hd.chip;
+    s +=
+      `<rect x="${r(box.x + c.x)}" y="${r(box.y + c.y)}" width="${c.w}" height="${c.h}" rx="4" fill="${t.dark ? CHIP.dark : CHIP.light}"/>` +
+      `<text x="${r(box.x + c.x + c.w / 2)}" y="${r(box.y + c.y + c.h / 2)}" font-family="${esc(t.monoFont)}" font-size="10.5" font-weight="500" fill="${t.dark ? CHIP.darkText : st.title}" text-anchor="middle" dominant-baseline="central">${esc(c.text)}</text>`;
+  }
+  if (hd.cube) {
+    const c = hd.cube;
+    const k = 13 / 24;
+    s +=
+      `<rect x="${r(box.x + c.x)}" y="${r(box.y + c.y)}" width="${c.size}" height="${c.size}" rx="4" fill="${c.color}"/>` +
+      `<g transform="translate(${r(box.x + c.x + (c.size - 13) / 2)},${r(box.y + c.y + (c.size - 13) / 2)}) scale(${r(k * 1000) / 1000})" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${CUBE_GLYPH}</g>`;
+  }
+  const cidr = hd.cidr
+    ? ` <tspan font-family="${esc(t.monoFont)}" font-size="11" font-weight="400">${esc(hd.cidr)}</tspan>`
+    : '';
+  s += `<text x="${r(box.x + hd.titleX)}" y="${r(box.y + hd.titleCy)}" font-size="12" font-weight="${hd.titleWeight}" fill="${st.title}" dominant-baseline="central" xml:space="preserve">${esc(hd.title)}${cidr}</text>`;
+  return s + `</g>`;
 }
 
 function roundedPath(pts: Point[], radius = 8): string {
@@ -183,6 +152,7 @@ function roundedPath(pts: Point[], radius = 8): string {
     const p2 = pts[i + 1];
     const d1 = Math.hypot(p1.x - p0.x, p1.y - p0.y);
     const d2 = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    if (d1 < 1e-6 || d2 < 1e-6) continue;
     const rad = Math.min(radius, d1 / 2, d2 / 2);
     const a = { x: p1.x + ((p0.x - p1.x) / d1) * rad, y: p1.y + ((p0.y - p1.y) / d1) * rad };
     const c = { x: p1.x + ((p2.x - p1.x) / d2) * rad, y: p1.y + ((p2.y - p1.y) / d2) * rad };
@@ -192,93 +162,99 @@ function roundedPath(pts: Point[], radius = 8): string {
   return dstr + `L${r(last.x)},${r(last.y)}`;
 }
 
-function arrowHead(kind: string, tip: Point, from: Point, color: string, bg: string, size: number): string {
+/** Length of an arrow head along the line: a filled triangle 8 × 8 (10 × 10 on thick edges); a diamond 10 × 7. */
+export function arrowLength(kind: string, thickness: number): number {
+  switch (kind) {
+    case 'arrow':
+      return Math.max(8, 8 + (thickness - 1.5) * 2);
+    case 'diamond':
+      return 10 + Math.max(0, thickness - 1.5) * 2;
+    case 'circle':
+      return 7;
+    case 'open':
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+function arrowHead(kind: string, tip: Point, from: Point, color: string, bg: string, thickness: number): string {
   if (kind === 'none') return '';
   const ang = Math.atan2(tip.y - from.y, tip.x - from.x);
-  const L = 9 + size * 1.2;
-  const W = 4.5 + size * 0.6;
   const pt = (along: number, across: number) => ({
     x: tip.x - Math.cos(ang) * along - Math.sin(ang) * across,
     y: tip.y - Math.sin(ang) * along + Math.cos(ang) * across,
   });
-  const poly = (ps: Point[], fill: string) =>
-    `<path d="M${ps.map((p) => `${r(p.x)},${r(p.y)}`).join('L')}Z" fill="${fill}" stroke="${color}" stroke-width="1.2" stroke-linejoin="round"/>`;
+  const poly = (ps: Point[]) => `<path d="M${ps.map((p) => `${r(p.x)},${r(p.y)}`).join('L')}Z" fill="${color}"/>`;
+  const L = arrowLength('arrow', thickness);
   switch (kind) {
     case 'open': {
-      const a = pt(L, W);
-      const c = pt(L, -W);
-      return `<path d="M${r(a.x)},${r(a.y)}L${r(tip.x)},${r(tip.y)}L${r(c.x)},${r(c.y)}" fill="none" stroke="${color}" stroke-width="${size}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      // Two strokes 8 long at 45°.
+      const k = 8 * Math.SQRT1_2 + Math.max(0, thickness - 1.5);
+      const a = pt(k, k);
+      const c = pt(k, -k);
+      return `<path d="M${r(a.x)},${r(a.y)}L${r(tip.x)},${r(tip.y)}L${r(c.x)},${r(c.y)}" fill="none" stroke="${color}" stroke-width="${Math.max(1.5, thickness)}" stroke-linecap="round" stroke-linejoin="round"/>`;
     }
-    case 'diamond':
-      return poly([tip, pt(L * 0.75, W), pt(L * 1.5, 0), pt(L * 0.75, -W)], color);
+    case 'diamond': {
+      const DL = arrowLength('diamond', thickness);
+      const DW = DL * 0.7;
+      return poly([tip, pt(DL / 2, DW / 2), pt(DL, 0), pt(DL / 2, -DW / 2)]);
+    }
     case 'circle': {
-      const c = pt(5, 0);
-      return `<circle cx="${r(c.x)}" cy="${r(c.y)}" r="4.5" fill="${bg}" stroke="${color}" stroke-width="1.5"/>`;
+      const c = pt(3.5, 0);
+      return `<circle cx="${r(c.x)}" cy="${r(c.y)}" r="3.5" fill="${bg}" stroke="${color}" stroke-width="1.5"/>`;
     }
     default:
-      return poly([tip, pt(L, W), pt(L * 0.8, 0), pt(L, -W)], color);
+      return poly([tip, pt(L, L / 2), pt(L, -L / 2)]);
   }
 }
 
-/** Shorten the path at the ends that have arrow heads so the line doesn't poke through. */
-function trim(pts: Point[], atStart: boolean, atEnd: boolean, by: number): Point[] {
+/** Shorten the path where it has a head, so the line ends 1 px inside the head's base instead of poking through. */
+function trim(pts: Point[], atStart: number, atEnd: number): Point[] {
   const p = pts.map((x) => ({ ...x }));
-  const move = (a: Point, b: Point) => {
+  const move = (a: Point, b: Point, by: number) => {
     const d = Math.hypot(b.x - a.x, b.y - a.y);
-    if (d < by * 1.5) return;
+    if (by <= 0 || d < by + 1) return;
     a.x += ((b.x - a.x) / d) * by;
     a.y += ((b.y - a.y) / d) * by;
   };
-  if (atStart) move(p[0], p[1]);
-  if (atEnd) move(p[p.length - 1], p[p.length - 2]);
+  move(p[0], p[1], atStart);
+  move(p[p.length - 1], p[p.length - 2], atEnd);
   return p;
 }
 
 function renderEdge(e: DiagramEdge, pts: Point[], label: Box | undefined, t: Theme): string {
-  const color = cssColor(e.color, t.edge);
-  const dash = e.style === 'dashed' ? ` stroke-dasharray="${r(e.thickness * 4)} ${r(e.thickness * 3)}"` : e.style === 'dotted' ? ` stroke-dasharray="${r(e.thickness)} ${r(e.thickness * 2.5)}" stroke-linecap="round"` : '';
-  const trimmed = trim(pts, e.arrowStart === 'arrow' || e.arrowStart === 'diamond', e.arrowEnd === 'arrow' || e.arrowEnd === 'diamond', 6);
+  const color = edgeColor(e, t);
+  const dotted = e.style === 'dotted';
+  const width = dotted ? Math.max(2, e.thickness + 0.5) : e.thickness;
+  const dash = e.style === 'dashed' ? ' stroke-dasharray="6 4"' : dotted ? ' stroke-dasharray="0 4.5" stroke-linecap="round"' : '';
+  const cut = (kind: string) => Math.max(0, arrowLength(kind, e.thickness) - 1);
+  const trimmed = trim(pts, cut(e.arrowStart), cut(e.arrowEnd));
   const d = roundedPath(trimmed);
   let s = `<g data-fd-kind="edge" data-fd-id="${esc(e.id)}">`;
   s += `<path d="${d}" fill="none" stroke="transparent" stroke-width="14" data-fd-hit="1"/>`;
-  s += `<path d="${d}" fill="none" stroke="${color}" stroke-width="${e.thickness}"${dash} stroke-linejoin="round"/>`;
+  s += `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}"${dash} stroke-linejoin="round"/>`;
   s += arrowHead(e.arrowEnd, pts[pts.length - 1], pts[pts.length - 2], color, t.background, e.thickness);
   s += arrowHead(e.arrowStart, pts[0], pts[1], color, t.background, e.thickness);
-  if (e.label && label) {
-    const ls = edgeLabelSize(e.label);
-    const cx = label.x + label.w / 2;
-    const cy = label.y + label.h / 2;
-    s += `<rect x="${r(cx - ls.w / 2)}" y="${r(cy - ls.h / 2)}" width="${ls.w}" height="${ls.h}" rx="4" fill="${t.edgeLabelBg}" fill-opacity="0.92"/>`;
-    const y0 = cy - ((ls.lines.length - 1) * 15) / 2;
-    ls.lines.forEach((line, i) => {
-      s += `<text x="${r(cx)}" y="${r(y0 + i * 15)}" font-size="12" fill="${t.mutedText}" text-anchor="middle" dominant-baseline="central">${esc(line)}</text>`;
-    });
-  }
+  if (e.label && label) s += pill(e.label, label, t);
   return s + '</g>';
 }
 
-function nodeColors(n: DiagramNode, t: Theme) {
-  const pal = paletteEntry(n.color);
-  let fill = t.nodeFill;
-  let stroke = t.nodeStroke;
-  let text = t.text;
-  if (pal) {
-    stroke = pal.accent;
-    fill = t.dark ? pal.dark : pal.light;
-    text = t.dark ? tint(pal.accent, 0.75) : t.text;
-  } else if (n.color) {
-    stroke = cssColor(n.color, stroke);
-    if (/^#[0-9a-f]{6}$/i.test(n.color)) fill = t.dark ? n.color + '33' : tint(n.color, 0.9);
-  }
-  if (n.fill) fill = cssColor(n.fill, fill);
-  if (n.fill && paletteEntry(n.fill)) fill = t.dark ? paletteEntry(n.fill)!.dark : paletteEntry(n.fill)!.light;
-  if (n.stroke) stroke = cssColor(n.stroke, stroke);
-  if (n.textColor) text = cssColor(n.textColor, text);
-  return { fill, stroke, text };
+/** An edge label: a pill (20 tall, radius 10, 1 px border) with 11/500 text, centered on the label box. */
+function pill(text: string, label: Box, t: Theme): string {
+  const ls = edgeLabelSize(text);
+  const cx = label.x + label.w / 2;
+  const cy = label.y + label.h / 2;
+  let s = `<rect x="${r(cx - ls.w / 2 + 0.5)}" y="${r(cy - ls.h / 2 + 0.5)}" width="${r(ls.w - 1)}" height="${r(ls.h - 1)}" rx="${r(Math.min(10, (ls.h - 1) / 2))}" fill="${t.edgeLabelBg}" stroke="${t.edgeLabelBorder}" stroke-width="1" data-fd-kind="edge-label"/>`;
+  const y0 = cy - ((ls.lines.length - 1) * 14) / 2;
+  ls.lines.forEach((line, i) => {
+    s += `<text x="${r(cx)}" y="${r(y0 + i * 14)}" font-size="${EDGE_LABEL_SIZE}" font-weight="500" fill="${t.edgeLabelText}" text-anchor="middle" dominant-baseline="central">${esc(line)}</text>`;
+  });
+  return s;
 }
 
-function shapePath(shape: string, w: number, h: number, fill: string, stroke: string): string {
-  const a = `fill="${fill}" stroke="${stroke}" stroke-width="1.5"`;
+function shapePath(shape: string, w: number, h: number, fill: string, stroke: string, sw: number): string {
+  const a = `fill="${fill}" stroke="${stroke}" stroke-width="${sw}"`;
   switch (shape) {
     case 'rect':
       return `<rect width="${w}" height="${h}" rx="2" ${a}/>`;
@@ -288,38 +264,39 @@ function shapePath(shape: string, w: number, h: number, fill: string, stroke: st
     case 'diamond':
       return `<path d="M${w / 2},0L${w},${h / 2}L${w / 2},${h}L0,${h / 2}Z" ${a} stroke-linejoin="round"/>`;
     case 'hexagon': {
-      const k = Math.min(20, w / 4);
+      const k = Math.min(HEX_INSET, w / 4);
       return `<path d="M${k},0L${w - k},0L${w},${h / 2}L${w - k},${h}L${k},${h}L0,${h / 2}Z" ${a} stroke-linejoin="round"/>`;
     }
     case 'parallelogram': {
-      const k = Math.min(20, w / 5);
+      const k = Math.min(SKEW, w / 5);
       return `<path d="M${k},0L${w},0L${w - k},${h}L0,${h}Z" ${a} stroke-linejoin="round"/>`;
     }
     case 'stadium':
       return `<rect width="${w}" height="${h}" rx="${h / 2}" ${a}/>`;
     case 'cylinder': {
-      const ry = Math.min(10, h / 6);
+      const ry = cylinderLid(h);
       return (
         `<path d="M0,${ry}A${w / 2},${ry} 0 0 1 ${w},${ry}L${w},${h - ry}A${w / 2},${ry} 0 0 1 0,${h - ry}Z" ${a}/>` +
-        `<path d="M0,${ry}A${w / 2},${ry} 0 0 0 ${w},${ry}" fill="none" stroke="${stroke}" stroke-width="1.5"/>`
+        `<path d="M0,${ry}A${w / 2},${ry} 0 0 0 ${w},${ry}" fill="none" stroke="${stroke}" stroke-width="${sw}"/>`
       );
     }
     case 'queue': {
-      const rx = Math.min(12, w / 8);
+      const rx = queueCap(w);
       return (
         `<path d="M${rx},0L${w - rx},0A${rx},${h / 2} 0 0 1 ${w - rx},${h}L${rx},${h}A${rx},${h / 2} 0 0 1 ${rx},0Z" ${a}/>` +
-        `<path d="M${w - rx},0A${rx},${h / 2} 0 0 0 ${w - rx},${h}" fill="none" stroke="${stroke}" stroke-width="1.5"/>`
+        `<path d="M${w - rx},0A${rx},${h / 2} 0 0 0 ${w - rx},${h}" fill="none" stroke="${stroke}" stroke-width="${sw}"/>`
       );
     }
     case 'document': {
-      const wave = 8;
-      return `<path d="M0,0L${w},0L${w},${h - wave}Q${w * 0.75},${h - wave * 2.2} ${w / 2},${h - wave}T0,${h - wave}Z" ${a} stroke-linejoin="round"/>`;
+      const wave = documentWave(w, h);
+      const curves = wave.segs.map(([c0, c1, e]) => `C${r(c0.x)},${r(c0.y)} ${r(c1.x)},${r(c1.y)} ${r(e.x)},${r(e.y)}`).join('');
+      return `<path d="M0,0L${w},0L${r(wave.start.x)},${r(wave.start.y)}${curves}Z" ${a} stroke-linejoin="round"/>`;
     }
     case 'note': {
-      const k = 12;
+      const k = NOTE_FOLD;
       return (
         `<path d="M0,0L${w - k},0L${w},${k}L${w},${h}L0,${h}Z" ${a} stroke-linejoin="round"/>` +
-        `<path d="M${w - k},0L${w - k},${k}L${w},${k}" fill="none" stroke="${stroke}" stroke-width="1.5" stroke-linejoin="round"/>`
+        `<path d="M${w - k},0L${w - k},${k}L${w},${k}" fill="none" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"/>`
       );
     }
     case 'cloud': {
@@ -364,68 +341,148 @@ export function darkIconVariant(name: string): string | undefined {
   return `${n}-dark`;
 }
 
-function iconSvg(name: string, x: number, y: number, size: number, opts: RenderOptions, nodeId: string, color: string, t: Theme): string {
-  const dark = t.dark ? darkIconVariant(name) : undefined;
-  const data = (dark && opts.icons?.(dark)) || opts.icons?.(name);
+/**
+ * An icon as its vendor ships it, `size` square at (x, y). Unknown icons draw as a dashed "?" box when `report`
+ * (the name was written in the source), and as nothing otherwise (a kind's own header icon the resolver lacks).
+ */
+function iconSvg(name: string, x: number, y: number, size: number, opts: RenderOptions, nodeId: string, color: string, t: Theme, report = true, radius = 0): string {
+  const data = iconData(name, opts, t);
   if (!data) {
+    if (!report) return '';
     opts.onMissingIcon?.(name, nodeId);
     return (
-      `<rect x="${r(x)}" y="${r(y)}" width="${size}" height="${size}" rx="8" fill="none" stroke="${color}" stroke-width="1.5" stroke-dasharray="4 3"/>` +
+      `<rect x="${r(x + 0.75)}" y="${r(y + 0.75)}" width="${r(size - 1.5)}" height="${r(size - 1.5)}" rx="${Math.min(TILE_RADIUS, size / 4)}" fill="none" stroke="${color}" stroke-width="1.5" stroke-dasharray="4 3"/>` +
       `<text x="${r(x + size / 2)}" y="${r(y + size / 2)}" font-size="${Math.round(size / 2.4)}" fill="${color}" text-anchor="middle" dominant-baseline="central">?</text>`
     );
   }
-  const body = prefixIds(data.body, `fdi${++iconSeq}-`);
+  const seq = ++iconSeq;
+  const body = prefixIds(data.body, `fdi${seq}-`);
+  if (radius > 0) {
+    const id = `fdc${seq}`;
+    return (
+      `<clipPath id="${id}"><rect x="${r(x)}" y="${r(y)}" width="${size}" height="${size}" rx="${radius}"/></clipPath>` +
+      `<g clip-path="url(#${id})"><svg x="${r(x)}" y="${r(y)}" width="${size}" height="${size}" viewBox="0 0 ${data.width} ${data.height}" color="${color}">${body}</svg></g>`
+    );
+  }
   return `<svg x="${r(x)}" y="${r(y)}" width="${size}" height="${size}" viewBox="0 0 ${data.width} ${data.height}" color="${color}">${body}</svg>`;
 }
 
-function textLines(lines: string[], x: number, cy: number, color: string, weight = 500, size = FONT_SIZE, anchor: 'middle' | 'start' = 'middle'): string {
-  const y0 = cy - ((lines.length - 1) * LINE_HEIGHT) / 2;
+function iconData(name: string, opts: RenderOptions, t: Theme) {
+  const dark = t.dark ? darkIconVariant(name) : undefined;
+  return (dark && opts.icons?.(dark)) || opts.icons?.(name);
+}
+
+/**
+ * An icon node's figure, a 48 px slot at (x, y): official icons as shipped (AWS's square is the tile; Azure and
+ * Google at 40), logos on a white tile with a hairline border, generic glyphs on a soft tile. A coloured node
+ * puts a glyph on a tile of its color, and a logo on its fill.
+ */
+function iconFigure(n: DiagramNode, x: number, y: number, c: ReturnType<typeof nodeColors>, t: Theme, opts: RenderOptions): string {
+  const name = n.icon ?? '';
+  const S = ICON_SIZE;
+  const style = iconStyle(name);
+  if (!name || !iconData(name, opts, t)) return iconSvg(name, x, y, S, opts, n.id, c.colored ? c.stroke : t.text, t);
+  if (style === 'official') {
+    const size = officialIconSize(name, S);
+    return iconSvg(name, x + (S - size) / 2, y + (S - size) / 2, size, opts, n.id, c.colored ? c.stroke : t.text, t);
+  }
+  if (style === 'glyph') {
+    const fill = c.colored ? c.stroke : t.tileFill;
+    const glyph = c.colored ? '#ffffff' : t.tileGlyph;
+    return `<rect x="${r(x)}" y="${r(y)}" width="${S}" height="${S}" rx="${TILE_RADIUS}" fill="${fill}"/>` + iconSvg(name, x + 10, y + 10, 28, opts, n.id, glyph, t);
+  }
+  const fill = c.colored ? c.fill : t.brandTileFill;
+  const stroke = c.colored ? c.stroke : t.brandTileStroke;
+  return (
+    `<rect x="${r(x + 0.5)}" y="${r(y + 0.5)}" width="${S - 1}" height="${S - 1}" rx="${TILE_RADIUS}" fill="${fill}" stroke="${stroke}" stroke-width="1"/>` +
+    // One-color logos (simple-icons:) take the glyph color: on the brand tile, which stays white in the dark, that
+    // has to be a dark ink, not the theme's light text.
+    iconSvg(name, x + 10, y + 10, 28, opts, n.id, c.colored ? c.stroke : t.brandGlyph, t)
+  );
+}
+
+/** An icon beside a shaped node's label: 20 px, AWS tiles clipped to radius 4, glyphs on a 20 px tile. */
+function inlineIcon(n: DiagramNode, x: number, y: number, c: ReturnType<typeof nodeColors>, t: Theme, opts: RenderOptions): string {
+  const name = n.icon ?? '';
+  const S = INLINE_ICON;
+  if (!iconData(name, opts, t)) return iconSvg(name, x, y, S, opts, n.id, c.colored ? c.stroke : t.text, t);
+  const style = iconStyle(name);
+  if (style === 'official') return iconSvg(name, x, y, S, opts, n.id, c.stroke, t, true, isTileIcon(name) ? 4 : 0);
+  if (style === 'glyph') {
+    const fill = c.colored ? c.stroke : t.tileFill;
+    const glyph = c.colored ? '#ffffff' : t.tileGlyph;
+    return `<rect x="${r(x)}" y="${r(y)}" width="${S}" height="${S}" rx="5" fill="${fill}"/>` + iconSvg(name, x + 3.5, y + 3.5, 13, opts, n.id, glyph, t);
+  }
+  return iconSvg(name, x + 1, y + 1, S - 2, opts, n.id, c.colored ? c.stroke : t.text, t);
+}
+
+/** A person: lucide's user-round at 40 px in a 48 px box, in the theme's figure color (or the node's color). */
+function personFigure(cx: number, c: ReturnType<typeof nodeColors>, t: Theme): string {
+  const color = c.colored ? c.stroke : t.person;
+  const br = PERSON_BODY.r;
+  return (
+    `<circle cx="${r(cx)}" cy="${PERSON_HEAD.cy}" r="${PERSON_HEAD.r}" fill="none" stroke="${color}" stroke-width="3"/>` +
+    `<path d="M${r(cx + br)},${PERSON_BODY.cy}A${br},${br} 0 0 0 ${r(cx - br)},${PERSON_BODY.cy}" fill="none" stroke="${color}" stroke-width="3" stroke-linecap="round"/>`
+  );
+}
+
+function textLines(lines: string[], x: number, y0: number, lineHeight: number, color: string, weight: number, size: number, anchor: 'middle' | 'start' = 'middle'): string {
   return lines
     .map(
       (l, i) =>
-        `<text x="${r(x)}" y="${r(y0 + i * LINE_HEIGHT)}" font-size="${size}" font-weight="${weight}" fill="${color}" text-anchor="${anchor}" dominant-baseline="central">${esc(l)}</text>`,
+        `<text x="${r(x)}" y="${r(y0 + i * lineHeight + lineHeight / 2)}" font-size="${size}" font-weight="${weight}" fill="${color}" text-anchor="${anchor}" dominant-baseline="central">${esc(l)}</text>`,
     )
     .join('');
 }
 
 function renderNode(n: DiagramNode, box: Box, t: Theme, opts: RenderOptions): string {
   const geo = nodeGeometry(n);
-  const lines = geo.lines;
+  const { lines, sub, fontSize, lineHeight } = geo;
   const { w, h } = box;
   const c = nodeColors(n, t);
   let s = `<g data-fd-kind="node" data-fd-id="${esc(n.id)}" transform="translate(${r(box.x)},${r(box.y)})">`;
   if (n.note || n.link) s += `<title>${esc([n.note, n.link].filter(Boolean).join('\n'))}</title>`;
   // invisible hit area so the whole box is clickable/draggable
   s += `<rect width="${w}" height="${h}" fill="transparent" data-fd-hit="1"/>`;
+  const labelsBelow = (top: number) => {
+    let out = textLines(lines, w / 2, top, lineHeight, c.text, 500, fontSize);
+    if (sub.length) out += textLines(sub, w / 2, top + lines.length * lineHeight + 1, SUB_LINE_HEIGHT, t.mutedText, 400, SUB_SIZE);
+    return out;
+  };
   if (n.shape === 'icon') {
-    const ix = (w - ICON_SIZE) / 2;
-    s += iconSvg(n.icon ?? '', ix, 0, ICON_SIZE, opts, n.id, c.stroke === t.nodeStroke ? t.text : c.stroke, t);
-    if (lines.length) s += textLines(lines, w / 2, ICON_SIZE + 8 + (lines.length * LINE_HEIGHT) / 2, c.text);
+    s += iconFigure(n, (w - ICON_SIZE) / 2, 0, c, t, opts);
+    s += labelsBelow(ICON_SIZE + ICON_LABEL_GAP);
   } else if (n.shape === 'person') {
-    const cx = w / 2;
-    s +=
-      `<circle cx="${r(cx)}" cy="11" r="10" fill="${c.fill}" stroke="${c.stroke}" stroke-width="1.5"/>` +
-      `<path d="M${r(cx - 20)},44Q${r(cx - 20)},24 ${r(cx)},24Q${r(cx + 20)},24 ${r(cx + 20)},44Z" fill="${c.fill}" stroke="${c.stroke}" stroke-width="1.5" stroke-linejoin="round"/>`;
-    if (lines.length) s += textLines(lines, cx, 44 + 8 + (lines.length * LINE_HEIGHT) / 2, c.text);
+    s += personFigure(w / 2, c, t);
+    s += labelsBelow(PERSON_FIGURE + ICON_LABEL_GAP);
   } else {
-    s += shapePath(n.shape, w, h, c.fill, c.stroke);
+    s += shapePath(n.shape, w, h, c.fill, c.stroke, t.nodeStrokeWidth);
     let cy = h / 2;
-    if (n.shape === 'cylinder') cy = h / 2 + Math.min(10, h / 6) / 2;
-    if (n.shape === 'document') cy = h / 2 - 4;
+    if (n.shape === 'cylinder') cy = h / 2 + cylinderLid(h) / 2;
+    if (n.shape === 'document') cy = h / 2 - 3;
+    if (n.shape === 'note') cy = h / 2 + 1;
     // A cloud's body runs from the dip between its top bumps (a quarter down) to its flat bottom.
     if (n.shape === 'cloud') cy = h * 0.55;
     // A queue's right end shows its back cap: center content in the body in front of it.
-    const cx = n.shape === 'queue' ? (w - Math.min(12, w / 8)) / 2 : w / 2;
-    const weight = n.shape === 'text' ? 400 : 500;
+    const cx = n.shape === 'queue' ? (w - queueCap(w)) / 2 : w / 2;
+    const weight = n.shape === 'note' ? 400 : 500;
+    const blockH = lines.length * lineHeight + (sub.length ? 2 + sub.length * SUB_LINE_HEIGHT : 0);
+    const top = cy - blockH / 2;
+    const subTop = top + lines.length * lineHeight + 2;
     if (n.icon) {
       // Icon and label are centered as a unit; the label is anchored at its start right after the icon,
       // so a font wider than measured overflows to the right instead of overlapping the icon.
-      const tw = Math.max(...lines.map((l) => textWidth(l, FONT_SIZE)), 0);
+      const tw = Math.max(0, ...lines.map((l) => textWidth(l, fontSize)), ...sub.map((l) => textWidth(l, SUB_SIZE)));
       const total = INLINE_ICON + INLINE_ICON_GAP + tw;
-      const x0 = Math.max(8, cx - total / 2);
-      s += iconSvg(n.icon, x0, cy - INLINE_ICON / 2, INLINE_ICON, opts, n.id, c.stroke === t.nodeStroke ? t.text : c.stroke, t);
-      s += textLines(lines, x0 + INLINE_ICON + INLINE_ICON_GAP, cy, c.text, weight, FONT_SIZE, 'start');
-    } else s += textLines(lines, cx, cy, c.text, weight);
+      const x0 = Math.max(10, cx - total / 2);
+      const iconY = lines.length ? top + (lines.length * lineHeight) / 2 - INLINE_ICON / 2 : cy - INLINE_ICON / 2;
+      s += inlineIcon(n, x0, sub.length ? cy - INLINE_ICON / 2 : iconY, c, t, opts);
+      s += textLines(lines, x0 + INLINE_ICON + INLINE_ICON_GAP, top, lineHeight, c.text, weight, fontSize, 'start');
+      if (sub.length) s += textLines(sub, x0 + INLINE_ICON + INLINE_ICON_GAP, subTop, SUB_LINE_HEIGHT, t.mutedText, 400, SUB_SIZE, 'start');
+    } else {
+      s += textLines(lines, cx, top, lineHeight, c.text, weight, fontSize);
+      if (sub.length) s += textLines(sub, cx, subTop, SUB_LINE_HEIGHT, t.mutedText, 400, SUB_SIZE);
+    }
   }
   return s + '</g>';
 }

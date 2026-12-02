@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyEdit, importDrawio, importTerraform, iconForAwsGroup, iconForAwsShape, iconForK8sShape, iconForTerraformType, iconForVendorImage, layoutDiagram, parse, renderSvg } from '../../src/index.js';
+import { applyEdit, exportDrawio, groupKindAttrs, importDrawio, importTerraform, iconForAwsGroup, iconForAwsShape, iconForK8sShape, iconForTerraformType, iconForVendorImage, layoutDiagram, parse, renderSvg } from '../../src/index.js';
 import { iconExists, icons } from './helpers.js';
 
 describe('importer icons map to the official sets', () => {
@@ -60,7 +60,7 @@ describe('importer icons map to the official sets', () => {
     expect(iconForVendorImage('mxgraph.gcp2.bigquery')).toBe('gcp:bigquery');
   });
 
-  it('imports draw.io AWS groups with their group icons and Kubernetes stencils as k8s icons', async () => {
+  it('imports draw.io AWS groups as their kinds and Kubernetes stencils as k8s icons', async () => {
     const xml = `<mxfile><diagram id="p" name="Page-1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
       <mxCell id="vpc" value="VPC" style="points=[];outlineConnect=0;html=1;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_vpc2;strokeColor=#8C4FFF;fillColor=none;container=1;" vertex="1" parent="1"><mxGeometry x="0" y="0" width="400" height="300" as="geometry"/></mxCell>
       <mxCell id="fn" value="Handler" style="shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;" vertex="1" parent="vpc"><mxGeometry x="40" y="60" width="48" height="48" as="geometry"/></mxCell>
@@ -68,20 +68,48 @@ describe('importer icons map to the official sets', () => {
       </root></mxGraphModel></diagram></mxfile>`;
     const { source } = await importDrawio(xml);
     const d = parse(source).diagram;
-    expect(d.groups.find((g) => g.id === 'vpc')!.icon).toBe('aws:group-vpc');
+    const vpc = d.groups.find((g) => g.id === 'vpc')!;
+    expect([vpc.kind, vpc.icon, vpc.color, vpc.stroke]).toEqual(['vpc', undefined, undefined, undefined]);
     expect(d.nodes.find((n) => n.id === 'fn')).toMatchObject({ icon: 'aws:lambda', shape: 'icon' });
     expect(d.nodes.find((n) => n.id === 'pod')).toMatchObject({ icon: 'k8s:pod', shape: 'icon' });
   });
 
-  it('gives Terraform VPCs and subnets their group icons', () => {
+  it('gives Terraform VPCs and subnets their group kinds', () => {
     const { source } = importTerraform(
       'resource "aws_vpc" "main" { cidr_block = "10.0.0.0/16" }\nresource "aws_subnet" "a" {\n  vpc_id = aws_vpc.main.id\n  map_public_ip_on_launch = true\n}\nresource "aws_subnet" "b" { vpc_id = aws_vpc.main.id }\nresource "aws_instance" "x" { subnet_id = aws_subnet.b.id }\n',
     );
     const d = parse(source).diagram;
-    const icon = (id: string) => d.groups.find((g) => g.id === id)?.icon;
-    expect(icon('aws_vpc.main')).toBe('aws:group-vpc');
-    expect(icon('aws_subnet.a')).toBe('aws:group-public-subnet');
-    expect(icon('aws_subnet.b')).toBe('aws:group-private-subnet');
+    const kind = (id: string) => d.groups.find((g) => g.id === id)?.kind;
+    expect(kind('aws_vpc.main')).toBe('vpc');
+    expect(kind('aws_subnet.a')).toBe('public-subnet');
+    expect(kind('aws_subnet.b')).toBe('private-subnet');
+    expect(d.groups.find((g) => g.id === 'aws_vpc.main')!.label).toBe('VPC 10.0.0.0/16');
+  });
+});
+
+describe('group kinds in importers and exporters', () => {
+  it('maps group icons to kinds, keeping an icon only when it is not the kind\'s own', () => {
+    expect(groupKindAttrs('aws:group-vpc')).toEqual({ kind: 'vpc' });
+    expect(groupKindAttrs('aws:group-cloud')).toEqual({ kind: 'aws-cloud', icon: 'aws:group-cloud' });
+    expect(groupKindAttrs('azure:resource-group')).toEqual({ kind: 'azure-rg' });
+    expect(groupKindAttrs('aws:group-account')).toEqual({ icon: 'aws:group-account' });
+    expect(groupKindAttrs(undefined)).toEqual({});
+  });
+
+  it('round-trips kind through draw.io, as AWS group shapes', async () => {
+    const src = 'group c "AWS Cloud" [kind: aws-cloud] {\n  group v "VPC 10.0.0.0/16" [kind: vpc] {\n    group s "App" [kind: private-subnet] {\n      fn: Fn [icon: aws:lambda]\n    }\n  }\n  group k "prod" [kind: k8s-cluster] {\n    x\n  }\n}\n';
+    const { diagram } = parse(src);
+    const xml = exportDrawio(diagram, await layoutDiagram(diagram));
+    expect(xml).toContain('grIcon=mxgraph.aws4.group_vpc2');
+    const back = parse((await importDrawio(xml)).source).diagram;
+    expect(Object.fromEntries(back.groups.map((g) => [g.id, g.kind]))).toEqual({ c: 'aws-cloud', v: 'vpc', s: 'private-subnet', k: 'k8s-cluster' });
+  });
+
+  it('gives Terraform resource groups and the AWS provider their kinds', () => {
+    const tf = importTerraform('resource "azurerm_resource_group" "rg" { name = "shop" }\nresource "azurerm_storage_account" "s" { resource_group_name = azurerm_resource_group.rg.name }\n');
+    expect(parse(tf.source).diagram.groups.find((g) => g.id === 'azurerm_resource_group.rg')!.kind).toBe('azure-rg');
+    const aws = importTerraform('resource "aws_s3_bucket" "b" {}\n');
+    expect(parse(aws.source).diagram.groups[0].kind).toBe('aws-cloud');
   });
 });
 

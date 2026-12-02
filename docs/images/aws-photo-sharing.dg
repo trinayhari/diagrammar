@@ -4,19 +4,21 @@ direction right
 user: User [icon: aws:user]
 web: Web app [icon: aws:client]
 
-group aws "AWS Cloud" [icon: aws:group-cloud-logo] {
+group aws "AWS Cloud" [kind: aws-cloud] {
   cdn: CloudFront [icon: aws:cloudfront]
-  auth: Cognito [icon: aws:cognito]
-  api: API Gateway [icon: aws:api-gateway]
-  group compute "Lambda functions" [color: orange] {
-    upload: Upload handler [icon: aws:lambda]
-    feed: Feed API [icon: aws:lambda]
-    thumbs: Thumbnailer [icon: aws:lambda]
+  group region "us-west-2" [kind: region] {
+    auth: Cognito [icon: aws:cognito, sublabel: user pool]
+    api: API Gateway [icon: aws:api-gateway, sublabel: REST API]
+    group compute "Lambda functions" [color: orange] {
+      upload: Upload handler [icon: aws:lambda]
+      feed: Feed API [icon: aws:lambda]
+      thumbs: Thumbnailer [icon: aws:lambda]
+    }
+    photos: Photos bucket [icon: aws:s3]
+    table: Photos table [icon: aws:dynamodb]
+    queue: Resize queue [icon: aws:sqs]
+    logs: CloudWatch [icon: aws:cloudwatch]
   }
-  photos: Photos bucket [icon: aws:s3]
-  table: Photos table [icon: aws:dynamodb]
-  queue: Resize queue [icon: aws:sqs]
-  logs: CloudWatch [icon: aws:cloudwatch]
 }
 
 user -> web

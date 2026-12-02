@@ -224,7 +224,7 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
   b.direction = opts.direction ?? 'right';
   const nsGroup = new Map<string, string>();
   if (grouped) for (const ns of namespaces) nsGroup.set(ns, b.uniqueId(`ns.${ns}`, 'ns'));
-  for (const [ns, id] of nsGroup) b.group(id, `namespace ${ns}`, { icon: 'k8s:ns' }, null);
+  for (const [ns, id] of nsGroup) b.group(id, ns, { kind: 'namespace' }, null);
 
   const find = (kind: string, name: string, ns: string | null) => shown.find((r) => r.kind === kind && r.name === name && r.namespace === ns);
   const missing = new Set<string>();
@@ -325,7 +325,8 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
       delete attrs.shape;
       delete attrs.color;
     }
-    b.node(r.id, `${r.name}\n${detail}`, attrs, r.namespace && nsGroup.has(r.namespace) ? nsGroup.get(r.namespace)! : null);
+    attrs.sublabel = detail;
+    b.node(r.id, r.name, attrs, r.namespace && nsGroup.has(r.namespace) ? nsGroup.get(r.namespace)! : null);
 
     // StatefulSet volumeClaimTemplates: one cylinder per template
     if (r.kind === 'StatefulSet') {
@@ -334,7 +335,7 @@ function importKubernetesUnsafe(files: SourceFile[] | string, opts: KubernetesIm
         if (!name) continue;
         const vid = b.uniqueId(`pvc.${name}-${r.name}`, 'pvc');
         const size = t.spec?.resources?.requests?.storage;
-        b.node(vid, `${name}\nper-pod PVC${size ? ' ' + size : ''}`, { icon: 'k8s:pvc' }, r.namespace && nsGroup.has(r.namespace) ? nsGroup.get(r.namespace)! : null);
+        b.node(vid, name, { icon: 'k8s:pvc', sublabel: `per-pod PVC${size ? ' ' + size : ''}` }, r.namespace && nsGroup.has(r.namespace) ? nsGroup.get(r.namespace)! : null);
         b.edge(r.id, vid, { dedupe: true });
       }
     }

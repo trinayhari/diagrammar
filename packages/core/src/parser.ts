@@ -13,6 +13,7 @@ import {
 } from './types.js';
 import { isColor, PALETTE_NAMES } from './colors.js';
 import { closest } from './suggest.js';
+import { GROUP_KINDS, isGroupKind } from './kinds.js';
 
 /** A short "Did you mean" hint for a likely typo, or the fallback (usually the list of valid values). */
 function suggestOr(word: string, candidates: Iterable<string>, fallback: string): string {
@@ -465,9 +466,9 @@ function directiveHint(name: string) {
 // Model building
 // ---------------------------------------------------------------------------
 
-const NODE_ATTRS = ['shape', 'icon', 'color', 'fill', 'stroke', 'text', 'width', 'height', 'link', 'note'];
+const NODE_ATTRS = ['shape', 'icon', 'sublabel', 'color', 'fill', 'stroke', 'text', 'width', 'height', 'link', 'note'];
 const EDGE_ATTRS = ['style', 'color', 'thickness', 'arrow', 'start'];
-const GROUP_ATTRS = ['color', 'fill', 'stroke', 'icon'];
+const GROUP_ATTRS = ['kind', 'icon', 'color', 'fill', 'stroke'];
 const ARROW_HEADS: ArrowHead[] = ['none', 'arrow', 'open', 'diamond', 'circle'];
 export const THEMES = ['default', 'dark', 'mono', 'sketch'];
 
@@ -549,6 +550,13 @@ export function parse(source: string): ParseResult {
         continue;
       }
       checkAttrs(s.line, s.attrs, GROUP_ATTRS, 'group');
+      const kind = s.attrs.kind?.trim().toLowerCase();
+      if (s.attrs.kind !== undefined && !isGroupKind(kind))
+        warn(
+          s.line,
+          `Unknown group kind "${s.attrs.kind}"`,
+          suggestOr(kind ?? '', GROUP_KINDS, `Use one of: ${GROUP_KINDS.join(', ')}; or leave kind out for a plain group.`),
+        );
       groups.set(s.id, {
         id: s.id,
         label: s.label ?? s.id,
@@ -557,6 +565,7 @@ export function parse(source: string): ParseResult {
         fill: s.attrs.fill,
         stroke: s.attrs.stroke,
         ...(s.attrs.icon ? { icon: s.attrs.icon } : {}),
+        ...(isGroupKind(kind) ? { kind } : {}),
         line: s.line,
         attrs: s.attrs,
       });
@@ -679,6 +688,7 @@ function makeNode(
     parent,
     shape,
     icon: attrs.icon,
+    ...(attrs.sublabel ? { sublabel: attrs.sublabel } : {}),
     color: attrs.color,
     fill: attrs.fill,
     stroke: attrs.stroke,

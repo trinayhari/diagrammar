@@ -128,12 +128,12 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
     const top = topGroup(diagram, g.id);
     base(id, 'rectangle', { x: p.x, y: p.y, w: box.w, h: box.h }, {
       strokeColor: opaque(c.stroke),
-      backgroundColor: opaque(c.fill),
+      backgroundColor: c.fill ? opaque(c.fill) : 'transparent',
       strokeStyle: c.dashed ? 'dashed' : 'solid',
-      roundness: { type: 3 },
+      roundness: c.radius ? { type: 3 } : null,
       frameId: top && frameOf.get(top) ? frameOf.get(top) : null,
     });
-    text(uid('grouplabel', g.id), g.label, { x: 0, y: 0 }, { size: 14, color: opaque(c.text), align: 'left', topLeft: { x: p.x + 12, y: p.y + 10 } }).frameId = top && frameOf.get(top) ? frameOf.get(top) : null;
+    text(uid('grouplabel', g.id), g.label, { x: 0, y: 0 }, { size: 13, color: opaque(c.text), align: 'left', topLeft: { x: p.x + 12, y: p.y + 9 } }).frameId = top && frameOf.get(top) ? frameOf.get(top) : null;
   }
   const frameFor = (parent: string | null) => {
     const top = parent ? topGroup(diagram, parent) : null;

@@ -6,7 +6,7 @@
 import type { Direction } from '../types.js';
 import { SourceBuilder, own, safely, type ImportResult, type SourceFile } from './common.js';
 import { HclError, attr, bodyRefs, parseHcl, type HclAttr, type HclItem } from './hcl.js';
-import { GENERIC_ICONS, groupIconForTerraformType, iconForTerraformType } from './icons.js';
+import { GENERIC_ICONS, groupIconForTerraformType, groupKindAttrs, iconForTerraformType } from './icons.js';
 
 export interface TerraformImportOptions {
   title?: string;
@@ -449,7 +449,8 @@ function importTerraformUnsafe(files: SourceFile[] | string, opts: TerraformImpo
   for (const r of resources) b.reserve(r.addr);
   const providerGroup = (prov: string) => {
     const id = `provider.${prov}`;
-    if (!b.groups.has(id)) b.group(id, [own(PROVIDER_NAMES, prov) ?? prov, regions.get(prov)].filter(Boolean).join(' '), {}, null);
+    // AWS's boundary is drawn as the AWS Cloud group (its logo in the corner).
+    if (!b.groups.has(id)) b.group(id, [own(PROVIDER_NAMES, prov) ?? prov, regions.get(prov)].filter(Boolean).join(' '), prov === 'aws' ? { kind: 'aws-cloud' } : {}, null);
     return id;
   };
   const soleProvider = providers.length === 1 && wrap(providers[0]) ? providers[0] : null;
@@ -499,11 +500,13 @@ function importTerraformUnsafe(files: SourceFile[] | string, opts: TerraformImpo
     const kind = VPC_TYPES.has(r.type) ? (r.type === 'azurerm_virtual_network' ? 'VNet' : 'VPC') : SUBNET_TYPES.has(r.type) ? 'Subnet' : 'Resource group';
     const display = tagName(r.body) ?? literalOf(r.body, 'name') ?? r.name;
     const mult = multiplicity(r.body);
-    const label = `${kind} ${generic(display) ? '' : display}${mult}${cidr ? ` (${cidr})` : ''}`.replace(/  +/g, ' ').trim();
-    const color = VPC_TYPES.has(r.type) ? 'orange' : SUBNET_TYPES.has(r.type) ? (/public/i.test(r.name + display) ? 'green' : /private/i.test(r.name + display) ? 'blue' : 'teal') : 'slate';
-    // VPCs and subnets carry the vendor's group icon in their header.
+    // VPCs, subnets and resource groups with a kind are drawn in the vendor's style: AWS's purple VPC, green
+    // public and teal private subnets, Azure's dashed resource group. The kind's title shows a CIDR in mono.
     const icon = groupIconForTerraformType(r.type, /public/i.test(r.name + display) || String(literalOf(r.body, 'map_public_ip_on_launch')) === 'true');
-    b.group(addr, label, icon ? { color, icon } : { color }, parent && b.groups.has(parent) ? parent : parent ? (declareGroup(parent), parent) : null);
+    const kinded = groupKindAttrs(icon);
+    const label = `${kind} ${generic(display) ? '' : display}${mult}${cidr ? (kinded.kind ? ` ${cidr}` : ` (${cidr})`) : ''}`.replace(/  +/g, ' ').trim();
+    const color = VPC_TYPES.has(r.type) ? 'orange' : SUBNET_TYPES.has(r.type) ? (/public/i.test(r.name + display) ? 'green' : /private/i.test(r.name + display) ? 'blue' : 'teal') : 'slate';
+    b.group(addr, label, kinded.kind ? kinded : icon ? { color, icon } : { color }, parent && b.groups.has(parent) ? parent : parent ? (declareGroup(parent), parent) : null);
   };
   for (const r of resources) if (isContainerType(r.type)) declareGroup(r.addr);
   for (const m of moduleGroups) declareGroup(m);
@@ -515,10 +518,12 @@ function importTerraformUnsafe(files: SourceFile[] | string, opts: TerraformImpo
     const mult = multiplicity(r.body);
     const type = prettyTerraformType(r.type);
     // `this` / `main` / `default` say nothing: "aws_lb.this" reads better as just its type
-    const label = generic(display) ? `${type.charAt(0).toUpperCase() + type.slice(1)}${mult}` : `${display}${mult}\n${type}`;
+    // The resource type goes in the sublabel, drawn smaller and muted under the name.
+    const label = generic(display) ? `${type.charAt(0).toUpperCase() + type.slice(1)}${mult}` : `${display}${mult}`;
     const icon = iconForTerraformType(r.type);
     const attrs: Record<string, string> = {};
     if (icon) attrs.icon = icon;
+    if (!generic(display)) attrs.sublabel = type;
     if (icon && GENERIC_ICONS.has(icon)) attrs.shape = 'rounded';
     if (/security_group|firewall|network_security_group/.test(r.type)) {
       attrs.shape = 'rounded';
@@ -536,7 +541,7 @@ function importTerraformUnsafe(files: SourceFile[] | string, opts: TerraformImpo
     if (moduleGroups.has(c.addr)) continue;
     const parent = containerOf(c.addr);
     if (parent && !b.groups.has(parent)) declareGroup(parent);
-    b.node(c.addr, `module.${c.name}\n${shortModuleSource(c.source)}`, { icon: 'logos:terraform-icon', shape: 'rounded', color: 'purple' }, parent);
+    b.node(c.addr, `module.${c.name}`, { icon: 'logos:terraform-icon', sublabel: shortModuleSource(c.source), shape: 'rounded', color: 'purple' }, parent);
   }
 
   // Edges

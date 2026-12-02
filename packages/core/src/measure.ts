@@ -1,29 +1,33 @@
-// Text metrics for Inter (the font diagrams are drawn in: bundled for PNG export, loaded by the editor),
-// so that layout works identically in Node and the browser without a DOM. Fallback fonts such as
-// Helvetica are narrower, so labels only get a little more room, never less.
+// Text metrics for Geist (the font diagrams are drawn in: bundled for PNG export, loaded by the editor),
+// so that layout works identically in Node and the browser without a DOM. Read from Geist's own advance
+// widths (packages/cli/fonts, with fontTools); fallback fonts get about as much room.
 
-// Advance widths in 1/1000 em for ASCII 32..126 (Inter Medium, the weight used for node labels).
+// Advance widths in 1/1000 em for ASCII 32..126 (Geist Medium, the weight used for node labels).
 const WIDTHS = [
-  267, 304, 494, 639, 646, 993, 653, 313, 369, 369, 521, 667, 303, 462, 303, 370, 646, 415, 616, 627, 656, 603, 630, 571,
-  629, 630, 303, 315, 667, 667, 667, 527, 982, 709, 657, 733, 722, 603, 589, 748, 745, 272, 575, 688, 565, 913, 756, 767,
-  642, 769, 648, 646, 653, 740, 709, 1003, 701, 696, 641, 369, 370, 369, 477, 463, 337, 568, 618, 577, 618, 587, 379, 620,
-  602, 252, 252, 559, 252, 888, 602, 604, 618, 618, 387, 539, 340, 602, 575, 829, 557, 575, 559, 440, 346, 440, 667,
+  243, 228, 361, 515, 643, 810, 649, 186, 290, 290, 427, 562, 213, 418, 213, 494, 673, 406, 630, 625, 629, 641, 604, 531,
+  624, 606, 302, 302, 546, 544, 546, 570, 925, 689, 688, 713, 701, 609, 595, 713, 716, 280, 607, 656, 583, 890, 745, 751,
+  657, 745, 680, 654, 568, 694, 688, 968, 633, 594, 561, 361, 470, 361, 438, 558, 258, 565, 608, 563, 608, 576, 412, 607,
+  591, 256, 284, 609, 282, 885, 591, 588, 608, 608, 394, 537, 410, 586, 560, 829, 607, 553, 552, 395, 274, 395, 523,
 ];
 
-// Inter Medium widths of non-ASCII characters common in labels (punctuation, arrows, symbols).
+// Geist Medium widths of non-ASCII characters common in labels (punctuation, arrows, symbols); ⇔ ✓ ✗, which
+// Geist lacks, as the fallback font draws them.
 const EXTRA: Record<string, number> = {
-  '\u00a0': 267, '–': 500, '—': 1000, '…': 910, '‘': 277, '’': 277, '“': 474, '”': 471, '•': 533, '·': 303, '«': 608, '»': 608,
-  '↑': 858, '↓': 858, '↔': 1341, '⇔': 1341, '×': 667, '÷': 667, '±': 667, '≤': 667, '≥': 667, '≠': 667, '≈': 667,
-  '€': 672, '£': 620, '°': 457, '©': 914, '®': 665, '™': 621, '✓': 884, '✗': 885, 'ß': 630, 'æ': 915, 'Æ': 1003,
-  'œ': 996, 'Œ': 1009, 'ø': 604, 'Ø': 767, 'ł': 252, 'Ł': 598, 'ı': 252,
+  '\u00a0': 243, '–': 592, '—': 908, '…': 612, '‘': 218, '’': 218, '“': 399, '”': 399, '•': 329, '·': 213, '«': 570, '»': 576,
+  '↑': 710, '↓': 710, '↔': 1051, '⇔': 1341, '×': 515, '÷': 548, '±': 542, '≤': 548, '≥': 548, '≠': 544, '≈': 523,
+  '€': 740, '£': 623, '°': 412, '©': 826, '®': 640, '™': 899, '✓': 884, '✗': 885, 'ß': 610, 'æ': 932, 'Æ': 995,
+  'œ': 971, 'Œ': 1099, 'ø': 588, 'Ø': 751, 'ł': 282, 'Ł': 583, 'ı': 256,
 };
+
+/** Geist SemiBold (titles, group titles) runs this much wider than Medium. */
+const SEMIBOLD = 1.025;
 
 function charWidth(ch: string): number {
   const c = ch.codePointAt(0)!;
   if (c >= 32 && c <= 126) return WIDTHS[c - 32];
   const extra = EXTRA[ch];
   if (extra) return extra;
-  if (c >= 0x2190 && c <= 0x21ff) return 954; // arrows (→ ⇒ ←)
+  if (c >= 0x2190 && c <= 0x21ff) return 798; // arrows (→ ← ⇒)
   if (c >= 0x0300 && c <= 0x036f) return 0; // combining marks
   if (c > 0x2e80 || (c >= 0x2600 && c <= 0x27bf)) return 1000; // CJK, emoji and dingbats are roughly square
   // Accented Latin letters are as wide as their base letter (é as e).
@@ -35,7 +39,7 @@ function charWidth(ch: string): number {
 export function textWidth(text: string, fontSize: number, bold = false): number {
   let w = 0;
   for (const ch of text) w += charWidth(ch);
-  return (w / 1000) * fontSize * (bold ? 1.02 : 1);
+  return (w / 1000) * fontSize * (bold ? SEMIBOLD : 1);
 }
 
 /** Wrap text to lines no wider than maxWidth, honoring explicit newlines. */

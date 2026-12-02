@@ -4,6 +4,7 @@
  * Iconify `logos:*`. Every name here exists in those sets (a test checks it), so imported diagrams render with
  * real icons.
  */
+import { groupKind, kindIcon } from '../kinds.js';
 
 /** Container images / service names → logo. Matched against the image's repository name. */
 const IMAGE_ICONS: [RegExp, string][] = [
@@ -338,6 +339,17 @@ export function groupIconForTerraformType(type: string, publicHint: boolean): st
   if (type === 'azurerm_resource_group') return 'azure:resource-group';
   if (type === 'google_compute_network') return 'gcp:virtual-private-cloud';
   return undefined;
+}
+
+/**
+ * The group kind a group icon stands for (`aws:group-vpc` → `vpc`), so importers write `[kind: vpc]`, which draws
+ * the whole boundary in the vendor's style; `icon` is only kept beside it when it isn't the kind's own.
+ */
+export function groupKindAttrs(icon: string | undefined): { kind?: string; icon?: string } {
+  if (!icon) return {};
+  const kind = groupKind({ icon });
+  if (!kind) return { icon };
+  return kindIcon(kind) === icon || (kind === 'namespace' && icon === 'k8s:ns') || (kind === 'azure-rg' && icon === 'azure:resource-group') ? { kind } : { kind, icon };
 }
 
 /** draw.io aws4 shape or resIcon name (e.g. `mxgraph.aws4.lambda_function`) → official AWS icon. */

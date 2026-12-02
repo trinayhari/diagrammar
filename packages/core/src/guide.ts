@@ -26,7 +26,8 @@ db: "Orders DB [primary]" [shape: cylinder, color: green]
 | key | values |
 |---|---|
 | shape | rounded (default), rect, circle, ellipse, diamond, cylinder (database), person, cloud, hexagon, document, queue, note, parallelogram, stadium, text, icon |
-| icon | an icon name such as \`aws:lambda\`, \`azure:functions\`, \`gcp:bigquery\`, \`k8s:pod\`, \`logos:postgresql\`, \`lucide:user\` (find names with search_icons). With no shape, the node is drawn as a large icon with the label below. With a shape, the icon sits beside the label. |
+| icon | an icon name such as \`aws:lambda\`, \`azure:functions\`, \`gcp:bigquery\`, \`k8s:pod\`, \`logos:postgresql\`, \`lucide:user\` (find names with search_icons). With no shape, the node is drawn as a 48 px icon tile with the label below. With a shape, a small icon sits beside the label. |
+| sublabel | a smaller second line under the label: a version, a count, a resource kind (\`[sublabel: "ECS Fargate ×4"]\`) |
 | color | blue, sky, cyan, teal, green, lime, yellow, amber, orange, red, pink, purple, indigo, gray, slate, black, white, or #hex |
 | fill, stroke, text | colors for the fill, border and label |
 | width, height | size in pixels |
@@ -36,7 +37,7 @@ db: "Orders DB [primary]" [shape: cylinder, color: green]
 - \`aws:\`, \`azure:\`, \`gcp:\`, \`k8s:\` are the vendors' official architecture icons: \`aws:lambda\`, \`aws:api-gateway\`, \`aws:s3\`,
   \`aws:dynamodb\`; \`azure:functions\`, \`azure:app-service\`, \`azure:cosmos-db\`; \`gcp:cloud-run\`, \`gcp:bigquery\`, \`gcp:gke\`;
   \`k8s:pod\`, \`k8s:deploy\`, \`k8s:svc\`, \`k8s:ing\`. Use them for cloud services; AWS's are colored tiles already, so leave
-  the node's shape out. AWS resources are \`aws:<service>-<resource>\` (\`aws:s3-bucket\`, \`aws:vpc-nat-gateway\`). A Google
+  the node's shape out (logos and \`lucide:\` glyphs are put on a tile of their own). AWS resources are \`aws:<service>-<resource>\` (\`aws:s3-bucket\`, \`aws:vpc-nat-gateway\`). A Google
   Cloud product without an icon of its own (\`gcp:pub-sub\`) draws its category's icon, as Google's own diagrams do.
 - \`logos:\` (product logos: \`logos:postgresql\`, \`logos:redis\`, \`logos:kafka-icon\`), \`devicon:\` (languages and
   frameworks), \`simple-icons:\` (monochrome brands), \`lucide:\` and \`mdi:\` (generic: \`lucide:user\`, \`lucide:database\`)
@@ -67,10 +68,37 @@ group vpc "AWS VPC" [color: orange] {
   lb: Load balancer
 }
 \`\`\`
-Groups nest. \`}\` closes a group on its own line. Group attributes: color, fill, stroke, and icon, drawn at the
-left of the group's title, for boundaries in a vendor's style: \`group vpc "VPC 10.0.0.0/16" [icon: aws:group-vpc] {\`
-(also \`aws:group-cloud\`, \`aws:group-region\`, \`aws:group-account\`, \`aws:group-public-subnet\`,
-\`aws:group-private-subnet\`, \`k8s:ns\`, \`azure:resource-group\`).
+Groups nest. \`}\` closes a group on its own line. Group attributes: kind, color, fill, stroke, and icon (drawn at
+the left of the group's title, e.g. \`aws:group-account\`).
+
+### Cloud boundaries: \`kind\`
+\`kind\` draws a group as the vendor's own boundary (its line, fill, corner icon and title color), the way AWS and
+Kubernetes diagrams are drawn. Nest them as the real thing nests:
+\`\`\`
+group aws "AWS Cloud" [kind: aws-cloud] {
+  group region "us-east-1" [kind: region] {
+    group vpc "VPC 10.0.0.0/16" [kind: vpc] {
+      group app "Private subnet" [kind: private-subnet] {
+        fn: Checkout [icon: aws:lambda]
+      }
+    }
+  }
+}
+\`\`\`
+| kind | draws |
+|---|---|
+| aws-cloud | AWS Cloud: solid dark line, AWS logo in the corner |
+| region | AWS Region: dashed teal line, Region icon |
+| az | Availability Zone: dashed teal line |
+| vpc | VPC: purple line, VPC icon; a CIDR at the end of the title is drawn in mono |
+| public-subnet, private-subnet | Subnets: green or teal line and fill, lock icon |
+| security-group | Security group: red line |
+| k8s-cluster | Kubernetes cluster: blue panel, Kubernetes logo |
+| namespace | Kubernetes namespace: dashed blue box with an "ns" chip |
+| azure-rg | Azure resource group: dashed grey box, blue cube |
+| gcp-project | Google Cloud project: grey panel |
+
+A kind brings its official icon; \`icon\` replaces it, and color, fill and stroke still override the kind's.
 
 ## Layout
 Layout is automatic. When someone drags a node in the editor, its position is pinned in a
@@ -85,7 +113,7 @@ layout {
 ## Tips for clean diagrams
 - 5–25 nodes per diagram reads best; split bigger systems into several diagrams.
 - Declare nodes first (grouped by tier), then edges; keep labels short (2–4 words).
-- Use groups for boundaries (VPC, cluster, team, region) and colors for meaning, not decoration.
+- Use groups for boundaries (VPC, cluster, team, region), with a \`kind\` for cloud ones, and colors for meaning, not decoration.
 - direction right for pipelines/request flows, down for hierarchies and org charts.
 - Use [shape: cylinder] for datastores, [shape: queue] for queues/streams, [shape: person] for actors, [shape: diamond] for decisions.
 `;
@@ -122,13 +150,13 @@ worker -> db
 `,
   },
   'aws-serverless': {
-    description: 'AWS serverless API drawn with the official AWS architecture icons and group icons',
+    description: 'AWS serverless API drawn with the official AWS architecture icons and boundaries (kind: aws-cloud, region)',
     source: `title "Serverless API on AWS"
 direction right
 
 client: Mobile app [icon: lucide:smartphone]
-group aws "AWS Cloud" [icon: aws:group-cloud-logo] {
-  group region "us-east-1" [icon: aws:group-region] {
+group aws "AWS Cloud" [kind: aws-cloud] {
+  group region "us-east-1" [kind: region] {
     apigw: API Gateway [icon: aws:api-gateway]
     fn: Lambda [icon: aws:lambda]
     table: DynamoDB [icon: aws:dynamodb]
@@ -141,13 +169,61 @@ fn -> table
 fn -> bucket: presigned URL
 `,
   },
+  'aws-web-app': {
+    description: 'Three-tier web app on AWS: AWS Cloud › Region › VPC › public and private subnets, with sublabels',
+    source: `title "Web app on AWS — three tiers, one Region"
+direction right
+
+users: Users [shape: person]
+
+group aws "AWS Cloud" [kind: aws-cloud] {
+  dns: Route 53 [icon: aws:route-53, sublabel: DNS]
+  cdn: CloudFront [icon: aws:cloudfront]
+  waf: AWS WAF [icon: aws:waf, sublabel: rate limits]
+  group region "us-east-1" [kind: region] {
+    group vpc "VPC 10.0.0.0/16" [kind: vpc] {
+      group public "Public subnet" [kind: public-subnet] {
+        alb: Application LB [icon: aws:elb, sublabel: "HTTPS :443"]
+        nat: NAT gateway [icon: aws:vpc-nat-gateway, sublabel: to internet]
+      }
+      group app "Private subnet · app" [kind: private-subnet] {
+        api: api [icon: aws:fargate, sublabel: "ECS Fargate ×4"]
+        worker: worker [icon: aws:fargate, sublabel: "ECS Fargate ×2"]
+      }
+      group data "Private subnet · data" [kind: private-subnet] {
+        cache: ElastiCache [icon: aws:elasticache, sublabel: Redis 7]
+        writer: Aurora writer [icon: aws:aurora, sublabel: PostgreSQL 16]
+        reader: Aurora reader [icon: aws:aurora, sublabel: read replica]
+      }
+    }
+    s3: S3 [icon: aws:s3, sublabel: static assets]
+    watch: CloudWatch [icon: aws:cloudwatch]
+    sqs: SQS [icon: aws:sqs, sublabel: jobs]
+  }
+}
+
+users -> cdn: HTTPS
+users ..> dns: DNS
+waf -> cdn: filters [style: dotted]
+cdn -> alb
+cdn -> s3: /static/*
+alb -> api: /api/*
+api -> cache: GET / SET
+api -> writer: SQL
+writer ..> reader: replication
+writer -> watch: metrics [style: dotted]
+api ..> sqs: enqueue
+sqs -> worker: jobs
+worker -> nat: egress
+`,
+  },
   'azure-web-app': {
     description: 'Azure web app with Functions, Cosmos DB and Key Vault, using the official Azure icons',
     source: `title "Web app on Azure"
 direction right
 
 users: Users [shape: person]
-group rg "Resource group: shop-prod" [icon: azure:resource-group] {
+group rg "shop-prod" [kind: azure-rg] {
   fd: Front Door [icon: azure:front-door]
   web: App Service [icon: azure:app-service]
   fn: Functions [icon: azure:functions]
@@ -170,7 +246,7 @@ web ..> kv: secrets
 direction right
 
 app: Mobile app [icon: lucide:smartphone]
-group project "Project: analytics" [color: blue] {
+group project "analytics" [kind: gcp-project] {
   run: Ingest API [icon: gcp:cloud-run]
   topic: Events topic [icon: gcp:pub-sub]
   flow: Dataflow job [icon: gcp:dataflow]
@@ -187,44 +263,82 @@ bq -> bi
 `,
   },
   flowchart: {
-    description: 'Decision flowchart',
-    source: `title "Deploy process"
+    description: 'Decision flowchart: a refund request, with decisions, a note and coloured outcomes',
+    source: `title "Refund request — decision flow"
 direction down
 
-start: Merge to main [shape: stadium, color: green]
-tests: Run tests
-ok: Tests pass? [shape: diamond]
-deploy: Deploy to prod [color: blue]
-fix: Fix and retry [color: red]
-done: Done [shape: stadium]
+start: Refund requested [shape: stadium, color: green]
+lookup: Look up order
+within: Within 30 days? [shape: diamond]
+policy: "Policy: unopened, 30 days" [shape: note]
+returned: Item returned? [shape: diamond]
+label: Email return label
+scan: Wait for carrier scan
+refund: Refund to card [color: blue]
+offer: Offer store credit [color: amber]
+accepts: Accepts credit? [shape: diamond]
+escalate: Escalate to support [color: red]
+credit: Issue store credit [color: amber]
+receipt: Email receipt [shape: document]
+done: Done [shape: stadium, color: slate]
 
-start -> tests -> ok
-ok -> deploy: yes
-ok -> fix: no
-fix -> tests
-deploy -> done
+start -> lookup -> within
+policy -- within [style: dotted]
+within -> returned: yes
+within -> offer: no
+returned -> refund: yes
+returned -> label: no
+label -> scan
+scan -> refund: scanned
+offer -> accepts
+accepts -> credit: yes
+accepts -> escalate: no
+refund -> receipt
+credit -> receipt
+receipt -> done
 `,
   },
   kubernetes: {
-    description: 'Kubernetes app (ingress, service, deployment, StatefulSet) drawn with the Kubernetes community icons',
-    source: `title "Kubernetes app"
+    description: 'Shop on Kubernetes: a cluster with namespaces (kind: k8s-cluster, namespace), the Kubernetes community icons and kinds as sublabels',
+    source: `title "Shop on Kubernetes — production"
 direction right
 
-users: Users [shape: person]
-group cluster "Kubernetes cluster" [color: blue] {
-  group ns "namespace: shop" [icon: k8s:ns] {
-    ingress: Ingress [icon: k8s:ing]
-    svc: web Service [icon: k8s:svc]
-    deploy: web Deployment [icon: k8s:deploy]
-    cfg: ConfigMap [icon: k8s:cm]
-    pg: postgres StatefulSet [icon: k8s:sts]
-    pvc: Volume claim [icon: k8s:pvc]
+shoppers: Shoppers [shape: person]
+
+group cluster "prod-eks · Kubernetes 1.31" [kind: k8s-cluster] {
+  group ingress_nginx "ingress-nginx" [kind: namespace] {
+    ingress: shop-ingress [icon: k8s:ing-labeled, sublabel: Ingress]
+    certs: cert-manager [icon: k8s:crd-labeled, sublabel: Certificate]
+  }
+  group shop "shop" [kind: namespace] {
+    web_svc: storefront [icon: k8s:svc-labeled, sublabel: Service]
+    web: storefront [icon: k8s:deploy-labeled, sublabel: "Deployment ×3"]
+    api_svc: orders-api [icon: k8s:svc-labeled, sublabel: Service]
+    api: orders-api [icon: k8s:deploy-labeled, sublabel: "Deployment ×4"]
+    hpa: orders-api [icon: k8s:hpa-labeled, sublabel: "HPA 4–12"]
+  }
+  group data "data" [kind: namespace] {
+    postgres: postgres [icon: k8s:sts-labeled, sublabel: "StatefulSet ×3"]
+    redis: redis [icon: k8s:sts-labeled, sublabel: StatefulSet]
+  }
+  group monitoring "monitoring" [kind: namespace] {
+    prometheus: prometheus [icon: logos:prometheus]
+    grafana: grafana [icon: logos:grafana]
   }
 }
-users -> ingress -> svc -> deploy
-deploy ..> cfg
-deploy -> pg
-pg -> pvc
+
+shoppers -> ingress: HTTPS
+certs ..> ingress: TLS [style: dotted]
+ingress -> web_svc: /
+ingress -> api_svc: /api
+web_svc -> web
+api_svc -> api
+web -> api_svc: REST
+api -> postgres: SQL
+api -> redis: cache · jobs
+postgres -- prometheus: scrape [style: dotted]
+prometheus -- grafana: PromQL
+hpa ..> api: scales [style: dotted]
 `,
   },
   'event-driven': {

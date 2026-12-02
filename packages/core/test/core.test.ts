@@ -403,7 +403,8 @@ describe('edge endpoints', () => {
         const n = r.diagram.nodes.find((x) => x.id === id);
         const b = r.layout.nodes[id];
         if (!n || !b) continue;
-        const lw = Math.max(0, ...nodeGeometry(n).lines.map((l) => textWidth(l, 14)));
+        const geo = nodeGeometry(n);
+        const lw = Math.max(0, ...geo.lines.map((l) => textWidth(l, geo.fontSize)), ...geo.sub.map((l) => textWidth(l, 11)));
         const dist = distanceToOutline(nodeOutline(n, b.w, b.h, lw), { x: p.x - b.x, y: p.y - b.y });
         if (dist > 0.5) off.push(`${e.id} at ${id} (${n.shape}): ${dist.toFixed(1)}px`);
       }
@@ -425,10 +426,11 @@ describe('edge endpoints', () => {
     const node = (shape: string) => parse(`a [shape: ${shape}]`).diagram.nodes[0];
     const hit = (shape: string, w: number, h: number, p: { x: number; y: number }, u: { x: number; y: number }) =>
       rayToOutline(nodeOutline(node(shape), w, h, 0), p, u, 1000)!;
-    // A parallelogram's left side is slanted: at mid height it is k/2 in.
-    expect(hit('parallelogram', 100, 44, { x: 0, y: 22 }, { x: 1, y: 0 })).toBeCloseTo(10, 1);
-    // A document's wavy bottom is 8px up in the middle.
-    expect(hit('document', 96, 52, { x: 48, y: 52 }, { x: 0, y: -1 })).toBeCloseTo(8, 1);
+    // A parallelogram's left side is slanted (skew 16): at mid height it is 8 in.
+    expect(hit('parallelogram', 100, 44, { x: 0, y: 22 }, { x: 1, y: 0 })).toBeCloseTo(8, 1);
+    // A document's wavy bottom crosses its 5 px baseline in the middle and dips below it near the corners.
+    expect(hit('document', 96, 52, { x: 48, y: 52 }, { x: 0, y: -1 })).toBeCloseTo(5, 1);
+    expect(hit('document', 96, 52, { x: 86, y: 52 }, { x: 0, y: -1 })).toBeLessThan(5);
     // A cloud dips between its two top bumps, at a quarter of its height.
     expect(hit('cloud', 110, 64, { x: 55, y: 0 }, { x: 0, y: 1 })).toBeCloseTo(16, 0);
     // A cylinder's top is an arc: off center, the outline starts lower.
@@ -456,7 +458,7 @@ describe('edge endpoints', () => {
     expect(off).toEqual([]);
     for (const id of ['a->p', 'b->p', 'c->p', 'd->p']) {
       const y = r.layout.edges[id].points.at(-1)!.y - r.layout.nodes.p.y;
-      expect(y <= 18 || (y >= 26 && y <= 44), `${id} at y=${y}`).toBe(true);
+      expect(y <= 20 || (y >= 29 && y <= 40), `${id} at y=${y}`).toBe(true);
     }
   });
 
@@ -479,12 +481,12 @@ describe('edge endpoints', () => {
 });
 
 describe('text metrics', () => {
-  it("are Inter's, including common non-ASCII characters", async () => {
+  it("are Geist's, including common non-ASCII characters", async () => {
     const { textWidth } = await import('../src/index.js');
-    // Advance widths read from the bundled Inter-Medium.ttf, in 1/1000 em.
-    expect(textWidth('API Gateway', 1000)).toBeCloseTo(6107, -1);
-    expect(textWidth('→', 1000)).toBe(954);
-    expect(textWidth('—', 1000)).toBe(1000);
+    // Advance widths read from the bundled Geist-Medium.ttf, in 1/1000 em.
+    expect(textWidth('API Gateway', 1000)).toBe(689 + 657 + 280 + 243 + 713 + 565 + 410 + 576 + 829 + 565 + 553);
+    expect(textWidth('→', 1000)).toBe(798);
+    expect(textWidth('—', 1000)).toBe(908);
     expect(textWidth('é', 1000)).toBe(textWidth('e', 1000));
     expect(textWidth('Zürich', 1000)).toBe(textWidth('Zurich', 1000));
   });

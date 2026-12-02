@@ -116,8 +116,9 @@ function importComposeUnsafe(text: string, opts: ComposeImportOptions): ImportRe
     if (icon) attrs.icon = icon;
     if (ports.length) attrs.color = 'blue';
     if (svc.profiles) attrs.note = `profiles: ${[].concat(svc.profiles).join(', ')}`;
+    if (lines.length > 1) attrs.sublabel = lines.slice(1).join(' · ');
     const net = placement.get(s);
-    b.node(svcId.get(s)!, lines.join('\n'), attrs, net ? netGroup.get(net) ?? null : null);
+    b.node(svcId.get(s)!, lines[0], attrs, net ? netGroup.get(net) ?? null : null);
   }
 
   // Volumes, secrets, configs
@@ -150,7 +151,7 @@ function importComposeUnsafe(text: string, opts: ComposeImportOptions): ImportRe
     const parent = groups.size === 1 ? [...groups][0] : null;
     const id = b.uniqueId(`vol.${v}`, 'vol');
     volId.set(v, id);
-    b.node(id, `${v}\nvolume`, { shape: 'cylinder', color: 'teal' }, parent ? netGroup.get(parent) ?? null : null);
+    b.node(id, v, { shape: 'cylinder', color: 'teal', sublabel: 'volume' }, parent ? netGroup.get(parent) ?? null : null);
   }
   const extras: [string, string, string][] = []; // [kind, name, id]
   for (const kind of ['secrets', 'configs'] as const) {
@@ -158,7 +159,7 @@ function importComposeUnsafe(text: string, opts: ComposeImportOptions): ImportRe
     for (const name of Object.keys(doc[kind])) {
       const id = b.uniqueId(`${kind === 'secrets' ? 'secret' : 'config'}.${name}`, kind);
       extras.push([kind, name, id]);
-      b.node(id, `${name}\n${kind === 'secrets' ? 'secret' : 'config'}`, { shape: 'document', color: kind === 'secrets' ? 'amber' : 'gray' }, null);
+      b.node(id, name, { shape: 'document', color: kind === 'secrets' ? 'amber' : 'gray', sublabel: kind === 'secrets' ? 'secret' : 'config' }, null);
     }
   }
 

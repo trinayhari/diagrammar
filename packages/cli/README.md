@@ -93,7 +93,7 @@ it from `diagram_syntax`).
 ## Import and export
 
 Import Terraform, Kubernetes manifests, Helm charts (runs `helm template`; needs `helm`), Docker Compose,
-Mermaid flowcharts, Graphviz DOT and draw.io. Export SVG, PNG (bundled Inter fonts), draw.io, Mermaid and
+Mermaid flowcharts, Graphviz DOT and draw.io. Export SVG, PNG (bundled Geist fonts), draw.io, Mermaid and
 Excalidraw. Both from the CLI, MCP, the HTTP API and the editor.
 
 ## Workspace
@@ -127,4 +127,4 @@ from scratch (so `dist/cli.js` and the bundled editor are always included) and r
 
 ## License
 
-MIT © Trinayaan Hariharan. Bundled Inter fonts: SIL Open Font License 1.1 (`fonts/OFL.txt`).
+MIT © Trinayaan Hariharan. Bundled Geist fonts: SIL Open Font License 1.1 (`fonts/OFL.txt`).

@@ -60,7 +60,7 @@ describe('exportExcalidraw', () => {
     expect(nodeEl('c').type).toBe('ellipse');
     expect(nodeEl('check').type).toBe('diamond');
     expect(nodeEl('t').type).toBe('text');
-    expect(nodeEl('svc').strokeColor).toBe('#2563eb');
+    expect(nodeEl('svc').strokeColor).toBe('#3b82f6');
     for (const shape of [nodeEl('svc'), nodeEl('c'), nodeEl('check'), nodeEl('db')]) {
       const bound = shape.boundElements.filter((b: El) => b.type === 'text');
       expect(bound.length).toBe(1);
@@ -84,7 +84,7 @@ describe('exportExcalidraw', () => {
       }
     }
     const dashed = arrows.find((a) => a.startBinding.elementId === nodeEl('check').id)!;
-    expect(dashed).toMatchObject({ strokeStyle: 'dashed', strokeColor: '#dc2626', endArrowhead: 'triangle', startArrowhead: null });
+    expect(dashed).toMatchObject({ strokeStyle: 'dashed', strokeColor: '#ef4444', endArrowhead: 'triangle', startArrowhead: null });
     const both = arrows.find((a) => a.startBinding.elementId === nodeEl('db').id)!;
     expect([both.startArrowhead, both.endArrowhead]).toEqual(['triangle', 'triangle']);
     const dotted = arrows.find((a) => a.startBinding.elementId === nodeEl('t').id)!;
@@ -102,10 +102,10 @@ describe('exportExcalidraw', () => {
     const aws = els.find((e) => e.id.startsWith('group-aws-'))!;
     expect(aws.type).toBe('rectangle');
     expect([aws.width, aws.height]).toEqual([layout.groups.aws.w, layout.groups.aws.h]);
-    expect(aws.strokeColor).toBe('#ea580c');
+    expect(aws.strokeColor).toBe('#f97316');
     expect(els.find((e) => e.id.startsWith('grouplabel-aws-'))!.text).toBe('AWS');
     const vpc = els.find((e) => e.id.startsWith('group-vpc-'))!;
-    expect(vpc.strokeStyle).toBe('dashed');
+    expect(vpc.strokeStyle).toBe('solid'); // plain groups are soft panels with a solid hairline
     expect(els.indexOf(aws)).toBeLessThan(els.findIndex((e) => e.type === 'arrow'));
     expect(els.indexOf(vpc)).toBeLessThan(els.findIndex((e) => e.id.startsWith('node-')));
   });

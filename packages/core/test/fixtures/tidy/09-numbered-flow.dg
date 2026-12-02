@@ -1,0 +1,20 @@
+title "OAuth 2.0 authorization code flow"
+direction right
+
+user: User [shape: person]
+browser: Browser [icon: lucide:globe]
+app: Client app
+auth: Authorization server [icon: lucide:shield]
+api: Resource API
+
+user -> browser: 1. click "Sign in"
+browser -> app: 2. GET /login
+app -> browser: 3. 302 to /authorize
+browser -> auth: 4. /authorize?client_id
+auth -> user: 5. login + consent
+auth -> browser: 6. 302 ?code=abc
+browser -> app: 7. GET /callback?code
+app -> auth: 8. POST /token
+auth -> app: 9. access_token
+app -> api: 10. Bearer token
+api -> app: 11. JSON data

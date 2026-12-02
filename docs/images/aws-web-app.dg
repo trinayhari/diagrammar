@@ -1,0 +1,44 @@
+title "Web app on AWS — three tiers, one Region"
+direction right
+
+users: Users [shape: person]
+
+group aws "AWS Cloud" [kind: aws-cloud] {
+  dns: Route 53 [icon: aws:route-53, sublabel: DNS]
+  cdn: CloudFront [icon: aws:cloudfront]
+  waf: AWS WAF [icon: aws:waf, sublabel: rate limits]
+  group region "us-east-1" [kind: region] {
+    group vpc "VPC 10.0.0.0/16" [kind: vpc] {
+      group public "Public subnet" [kind: public-subnet] {
+        alb: Application LB [icon: aws:elb, sublabel: "HTTPS :443"]
+        nat: NAT gateway [icon: aws:vpc-nat-gateway, sublabel: to internet]
+      }
+      group app "Private subnet · app" [kind: private-subnet] {
+        api: api [icon: aws:fargate, sublabel: "ECS Fargate ×4"]
+        worker: worker [icon: aws:fargate, sublabel: "ECS Fargate ×2"]
+      }
+      group data "Private subnet · data" [kind: private-subnet] {
+        cache: ElastiCache [icon: aws:elasticache, sublabel: Redis 7]
+        writer: Aurora writer [icon: aws:aurora, sublabel: PostgreSQL 16]
+        reader: Aurora reader [icon: aws:aurora, sublabel: read replica]
+      }
+    }
+    s3: S3 [icon: aws:s3, sublabel: static assets]
+    watch: CloudWatch [icon: aws:cloudwatch]
+    sqs: SQS [icon: aws:sqs, sublabel: jobs]
+  }
+}
+
+users -> cdn: HTTPS
+users ..> dns: DNS
+waf -> cdn: filters [style: dotted]
+cdn -> alb
+cdn -> s3: /static/*
+alb -> api: /api/*
+api -> cache: GET / SET
+api -> writer: SQL
+writer ..> reader: replication
+writer -> watch: metrics [style: dotted]
+api ..> sqs: enqueue
+sqs -> worker: jobs
+worker -> nat: egress

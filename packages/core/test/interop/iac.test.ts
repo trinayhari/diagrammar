@@ -8,7 +8,7 @@ describe('importKubernetes', () => {
     expect(warnings).toEqual([]);
     const d = parseClean(source);
     expect(d.title).toBe('Kubernetes: production');
-    expect(d.groups.map((g) => [g.id, g.label])).toEqual([['ns.production', 'namespace production']]);
+    expect(d.groups.map((g) => [g.id, g.label, g.kind])).toEqual([['ns.production', 'production', 'namespace']]);
     expect(d.nodes.map((n) => n.id).sort()).toEqual(['cm.web-config', 'deploy.web-app', 'ing.web-ingress', 'pvc.web-pvc', 'secret.web-secrets', 'svc.web-service']);
     for (const n of d.nodes) expect(n.parent).toBe('ns.production');
     expect(edgeIds(d)).toEqual(
@@ -16,14 +16,14 @@ describe('importKubernetes', () => {
     );
     const n = (id: string) => d.nodes.find((x) => x.id === id)!;
     // every kind is drawn as its Kubernetes community icon
-    expect(n('deploy.web-app')).toMatchObject({ icon: 'k8s:deploy', shape: 'icon', label: 'web-app\nDeployment ×3' });
+    expect(n('deploy.web-app')).toMatchObject({ icon: 'k8s:deploy', shape: 'icon', label: 'web-app', sublabel: 'Deployment ×3' });
     expect(n('pvc.web-pvc').icon).toBe('k8s:pvc');
     expect(n('svc.web-service').icon).toBe('k8s:svc');
     expect(n('ing.web-ingress').icon).toBe('k8s:ing');
     expect(n('cm.web-config').icon).toBe('k8s:cm');
     expect(n('secret.web-secrets').icon).toBe('k8s:secret');
-    expect(d.groups[0].icon).toBe('k8s:ns');
-    expect(n('svc.web-service').label).toBe('web-service\nClusterIP :80');
+    expect(d.groups[0].icon).toBeUndefined(); // a namespace's kind draws its "ns" chip
+    expect(n('svc.web-service')).toMatchObject({ label: 'web-service', sublabel: 'ClusterIP :80' });
     expect(d.edges.find((e) => e.to === 'cm.web-config')!.style).toBe('dashed');
   });
 
@@ -50,7 +50,7 @@ describe('importKubernetes', () => {
     expect(d.edges.find((e) => e.id === 'ing.shop->svc.api')!.label).toBe('/api');
     expect(d.edges.find((e) => e.id === 'hpa.api->deploy.api')!.label).toBe('scales');
     const n = (id: string) => d.nodes.find((x) => x.id === id)!;
-    expect(n('cronjob.nightly-report').label).toBe('nightly-report\nCronJob 0 3 * * *');
+    expect(n('cronjob.nightly-report')).toMatchObject({ label: 'nightly-report', sublabel: 'CronJob 0 3 * * *' });
     expect(n('ds.node-exporter').icon).toBe('k8s:ds');
     expect(n('sts.postgres').icon).toBe('k8s:sts');
     expect(n('deploy.api').icon).toBe('k8s:deploy');
@@ -58,7 +58,7 @@ describe('importKubernetes', () => {
     expect(n('hpa.api').icon).toBe('k8s:hpa');
     expect(n('pvc.pgdata-postgres').icon).toBe('k8s:pvc');
     expect(n('deploy.api').note).toMatch(/image: /); // the image is kept in the note
-    expect(n('hpa.api').label).toBe('api\nHPA 3–12');
+    expect(n('hpa.api')).toMatchObject({ label: 'api', sublabel: 'HPA 3–12' });
     // a ServiceAccount only one workload uses is noted on it rather than drawn
     expect(d.nodes.some((x) => x.id === 'sa.api')).toBe(false);
     expect(n('deploy.api').note).toMatch(/serviceAccount: api/);
@@ -115,7 +115,7 @@ describe('importKubernetes', () => {
     const fd = parseClean(folded.source);
     expect(fd.nodes.map((n) => n.id).sort()).toEqual(['deploy.cart', 'deploy.catalog', 'deploy.frontend', 'deploy.redis', 'svc.public']);
     expect(edgeIds(fd)).toEqual(['deploy.cart->deploy.redis', 'deploy.frontend->deploy.cart', 'deploy.frontend->deploy.catalog', 'svc.public->deploy.frontend']);
-    expect(fd.nodes.find((n) => n.id === 'deploy.cart')!.label).toBe('cart\nDeployment :80');
+    expect(fd.nodes.find((n) => n.id === 'deploy.cart')).toMatchObject({ label: 'cart', sublabel: 'Deployment :80' });
     expect(folded.warnings.join('\n')).toMatch(/Drew 4 ClusterIP Services as part of the workloads/);
   });
 
@@ -158,8 +158,8 @@ describe('importTerraform', () => {
     const d = parseClean(source);
     expect(d.groups.map((g) => [g.id, g.label, g.parent])).toEqual([
       ['provider.aws', 'AWS us-east-1', null],
-      ['aws_vpc.main', 'VPC main-vpc (10.0.0.0/16)', 'provider.aws'],
-      ['aws_subnet.public', 'Subnet public-subnet (10.0.1.0/24)', 'aws_vpc.main'],
+      ['aws_vpc.main', 'VPC main-vpc 10.0.0.0/16', 'provider.aws'],
+      ['aws_subnet.public', 'Subnet public-subnet 10.0.1.0/24', 'aws_vpc.main'],
     ]);
     expect(parentOf(d, 'aws_instance.web')).toBe('aws_subnet.public');
     expect(parentOf(d, 'aws_db_instance.main')).toBe('aws_subnet.public'); // via aws_db_subnet_group
@@ -170,14 +170,14 @@ describe('importTerraform', () => {
       ['aws_instance.web->aws_security_group.web', 'aws_db_instance.main->aws_security_group.db', 'aws_security_group.db->aws_security_group.web', 'aws_lambda_function.processor->aws_iam_role.lambda'].sort(),
     );
     const n = (id: string) => d.nodes.find((x) => x.id === id)!;
-    expect(n('aws_instance.web')).toMatchObject({ icon: 'aws:ec2', label: 'web-server\nEC2 instance' });
+    expect(n('aws_instance.web')).toMatchObject({ icon: 'aws:ec2', label: 'web-server', sublabel: 'EC2 instance' });
     expect(n('aws_lambda_function.processor').icon).toBe('aws:lambda');
     expect(n('aws_db_instance.main').icon).toBe('aws:rds');
     expect(n('aws_s3_bucket.data').icon).toBe('aws:s3');
-    // VPCs and subnets carry AWS's group icons
+    // VPCs and subnets are drawn as AWS's boundaries, by their kind (which implies the group icon)
     const g = (id: string) => d.groups.find((x) => x.id === id)!;
-    expect(g('aws_vpc.main').icon).toBe('aws:group-vpc');
-    expect(g('aws_subnet.public').icon).toBe('aws:group-public-subnet');
+    expect([g('aws_vpc.main').kind, g('aws_vpc.main').icon]).toEqual(['vpc', undefined]);
+    expect([g('aws_subnet.public').kind, g('aws_subnet.public').icon]).toEqual(['public-subnet', undefined]);
     expect(d.nodes.some((x) => x.id === 'aws_db_subnet_group.main')).toBe(false);
     expect(warnings.join(' ')).toMatch(/glue/);
     expect(warnings.join(' ')).toMatch(/module\.vpc_endpoints/);
@@ -218,7 +218,8 @@ describe('importTerraform', () => {
       },
     ]);
     const d = parseClean(source);
-    const label = (id: string) => d.nodes.find((n) => n.id === id)!.label;
+    // The name, and the sublabel under it on a line of its own.
+    const label = (id: string) => [d.nodes.find((n) => n.id === id)!.label, d.nodes.find((n) => n.id === id)!.sublabel].filter(Boolean).join('\n');
     expect(label('module.apis')).toBe('module.apis\nproject-factory › project_services');
     expect(label('module.vpc')).toBe('module.vpc\ninfra › vpc');
     expect(label('module.net')).toBe('module.net\n./modules/net');
@@ -306,7 +307,10 @@ resource "aws_instance" "web" {
     // local.vpc_id → (skipping the glue association) var.vpc_id → the module argument → aws_vpc.main
     expect(parentOf(d, 'module.net.aws_subnet.this')).toBe('aws_vpc.main');
     expect(parentOf(d, 'module.net.aws_lb.this')).toBe('module.net.aws_subnet.this');
-    const label = (id: string) => (d.nodes.find((n) => n.id === id) ?? d.groups.find((g) => g.id === id))!.label;
+    const label = (id: string) => {
+      const x = d.nodes.find((n) => n.id === id);
+      return x ? [x.label, x.sublabel].filter(Boolean).join('\n') : d.groups.find((g) => g.id === id)!.label;
+    };
     expect(label('module.net.aws_subnet.this')).toBe('Subnet (optional)');
     expect(label('module.net.aws_lb.this')).toBe('Load balancer ×3');
     expect(label('module.net.aws_instance.web')).toBe('web (each)\nEC2 instance');
@@ -333,12 +337,12 @@ describe('importDockerCompose', () => {
     expect(parentOf(d, 'api')).toBe(null); // on two networks
     expect(parentOf(d, 'vol.pgdata')).toBe('net.backend');
     const n = (id: string) => d.nodes.find((x) => x.id === id)!;
-    expect(n('proxy')).toMatchObject({ icon: 'logos:traefik-proxy-icon', label: 'proxy\ntraefik:v3.1\n:80→80, :443→443' });
-    expect(n('api').label).toBe('api ×2\nbuild ./api\n:8080→8080');
+    expect(n('proxy')).toMatchObject({ icon: 'logos:traefik-proxy-icon', label: 'proxy', sublabel: 'traefik:v3.1 · :80→80, :443→443' });
+    expect(n('api')).toMatchObject({ label: 'api ×2', sublabel: 'build ./api · :8080→8080' });
     expect(n('db').icon).toBe('logos:postgresql');
     expect(n('cache').icon).toBe('logos:redis');
     expect(n('queue').icon).toBe('logos:rabbitmq-icon');
-    expect(n('worker').label).toBe('worker\nacme/worker:1.4');
+    expect(n('worker')).toMatchObject({ label: 'worker', sublabel: 'acme/worker:1.4' });
     expect(n('vol.pgdata').shape).toBe('cylinder');
     expect(n('secret.db_password').shape).toBe('document');
     expect(edgeIds(d)).toEqual(

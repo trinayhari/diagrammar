@@ -36,6 +36,19 @@ apps/web        @diagrammar/web    the editor (Vite + React + CodeMirror 6), ser
   for `darkIconVariant(name)` (`aws:user` → `aws:user-dark`, AWS's white variants of its Squid Ink glyphs) and
   falls back to the icon itself; the editor gets each variant with its icon (`/api/icons/...`'s `dark`, or from the
   official set in browser-only mode).
+- The look (`style.ts`): `THEME_DEFS` (default, dark, mono, sketch) hold the tokens, `PALETTE` (`colors.ts`) each
+  named color's `{stroke, fill, label}` for light and dark (`accent` is the light stroke), and `nodeColors`,
+  `groupStyle`, `groupHeader` and `edgeColor` say how each item is drawn; the draw.io, Excalidraw and Mermaid exporters
+  use the same functions. Diagrams are drawn in Geist (`font-family="Geist, Inter, system-ui, sans-serif"`); core's
+  text metrics (`measure.ts`) are Geist Medium's advance widths, so the editor must load Geist for the canvas to
+  match exports. Icon nodes are a 48 px tile with the label 8 px below (official `aws:`/`k8s:` icons as shipped,
+  Azure and Google at 40, logos on a white tile, `lucide:`-style glyphs on a soft one); a node's `sublabel` is a
+  smaller second line. Edge labels are pills placed on the longest straight segment of the final route.
+- Groups take `kind` (`GROUP_KINDS` in `kinds.ts`: `aws-cloud`, `region`, `az`, `vpc`, `public-subnet`,
+  `private-subnet`, `security-group`, `k8s-cluster`, `namespace`, `azure-rg`, `gcp-project`), drawn as the vendor's
+  boundary (line, fill, corner, header icon or chip, title color; `KIND_STYLES`). A kind implies its official icon
+  unless `icon` overrides it, and a group with only an AWS group icon (`[icon: aws:group-vpc]`) is drawn as that kind.
+  Group SVGs carry `data-fd-group-kind`; edge label pills `data-fd-kind="edge-label"`.
 
 ### Interop (`packages/core/src/interop/`, isomorphic)
 - Exports take a parsed `Diagram` (+ its `Layout` where positions matter) and return a string:
@@ -50,9 +63,11 @@ apps/web        @diagrammar/web    the editor (Vite + React + CodeMirror 6), ser
   `importKubernetes(files | yaml)`, `importTerraform(files | hcl)`, `importDockerCompose(yaml)`, where
   `files` is `{ path, content }[]`. Helm charts: feed `helm template` output to `importKubernetes`.
 - Importers emit the official icons for cloud services (`aws:*`, `azure:*`, `gcp:*`, `k8s:*`: Terraform types,
-  Kubernetes kinds, draw.io aws4/Kubernetes/Azure/GCP shapes, AWS group boxes → group icons) and `logos:*` for
+  Kubernetes kinds, draw.io aws4/Kubernetes/Azure/GCP shapes) and `logos:*` for
   container images and other products; every name exists in those sets (`knownImportIcons()` lists them, a test
-  checks them).
+  checks them). Boundaries become group kinds: Terraform VPCs and subnets (`vpc`, `public-subnet`,
+  `private-subnet`, the AWS provider group `aws-cloud`), Azure resource groups (`azure-rg`), Kubernetes namespaces
+  (`namespace`), draw.io's aws4 group boxes (`groupKindAttrs(icon)` maps a group icon to its kind).
 
 ## Icons (`@diagrammar/icons`, packages/icons)
 - `sets/<prefix>.json` (Iconify JSON: `{prefix, info, icons: {name: {body, width, height}}, aliases}`) and
@@ -170,7 +185,7 @@ Icons: the official `aws`, `azure`, `gcp` and `k8s` sets from `@diagrammar/icons
 then the `logos`, `lucide`, `simple-icons`, `devicon` and `mdi` Iconify sets. Search ranks the official sets first
 for cloud services, a vendor word in the query (`aws lambda`, `k8s service`) picks that vendor's set, and brand or
 generic names (`redis`, `users`) stay with `logos`/`lucide`; `search_icons` shows each result's title and set, and
-"did you mean" hints search the named set, then all sets. PNGs use bundled Inter fonts so text
+"did you mean" hints search the named set, then all sets. PNGs use bundled Geist fonts so text
 renders on machines with no fonts installed.
 
 ## Editor (apps/web)

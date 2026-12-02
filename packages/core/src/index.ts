@@ -3,10 +3,15 @@ export { parse, parseStatements, stripTrailingComment, walk, arrowSemantics, ARR
 export type { ArrowOp, Statement, NodeStmt, EdgeStmt, GroupStmt, LayoutStmt, DirectiveStmt, ParseResult } from './parser.js';
 export { applyEdit, applyEdits, setNodePositions, EditError, isValidId, printNode, printEdge, printAttrs, printLabel } from './edits.js';
 export type { EditOp, AttrPatch, EditResult } from './edits.js';
-export { layoutDiagram, applyPinned, nodeGeometry, layoutBounds, straightRoute, backEdges } from './layout.js';
+export { layoutDiagram, applyPinned, nodeGeometry, layoutBounds, straightRoute, backEdges, edgeLabelSize } from './layout.js';
 export { renderSvg, THEME_DEFS, darkIconVariant } from './render.js';
 export type { RenderOptions, Theme } from './render.js';
-export { PALETTE, PALETTE_NAMES, isColor, cssColor } from './colors.js';
+export { PALETTE, PALETTE_NAMES, isColor, cssColor, paletteColor } from './colors.js';
+export type { PaletteColor } from './colors.js';
+export { GROUP_KINDS, GROUP_KIND_INFO, KIND_STYLES, groupKind, isGroupKind } from './kinds.js';
+export type { GroupKind, KindStyle } from './kinds.js';
+export { nodeColors, groupStyle, groupHeader, edgeColor, iconStyle } from './style.js';
+export type { GroupStyle, IconStyle } from './style.js';
 export { textWidth, wrapText } from './measure.js';
 export { render, describe, formatDiagnostics } from './api.js';
 export type { RenderResult } from './api.js';

@@ -1,0 +1,40 @@
+title "Payments platform on GKE"
+direction right
+
+clients: API clients [shape: person]
+
+group cluster "gke-payments-prod" [kind: k8s-cluster] {
+  group ingressns "ingress" [kind: namespace] {
+    ing: api-gateway [icon: k8s:ing, sublabel: Ingress]
+  }
+  group pay "payments" [kind: namespace] {
+    paysvc: payments [icon: k8s:svc, sublabel: Service]
+    paydep: payments [icon: k8s:deploy, sublabel: Deployment ×6]
+    hpa: payments [icon: k8s:hpa, sublabel: HPA 6–30]
+    cm: payments-config [icon: k8s:cm, sublabel: ConfigMap]
+    secret: stripe-keys [icon: k8s:secret, sublabel: Secret]
+  }
+  group fraud "fraud" [kind: namespace] {
+    frsvc: fraud-scorer [icon: k8s:svc, sublabel: Service]
+    frdep: fraud-scorer [icon: k8s:deploy, sublabel: Deployment ×3]
+  }
+  group data "data" [kind: namespace] {
+    pg: postgres [icon: k8s:sts, sublabel: StatefulSet ×3]
+    pvc: pg-data [icon: k8s:pvc, sublabel: PVC 500Gi]
+    kafka: kafka [icon: k8s:sts, sublabel: StatefulSet ×3]
+  }
+}
+stripe: Stripe [icon: logos:stripe]
+
+clients -> ing: HTTPS
+ing -> paysvc: /v1/payments
+paysvc -> paydep
+hpa ..> paydep: scales [style: dotted]
+cm -> paydep [style: dashed]
+secret -> paydep [style: dashed]
+paydep -> frsvc: gRPC score
+frsvc -> frdep
+paydep -> pg: SQL
+pg -- pvc
+paydep -> kafka: payment.events
+paydep -> stripe: charges API

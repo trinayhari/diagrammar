@@ -1,37 +1,39 @@
-title "Shop on Kubernetes (production)"
+title "Shop on Kubernetes — production"
 direction right
 
-users: Shoppers [shape: person]
-dns: DNS + TLS [icon: lucide:globe]
+shoppers: Shoppers [shape: person]
 
-group cluster "Kubernetes cluster" [color: blue] {
-  ingress: NGINX Ingress [icon: k8s:ing]
-  certs: cert-manager [icon: lucide:shield-check]
-  group shop "namespace: shop" [icon: k8s:ns] {
-    web: "storefront\nDeployment ×3" [icon: k8s:deploy]
-    api: "orders-api\nDeployment ×4" [icon: k8s:deploy]
-    worker: "email-worker\nDeployment" [icon: k8s:deploy]
-    hpa: HPA [icon: k8s:hpa]
+group cluster "prod-eks · Kubernetes 1.31" [kind: k8s-cluster] {
+  group ingress_nginx "ingress-nginx" [kind: namespace] {
+    ingress: shop-ingress [icon: k8s:ing-labeled, sublabel: Ingress]
+    certs: cert-manager [icon: k8s:crd-labeled, sublabel: Certificate]
   }
-  group data "namespace: data" [icon: k8s:ns] {
-    pg: "postgres\nStatefulSet" [icon: k8s:sts]
-    redis: "redis\nStatefulSet" [icon: k8s:sts]
+  group shop "shop" [kind: namespace] {
+    web_svc: storefront [icon: k8s:svc-labeled, sublabel: Service]
+    web: storefront [icon: k8s:deploy-labeled, sublabel: "Deployment ×3"]
+    api_svc: orders-api [icon: k8s:svc-labeled, sublabel: Service]
+    api: orders-api [icon: k8s:deploy-labeled, sublabel: "Deployment ×4"]
+    hpa: orders-api [icon: k8s:hpa-labeled, sublabel: "HPA 4–12"]
   }
-  group obs "namespace: monitoring" [icon: k8s:ns] {
-    prom: Prometheus [icon: logos:prometheus]
-    graf: Grafana [icon: logos:grafana]
+  group data "data" [kind: namespace] {
+    postgres: postgres [icon: k8s:sts-labeled, sublabel: "StatefulSet ×3"]
+    redis: redis [icon: k8s:sts-labeled, sublabel: StatefulSet]
+  }
+  group monitoring "monitoring" [kind: namespace] {
+    prometheus: prometheus [icon: logos:prometheus]
+    grafana: grafana [icon: logos:grafana]
   }
 }
 
-users -> dns
-dns -> ingress: HTTPS
-certs ..> ingress: certificates
-ingress -> web: /
-ingress -> api: /api
-web -> api: REST
-api -> pg: SQL
-api -> redis: cache + queue
-redis -> worker: jobs
-hpa ..> api: scales
-prom ..> web & api & worker: scrape
-graf -> prom: PromQL
+shoppers -> ingress: HTTPS
+certs ..> ingress: TLS [style: dotted]
+ingress -> web_svc: /
+ingress -> api_svc: /api
+web_svc -> web
+api_svc -> api
+web -> api_svc: REST
+api -> postgres: SQL
+api -> redis: cache · jobs
+postgres -- prometheus: scrape [style: dotted, start: arrow]
+prometheus -- grafana: PromQL [start: arrow]
+hpa ..> api: scales [style: dotted]

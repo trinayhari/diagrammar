@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { Resvg } from '@resvg/resvg-js';
 import { describe, expect, it } from 'vitest';
-import { EXAMPLES, parse } from '@diagrammar/core';
+import { EXAMPLES, parse, textWidth } from '@diagrammar/core';
 import { IconRegistry } from '../src/icons.js';
-import { needsSystemFonts, svgSize, svgToPng } from '../src/png.js';
+import { bundledFonts, needsSystemFonts, svgSize, svgToPng } from '../src/png.js';
 import { renderDiagram } from '../src/rendering.js';
 
 const icons = new IconRegistry();
@@ -215,6 +218,24 @@ describe('PNG', () => {
     expect(widthOf(svgToPng(svg, { scale: 1 }))).toBe(Math.ceil(width));
     expect(widthOf(svgToPng(svg, { scale: 2 }))).toBe(Math.ceil(width) * 2);
     expect(widthOf(svgToPng(svg, { scale: 2, maxSize: 500 }))).toBeLessThanOrEqual(500);
+  });
+
+  it('bundles Geist (Regular, Medium, SemiBold, Mono) under the OFL, and draws diagrams in it', async () => {
+    const names = bundledFonts().map((f) => basename(f)).sort();
+    expect(names).toEqual(['Geist-Medium.ttf', 'Geist-Regular.ttf', 'Geist-SemiBold.ttf', 'GeistMono-Regular.ttf']);
+    expect(readFileSync(join(dirname(bundledFonts()[0]), 'OFL.txt'), 'utf8')).toMatch(/SIL Open Font License/);
+    const { svg } = await renderDiagram('a: Hello');
+    expect(svg).toContain('font-family="Geist, Inter, system-ui, sans-serif"');
+    // A label drawn in Geist is as wide as core measured it, or a little narrower: render one and find its ink's extent.
+    const label = 'Measured with Geist Medium advance widths';
+    const doc = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="40"><rect width="600" height="40" fill="#fff"/><text x="10" y="26" font-family="Geist" font-size="13" font-weight="500">${label}</text></svg>`;
+    const img = new Resvg(doc, { font: { fontFiles: bundledFonts(), loadSystemFonts: false, defaultFontFamily: 'Geist' } }).render();
+    let right = 0;
+    for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) if (img.pixels[(y * img.width + x) * 4] < 160) right = Math.max(right, x);
+    // Advance widths without kerning: Geist's kerning pulls a line in by 2-3%, so text never outgrows its box.
+    const measured = textWidth(label, 13);
+    expect(right - 10).toBeLessThanOrEqual(measured);
+    expect(right - 10).toBeGreaterThan(measured * 0.95);
   });
 
   it('only loads system fonts for text the bundled fonts lack', () => {

@@ -1,16 +1,35 @@
 import type ELKConstructor from 'elkjs/lib/elk.bundled.js';
-import type { Box, Diagram, DiagramNode, EdgeRoute, Layout, Point } from './types.js';
+import type { Box, Diagram, DiagramGroup, DiagramNode, EdgeRoute, Layout, Point } from './types.js';
 import { textWidth, wrapText } from './measure.js';
-import { ICON_FIGURE, PERSON_FIGURE, nodeOutline, rayToOutline } from './outline.js';
+import { ICON_FIGURE, PERSON_BODY_Y, PERSON_FIGURE, nodeOutline, rayToOutline } from './outline.js';
+import { groupHeader } from './style.js';
 
-export const FONT_SIZE = 14;
+/** Node labels: 13/500 on an 18 px line. */
+export const FONT_SIZE = 13;
 export const LINE_HEIGHT = 18;
+/** Labels under an icon or a person: 12.5/500 on a 16 px line, 8 px below the figure. */
+export const ICON_LABEL_SIZE = 12.5;
+export const ICON_LINE_HEIGHT = 16;
+export const ICON_LABEL_GAP = 8;
+/** Sublabels: 11/400 on a 14 px line, 1 px under an icon's label (2 px under a box's). */
+export const SUB_SIZE = 11;
+export const SUB_LINE_HEIGHT = 14;
+/** Edge label pills: 11/500 text, 20 px tall, 7 px padding each side. */
+export const EDGE_LABEL_SIZE = 11;
+export const PILL_HEIGHT = 20;
+const PILL_PAD = 7;
 export const ICON_SIZE = ICON_FIGURE;
 /** Icon drawn beside the label inside a shaped node. */
 export const INLINE_ICON = 20;
-export const INLINE_ICON_GAP = 6;
+export const INLINE_ICON_GAP = 8;
+/** Padding inside a box (10 × 14), and the smallest box. */
+const PAD_X = 14;
+const PAD_Y = 10;
+const MIN_W = 96;
+const MIN_H = 40;
 const LABEL_MAX = 180;
-const GROUP_PAD = { top: 40, side: 20, bottom: 20 };
+const ICON_LABEL_MAX = 140;
+export const GROUP_PAD = { top: 44, side: 20, bottom: 20 };
 /** Above this many nodes (groups included) or edges, layout trades some polish for speed. */
 export const LARGE_GRAPH = { nodes: 60, edges: 90 };
 
@@ -18,84 +37,117 @@ export interface NodeGeometry {
   w: number;
   h: number;
   lines: string[];
+  /** The sublabel's lines. */
+  sub: string[];
+  /** Size and line height of the label (smaller under icons and people). */
+  fontSize: number;
+  lineHeight: number;
+}
+
+/** Whether a node draws a figure (an icon tile, a person) with its label below, rather than a box around it. */
+export const figureNode = (n: { shape: string }) => n.shape === 'icon' || n.shape === 'person';
+
+/**
+ * Wrap a label to `maxW`. Labels wrap to at most two lines: one that would take more is given more width
+ * (up to 1.8×) before it takes a third. A node with a fixed width wraps to that width.
+ */
+function labelLines(text: string, size: number, maxW: number, fixed: boolean): string[] {
+  let lines = wrapText(text, size, maxW);
+  if (fixed || lines.length <= 2 || text.split('\n').length > 2) return lines;
+  for (let w = maxW + 20; w <= maxW * 1.8 && lines.length > 2; w += 20) lines = wrapText(text, size, w);
+  return lines;
 }
 
 /** Size of a node and its wrapped label lines. Shared by layout and renderer. */
 export function nodeGeometry(n: DiagramNode): NodeGeometry {
-  const iconW = n.icon && n.shape !== 'icon' && n.shape !== 'person' ? INLINE_ICON + INLINE_ICON_GAP : 0;
-  const maxW = n.width ? Math.max(40, n.width - 24 - iconW) : n.shape === 'icon' || n.shape === 'person' ? 140 : LABEL_MAX;
-  const lines = n.label ? wrapText(n.label, FONT_SIZE, maxW) : [];
-  const tw = Math.max(0, ...lines.map((l) => textWidth(l, FONT_SIZE))) + iconW;
-  const th = lines.length * LINE_HEIGHT;
+  const figure = figureNode(n);
+  // Notes are written smaller and lighter, as annotations (12/400).
+  const fontSize = figure ? ICON_LABEL_SIZE : n.shape === 'note' ? 12 : FONT_SIZE;
+  const lineHeight = figure ? ICON_LINE_HEIGHT : n.shape === 'note' ? 17 : LINE_HEIGHT;
+  const iconW = n.icon && !figure ? INLINE_ICON + INLINE_ICON_GAP : 0;
+  const maxW = n.width ? Math.max(40, n.width - 2 * PAD_X - iconW) : figure ? ICON_LABEL_MAX : LABEL_MAX;
+  const lines = n.label ? labelLines(n.label, fontSize, maxW, !!n.width) : [];
+  const sub = n.sublabel ? wrapText(n.sublabel, SUB_SIZE, Math.max(maxW, 140)) : [];
+  const subW = Math.max(0, ...sub.map((l) => textWidth(l, SUB_SIZE) * 0.975));
+  const tw = Math.max(0, ...lines.map((l) => textWidth(l, fontSize))) + iconW;
+  const cw = Math.max(tw, subW);
+  const subH = sub.length ? sub.length * SUB_LINE_HEIGHT + (figure ? 1 : 2) : 0;
+  const th = lines.length * lineHeight + subH;
   let w: number;
   let h: number;
   switch (n.shape) {
     case 'icon':
-      w = Math.max(ICON_SIZE + 16, tw + 8);
-      h = ICON_SIZE + (lines.length ? 8 + th : 0);
+      w = Math.max(ICON_SIZE + 16, cw + 8);
+      h = ICON_SIZE + (lines.length || sub.length ? ICON_LABEL_GAP + th : 0);
       break;
     case 'person':
-      w = Math.max(56, tw + 8);
-      h = 44 + (lines.length ? 8 + th : 0);
+      w = Math.max(ICON_SIZE + 16, cw + 8);
+      h = PERSON_FIGURE + (lines.length || sub.length ? ICON_LABEL_GAP + th : 0);
       break;
     case 'text':
-      w = tw + 8;
+      w = cw + 8;
       h = th + 8;
       break;
     case 'circle': {
-      const d = Math.max(64, Math.hypot(tw, th) + 20);
+      const d = Math.max(64, Math.hypot(cw, th) + 24);
       w = h = d;
       break;
     }
     case 'ellipse':
-      w = Math.max(100, tw * 1.3 + 24);
-      h = Math.max(50, th * 1.4 + 18);
+      w = Math.max(110, cw * 1.3 + 32);
+      h = Math.max(52, th * 1.4 + 24);
       break;
     case 'diamond':
-      w = Math.max(100, tw * 1.5 + 32);
-      h = Math.max(64, th * 1.6 + 28);
+      // The label box × 1.6, with room above and below so the points don't crowd the text.
+      w = Math.max(120, cw * 1.6 + 24);
+      h = Math.max(80, th * 1.6 + 58);
       break;
     case 'cylinder':
-      w = Math.max(88, tw + 32);
-      h = Math.max(64, th + 40);
+      w = Math.max(MIN_W, cw + 2 * PAD_X + 4);
+      h = Math.max(60, th + 2 * PAD_Y + 20);
       break;
     case 'queue':
-      w = Math.max(110, tw + 52);
-      h = Math.max(48, th + 20);
+      w = Math.max(110, cw + 2 * PAD_X + 24);
+      h = Math.max(44, th + 2 * PAD_Y + 4);
       break;
     case 'cloud':
-      w = Math.max(110, tw * 1.35 + 44);
-      h = Math.max(64, th * 1.3 + 36);
+      w = Math.max(120, cw * 1.4 + 44);
+      h = Math.max(64, th * 1.4 + 40);
       break;
     case 'hexagon':
-      w = Math.max(100, tw + 52);
-      h = Math.max(48, th + 22);
+      w = Math.max(MIN_W, cw + 2 * 22 + 16);
+      h = Math.max(MIN_H, th + 2 * PAD_Y + 4);
       break;
     case 'parallelogram':
-      w = Math.max(100, tw + 56);
-      h = Math.max(44, th + 20);
+      w = Math.max(MIN_W, cw + 2 * 16 + 2 * PAD_X);
+      h = Math.max(MIN_H, th + 2 * PAD_Y + 2);
       break;
     case 'document':
-      w = Math.max(96, tw + 32);
-      h = Math.max(52, th + 30);
+      w = Math.max(MIN_W, cw + 2 * PAD_X + 4);
+      h = Math.max(48, th + 2 * PAD_Y + 10);
       break;
-    case 'stadium':
-      w = Math.max(96, tw + 40);
-      h = Math.max(40, th + 18);
+    case 'note':
+      w = Math.max(MIN_W, cw + 2 * PAD_X + 6);
+      h = Math.max(MIN_H + 4, th + 2 * PAD_Y + 6);
       break;
     default: {
-      w = Math.max(96, tw + 32);
-      h = Math.max(44, th + 22);
+      w = Math.max(MIN_W, cw + 2 * PAD_X);
+      h = Math.max(MIN_H, th + 2 * PAD_Y);
     }
   }
   if (n.width) w = n.width;
   if (n.height) h = n.height;
-  return { w: Math.ceil(w), h: Math.ceil(h), lines };
+  return { w: Math.ceil(w), h: Math.ceil(h), lines, sub, fontSize, lineHeight };
 }
 
+/** Size of an edge label's pill, and its lines (wrapped at 160 px). */
 export function edgeLabelSize(label: string) {
-  const lines = wrapText(label, 12, 160);
-  return { w: Math.ceil(Math.max(...lines.map((l) => textWidth(l, 12))) + 10), h: lines.length * 15 + 6, lines };
+  const lines = wrapText(label, EDGE_LABEL_SIZE, 160);
+  return {
+    w: Math.ceil(Math.max(...lines.map((l) => textWidth(l, EDGE_LABEL_SIZE))) + 2 * PILL_PAD + 2),
+    h: PILL_HEIGHT + (lines.length - 1) * 14,
+    lines,
+  };
 }
 
 const DIR = { right: 'RIGHT', down: 'DOWN', left: 'LEFT', up: 'UP' } as const;
@@ -146,7 +198,7 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
         layoutOptions: {
           'elk.padding': `[top=${GROUP_PAD.top},left=${GROUP_PAD.side},bottom=${GROUP_PAD.bottom},right=${GROUP_PAD.side}]`,
           'elk.nodeSize.constraints': 'MINIMUM_SIZE',
-          'elk.nodeSize.minimum': `(${Math.max(120, groupTitleWidth(g) + 26)},60)`,
+          'elk.nodeSize.minimum': `(${Math.max(120, Math.ceil(groupTitleWidth(g)) + 20)},60)`,
         },
         children: build(g.id),
       }));
@@ -168,7 +220,7 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
       'elk.spacing.nodeNode': String(Math.round(40 * sp)),
       'elk.layered.spacing.edgeNodeBetweenLayers': String(Math.round(24 * sp)),
       'elk.spacing.edgeNode': String(Math.round(20 * sp)),
-      'elk.spacing.edgeEdge': String(Math.round(14 * sp)),
+      'elk.spacing.edgeEdge': String(Math.round(12 * sp)),
       'elk.spacing.edgeLabel': '6',
       'elk.layered.nodePlacement.strategy': big ? 'BRANDES_KOEPF' : 'NETWORK_SIMPLEX',
       'elk.layered.crossingMinimization.semiInteractive': 'true',
@@ -218,21 +270,52 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
       if (reversed.has(e.id)) pts.reverse();
       const lab = e.labels?.[0];
       edges[e.id] = {
-        points: pts,
+        points: simplifyRoute(pts),
         label: lab ? { x: off.x + lab.x, y: off.y + lab.y, w: lab.width, h: lab.height } : undefined,
       };
     }
     for (const c of n.children ?? []) collectEdges(c);
   };
   collectEdges(out);
-  labelsOnLines(d, nodes, groups, edges);
 
   const layout: Layout = { width: out.width ?? 0, height: out.height ?? 0, nodes, groups, edges };
   // Missing routes (rare) get straight lines.
   for (const e of d.edges) if (!layout.edges[e.id]) layout.edges[e.id] = straightRoute(d, layout, e.id);
   snapToOutlines(d, layout, d.edges.map((e) => e.id));
+  // Pills go on the lines as they are finally drawn, ends snapped onto the shapes.
+  labelsOnLines(d, nodes, groups, edges);
   applyPinned(d, layout);
   return layout;
+}
+
+/**
+ * Drop repeated points and points in the middle of a straight run (ELK leaves them where an edge crosses a group's
+ * border), so each segment is one straight stretch: snapping then slides whole stretches, and a straight line
+ * stays a two-point line.
+ */
+export function simplifyRoute(pts: Point[]): Point[] {
+  const out: Point[] = [];
+  for (const p of pts) {
+    const last = out[out.length - 1];
+    if (last && Math.abs(last.x - p.x) < 0.01 && Math.abs(last.y - p.y) < 0.01) continue;
+    if (out.length >= 2) {
+      const a = out[out.length - 2];
+      const cross = (last.x - a.x) * (p.y - a.y) - (last.y - a.y) * (p.x - a.x);
+      const dot = (last.x - a.x) * (p.x - last.x) + (last.y - a.y) * (p.y - last.y);
+      const len = Math.hypot(p.x - a.x, p.y - a.y);
+      if (len > 0 && Math.abs(cross) / len < 0.5 && dot >= 0) out.pop();
+    }
+    out.push(p);
+  }
+  if (out.length < 2) return pts;
+  // ELK's coordinates can be a fraction of a pixel off square; line them up so segments are truly orthogonal.
+  for (let i = 1; i < out.length; i++) {
+    const a = out[i - 1];
+    const b = out[i];
+    if (Math.abs(b.y - a.y) < 1 && Math.abs(b.x - a.x) >= 1) out[i] = { ...b, y: a.y };
+    else if (Math.abs(b.x - a.x) < 1 && Math.abs(b.y - a.y) >= 1) out[i] = { ...b, x: a.x };
+  }
+  return out;
 }
 
 type Part = 'all' | 'figure';
@@ -241,27 +324,53 @@ interface EdgeEnd {
   /** The node at this end, and the one at the other. */
   node: DiagramNode;
   other: string;
-  endIdx: number;
-  nextIdx: number;
+  /** Index of this end's point and of the point before it (read live: snapping can add a jog to a route). */
+  readonly endIdx: number;
+  readonly nextIdx: number;
 }
 
+function edgeEnd(route: EdgeRoute, node: DiagramNode, other: string, atEnd: boolean): EdgeEnd {
+  return {
+    route,
+    node,
+    other,
+    get endIdx() {
+      return atEnd ? route.points.length - 1 : 0;
+    },
+    get nextIdx() {
+      return atEnd ? route.points.length - 2 : 1;
+    },
+  };
+}
+
+/** How far from a node a line that has to step onto an icon's figure makes its jog. */
+const JOG = 16;
+
 const iconish = (n: DiagramNode | undefined) => n?.shape === 'icon' || n?.shape === 'person';
+
+/** Where lines from the side (y) or from above (x) meet an icon's or a person's figure best: its middle (a person's body). */
+function figureCenter(n: DiagramNode, box: Box, horizontal: boolean): number {
+  if (!horizontal) return box.x + box.w / 2;
+  return box.y + (n.shape === 'person' ? PERSON_BODY_Y : ICON_FIGURE / 2);
+}
 
 /** Range of y (lines from the side) or x (lines from above or below) at which a straight line meets an icon's or person's figure. */
 function figureRange(n: DiagramNode, box: Box, horizontal: boolean): [number, number] {
   const inset = 4;
   if (!horizontal) {
-    const half = (n.shape === 'person' ? 40 : ICON_FIGURE) / 2 - inset;
+    const half = (n.shape === 'person' ? 26 : ICON_FIGURE) / 2 - inset;
     return [box.x + box.w / 2 - half, box.x + box.w / 2 + half];
   }
-  return [box.y + inset, box.y + (n.shape === 'person' ? PERSON_FIGURE - 2 : ICON_FIGURE - inset)];
+  return n.shape === 'person' ? [box.y + 10, box.y + 39] : [box.y + inset, box.y + ICON_FIGURE - inset];
 }
 
 /** Keep a line from the side off a person's neck, where it would pass between head and shoulders. */
-function offNeck(n: DiagramNode, box: Box, horizontal: boolean, v: number): number {
+function offNeck(n: DiagramNode, box: Box, horizontal: boolean, v: number, lo = -Infinity, hi = Infinity): number {
   if (n.shape !== 'person' || !horizontal) return v;
-  const [a, b] = [box.y + 18, box.y + 26];
-  return v <= a || v >= b ? v : v - a < b - v ? a : b;
+  const [a, b] = [box.y + 20, box.y + 29];
+  if (v <= a || v >= b) return v;
+  const ok = [a, b].filter((x) => x >= lo - 0.01 && x <= hi + 0.01).sort((x, y) => Math.abs(x - v) - Math.abs(y - v));
+  return ok[0] ?? v;
 }
 
 /**
@@ -281,7 +390,8 @@ export function snapToOutlines(d: Diagram, layout: Layout, edgeIds: Iterable<str
     let o = cache.get(n.id);
     if (!o) {
       const box = layout.nodes[n.id];
-      const lw = Math.max(0, ...nodeGeometry(n).lines.map((l) => textWidth(l, FONT_SIZE)));
+      const geo = nodeGeometry(n);
+      const lw = Math.max(0, ...geo.lines.map((l) => textWidth(l, geo.fontSize)), ...geo.sub.map((l) => textWidth(l, SUB_SIZE)));
       const all = nodeOutline(n, box.w, box.h, lw, true);
       o = { all, figure: iconish(n) ? nodeOutline(n, box.w, box.h, lw, false) : all };
       cache.set(n.id, o);
@@ -293,11 +403,10 @@ export function snapToOutlines(d: Diagram, layout: Layout, edgeIds: Iterable<str
     const e = edgeById.get(id);
     const route = layout.edges[id];
     if (!e || !route || route.points.length < 2) continue;
-    const k = route.points.length;
     const to = nodeById.get(e.to);
     const from = nodeById.get(e.from);
-    if (to && layout.nodes[to.id]) ends.push({ route, node: to, other: e.from, endIdx: k - 1, nextIdx: k - 2 });
-    if (from && layout.nodes[from.id]) ends.push({ route, node: from, other: e.to, endIdx: 0, nextIdx: 1 });
+    if (to && layout.nodes[to.id]) ends.push(edgeEnd(route, to, e.from, true));
+    if (from && layout.nodes[from.id]) ends.push(edgeEnd(route, from, e.to, false));
   }
   /** Unit direction in which the line enters the node at this end, or undefined for a degenerate segment. */
   const dir = (end: EdgeEnd) => {
@@ -328,17 +437,24 @@ export function snapToOutlines(d: Diagram, layout: Layout, edgeIds: Iterable<str
     if (!sides.has(key)) sides.set(key, []);
     sides.get(key)!.push({ end, horizontal });
   }
+  // A straight two-point line is placed by the side it reaches first, within both ends' ranges: the side at its
+  // other end keeps it where it is and spaces its own lines around it, rather than moving it back onto another.
+  const placedStraight = new Set<EdgeRoute>();
   for (const list of sides.values()) {
     const { node } = list[0].end;
     const box = layout.nodes[node.id];
     const horizontal = list[0].horizontal;
     const [lo, hi] = figureRange(node, box, horizontal);
     const at = (end: EdgeEnd) => (horizontal ? end.route.points[end.endIdx].y : end.route.points[end.endIdx].x);
-    if (list.every(({ end }) => at(end) >= lo && at(end) <= hi && offNeck(node, box, horizontal, at(end)) === at(end))) continue;
     // Where each line may go: onto the figure and, for a straight two-point line, still onto the node at its other end.
     const items: { end: EdgeEnd; cur: number; lo: number; hi: number }[] = [];
     for (const { end } of list) {
       let [a, b] = [lo, hi];
+      if (end.route.points.length === 2 && placedStraight.has(end.route)) {
+        const c = at(end);
+        items.push({ end, cur: c, lo: c, hi: c });
+        continue;
+      }
       if (end.route.points.length === 2) {
         const o = layout.nodes[end.other] ?? layout.groups[end.other];
         if (!o) continue;
@@ -349,19 +465,65 @@ export function snapToOutlines(d: Diagram, layout: Layout, edgeIds: Iterable<str
       }
       items.push({ end, cur: at(end), lo: a, hi: b });
     }
-    // Move each line as little as possible, keeping the order ELK gave them and some room between them.
+    // Aim the lines at the figure's middle, 12 px apart, keeping the order ELK gave them; where that would run a
+    // line through another node, move them as little as possible instead.
     items.sort((x, y) => x.cur - y.cur);
-    const gap = items.length > 1 ? Math.min(8, (hi - lo) / (items.length - 1)) : 0;
-    const v = items.map((it) => offNeck(node, box, horizontal, Math.min(it.hi, Math.max(it.lo, it.cur))));
-    for (let i = 1; i < v.length; i++) v[i] = Math.max(v[i], v[i - 1] + gap);
-    for (let i = v.length - 1; i >= 0; i--) v[i] = Math.min(v[i], items[i].hi, i + 1 < v.length ? v[i + 1] - gap : Infinity);
-    for (let i = 0; i < v.length; i++) v[i] = Math.max(v[i], items[i].lo);
+    const gap0 = items.length > 1 ? Math.min(12, (hi - lo) / (items.length - 1)) : 0;
+    let gap = gap0;
+    const mid = figureCenter(node, box, horizontal);
+    const placeWith = (want: (i: number) => number, g: number) => {
+      const v = items.map((it, i) => offNeck(node, box, horizontal, Math.min(it.hi, Math.max(it.lo, want(i))), it.lo, it.hi));
+      for (let i = 1; i < v.length; i++) v[i] = Math.max(v[i], v[i - 1] + g);
+      for (let i = v.length - 1; i >= 0; i--) v[i] = Math.min(v[i], items[i].hi, i + 1 < v.length ? v[i + 1] - g : Infinity);
+      for (let i = 0; i < v.length; i++) v[i] = offNeck(node, box, horizontal, Math.max(v[i], items[i].lo), items[i].lo, items[i].hi);
+      return v;
+    };
+    // A line held in place (a straight line placed from its other end) can leave too little room for the full gap
+    // on one side of it: close the lines up evenly rather than letting two of them run together.
+    const place = (want: (i: number) => number) => {
+      let v = placeWith(want, gap0);
+      for (gap = gap0; gap > 4; gap -= 1) {
+        v = placeWith(want, gap);
+        if (v.every((x, i) => i === 0 || x - v[i - 1] >= gap - 0.01)) break;
+      }
+      return v;
+    };
+    const centered = place((i) => mid + (i - (items.length - 1) / 2) * gap0);
+    // A slid segment must stay clear of other nodes (with a little room, so it doesn't graze a label) and must not
+    // run along a group's border, where it would read as part of the border.
+    const through = (end: EdgeEnd, seg: Point[]) =>
+      d.nodes.some((o) => o.id !== end.node.id && o.id !== end.other && layout.nodes[o.id] && crosses(seg, grow(layout.nodes[o.id], 4))) ||
+      Object.values(layout.groups).some((g) => alongBorder(seg, g));
+    const slid = (end: EdgeEnd, val: number) => {
+      const p = end.route.points[end.endIdx];
+      const q = end.route.points[end.nextIdx];
+      return horizontal ? [{ ...p, y: val }, { ...q, y: val }] : [{ ...p, x: val }, { ...q, x: val }];
+    };
+    const blocked = centered.some((val, i) => through(items[i].end, slid(items[i].end, val)) && !through(items[i].end, slid(items[i].end, items[i].cur)));
+    const v = blocked ? place((i) => items[i].cur) : centered;
     items.forEach((it, i) => {
       const { route } = it.end;
+      if (route.points.length === 2) placedStraight.add(route);
       const delta = v[i] - it.cur;
       if (Math.abs(delta) < 0.01 || v[i] > it.hi + 0.01) return;
       const p = route.points[it.end.endIdx];
       const q = route.points[it.end.nextIdx];
+      // Sliding the whole segment would run it through another node (an icon's label beside this one): step onto
+      // the figure with a short jog next to the node instead, leaving the rest of the line where ELK routed it.
+      const setV = (pt: Point, val: number) => (horizontal ? { ...pt, y: val } : { ...pt, x: val });
+      if (route.points.length > 2 && through(it.end, [setV(p, v[i]), setV(q, v[i])]) && !through(it.end, [p, q])) {
+        const span = horizontal ? q.x - p.x : q.y - p.y;
+        if (Math.abs(span) > JOG + 16) {
+          const s = Math.sign(span) * JOG;
+          const j = horizontal ? { x: p.x + s, y: p.y } : { x: p.x, y: p.y + s };
+          const jog = [setV(p, v[i]), setV(j, v[i]), j];
+          if (!through(it.end, [...jog, q])) {
+            if (it.end.endIdx === 0) route.points.splice(0, 1, ...jog);
+            else route.points.splice(route.points.length - 1, 1, ...jog.reverse());
+            return;
+          }
+        }
+      }
       // Move a label that sits on this segment along with it.
       const lab = route.label;
       if (lab) {
@@ -376,6 +538,9 @@ export function snapToOutlines(d: Diagram, layout: Layout, edgeIds: Iterable<str
     });
   }
 
+  // Straighten the small steps ELK leaves in lines (where one crosses a group's border) and the ones sliding left.
+  straightenSteps(d, layout, [...new Set(ends.map((e) => e.route))]);
+
   // 2. Move every end along its last segment onto the drawn outline.
   for (const end of ends) {
     const u = dir(end);
@@ -384,6 +549,95 @@ export function snapToOutlines(d: Diagram, layout: Layout, edgeIds: Iterable<str
     if (!t) continue;
     const p = end.route.points[end.endIdx];
     end.route.points[end.endIdx] = { x: p.x + u.x * t, y: p.y + u.y * t };
+  }
+}
+
+/** A step shorter than this between two parallel stretches of a line reads as a kink, not a turn. */
+const STEP = 10;
+
+/**
+ * Remove S-shaped steps from lines: where a line runs on, steps aside and runs on in the same direction, line the
+ * two stretches up by moving one of them, when that keeps the line's ends on their nodes (an icon's figure), off
+ * other nodes and group borders, and 6 px off other lines. Small steps (ELK's, where a line crosses a group's
+ * border) go either way; bigger ones only by moving the stretch that ends at a node, which makes a line between
+ * two nodes side by side straight.
+ */
+function straightenSteps(d: Diagram, layout: Layout, routes: EdgeRoute[]) {
+  const nodeById = new Map(d.nodes.map((n) => [n.id, n]));
+  const edgeOf = new Map<EdgeRoute, { from: string; to: string }>();
+  for (const e of d.edges) if (layout.edges[e.id]) edgeOf.set(layout.edges[e.id], e);
+  const all = Object.values(layout.edges);
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.5;
+  /** Range a line's end may take across its last segment and still meet the node there. */
+  const endRange = (id: string, horizontal: boolean): [number, number] | undefined => {
+    const box = layout.nodes[id];
+    if (!box) return undefined;
+    const n = nodeById.get(id)!;
+    if (iconish(n)) return figureRange(n, box, horizontal);
+    return horizontal ? [box.y + 6, box.y + box.h - 6] : [box.x + 6, box.x + box.w - 6];
+  };
+  for (const route of routes) {
+    const e = edgeOf.get(route);
+    if (!e) continue;
+    for (let pass = 0; pass < 4; pass++) {
+      const pts = route.points;
+      let changed = false;
+      for (let i = 1; i + 2 < pts.length; i++) {
+        const [a, b, c, f] = [pts[i - 1], pts[i], pts[i + 1], pts[i + 2]];
+        const horizontal = near(a.y, b.y) && near(c.y, f.y) && near(b.x, c.x);
+        const vertical = near(a.x, b.x) && near(c.x, f.x) && near(b.y, c.y);
+        if (!horizontal && !vertical) continue;
+        const step = horizontal ? c.y - b.y : c.x - b.x;
+        if (Math.abs(step) < 0.5) continue;
+        // A bigger step is taken out only by moving a line's last stretch at a node (onto another point of it).
+        const small = Math.abs(step) < STEP;
+        // Both stretches must run the same way (an S, not a U).
+        const d1 = horizontal ? b.x - a.x : b.y - a.y;
+        const d2 = horizontal ? f.x - c.x : f.y - c.y;
+        if (d1 * d2 <= 0) continue;
+        const coord = (pt: Point) => (horizontal ? pt.y : pt.x);
+        const along = (pt: Point) => (horizontal ? pt.x : pt.y);
+        const set = (pt: Point, v: number) => (horizontal ? { ...pt, y: v } : { ...pt, x: v });
+        // Option 1 moves the stretch a→b onto c's line; option 2 moves c→f onto b's.
+        const options: { idx: [number, number]; v: number; end?: string }[] = [
+          { idx: [i - 1, i], v: coord(c), end: i - 1 === 0 ? e.from : undefined },
+          { idx: [i + 1, i + 2], v: coord(b), end: i + 2 === pts.length - 1 ? e.to : undefined },
+        ];
+        // Move the shorter stretch first.
+        if (Math.abs(d2) < Math.abs(d1)) options.reverse();
+        for (const o of options) {
+          if (!small && !o.end) continue;
+          if (o.end) {
+            const range = endRange(o.end, horizontal);
+            if (!range || o.v < range[0] - 0.01 || o.v > range[1] + 0.01) continue;
+          }
+          const moved = [set(pts[o.idx[0]], o.v), set(pts[o.idx[1]], o.v)];
+          const skip = new Set([e.from, e.to]);
+          if (d.nodes.some((n) => !skip.has(n.id) && layout.nodes[n.id] && crosses(moved, grow(layout.nodes[n.id], 4)))) continue;
+          if (Object.values(layout.groups).some((g) => alongBorder(moved, g))) continue;
+          const clash = all.some(
+            (r) =>
+              r !== route &&
+              r.points.some((p, k) => {
+                const q = r.points[k + 1];
+                if (!q) return false;
+                const parallel = horizontal ? near(p.y, q.y) : near(p.x, q.x);
+                if (!parallel || Math.abs(coord(p) - o.v) >= 6) return false;
+                const [lo, hi] = [Math.min(along(moved[0]), along(moved[1])), Math.max(along(moved[0]), along(moved[1]))];
+                return Math.min(hi, Math.max(along(p), along(q))) - Math.max(lo, Math.min(along(p), along(q))) > 2;
+              }),
+          );
+          if (clash) continue;
+          pts[o.idx[0]] = moved[0];
+          pts[o.idx[1]] = moved[1];
+          route.points = simplifyRoute(pts);
+          changed = true;
+          break;
+        }
+        if (changed) break;
+      }
+      if (!changed) break;
+    }
   }
 }
 
@@ -526,9 +780,10 @@ export function applyPinned(d: Diagram, layout: Layout, extra: Record<string, Po
   return layout;
 }
 
-/** Width of a group's title from its left edge: the header icon (22 px and gaps, see render.ts) and the label. */
-function groupTitleWidth(g: { label: string; icon?: string }): number {
-  return (g.icon ? 38 : 14) + textWidth(g.label, 13, true);
+/** Width of a group's header from its left edge: its icon, chip or tile, and the title. */
+function groupTitleWidth(g: DiagramGroup): number {
+  const h = groupHeader(g);
+  return h.titleX + h.titleWidth;
 }
 
 /** The margin ELK leaves around the drawing (the root graph's elk.padding). */
@@ -561,7 +816,7 @@ export function straightRoute(d: Diagram, layout: Layout, edgeId: string): EdgeR
   // Aim at what is drawn: an icon's figure sits above its label, and a person's body below its head.
   const anchor = (id: string, box: Box) => {
     const n = d.nodes.find((x) => x.id === id);
-    const y = n?.shape === 'icon' ? ICON_FIGURE / 2 : n?.shape === 'person' ? 34 : box.h / 2;
+    const y = n?.shape === 'icon' ? ICON_FIGURE / 2 : n?.shape === 'person' ? PERSON_BODY_Y : box.h / 2;
     return { x: box.x + box.w / 2, y: box.y + y };
   };
   const ca = anchor(e.from, a);
@@ -582,39 +837,99 @@ const overlaps = (a: Box, b: Box, m = 0) => a.x < b.x + b.w + m && b.x < a.x + a
 function labelsOnLines(d: Diagram, nodes: Record<string, Box>, groups: Record<string, Box>, edges: Record<string, EdgeRoute>) {
   const obstacles: Box[] = [
     ...Object.values(nodes),
-    ...d.groups.filter((g) => groups[g.id]).map((g) => ({ x: groups[g.id].x, y: groups[g.id].y, w: groupTitleWidth(g) + 14, h: 32 })),
+    ...d.groups.filter((g) => groups[g.id]).map((g) => ({ x: groups[g.id].x, y: groups[g.id].y, w: groupTitleWidth(g) + 8, h: 32 })),
   ];
+  const borders = d.groups.map((g) => groups[g.id]).filter(Boolean);
   const elkBox = new Map<string, Box>();
   for (const e of d.edges) {
     const r = edges[e.id];
     if (r?.label) elkBox.set(e.id, r.label);
   }
-  const moved = new Set<string>();
-  const placed: Box[] = [];
-  for (const e of d.edges) {
-    const r = edges[e.id];
-    if (!r?.label || e.from === e.to) continue;
-    const cand = onLine(r.points, r.label);
-    if (!cand || obstacles.some((o) => overlaps(cand, o, 4)) || placed.some((o) => overlaps(cand, o, 2))) continue;
-    if (d.edges.some((o) => o.id !== e.id && crosses(edges[o.id]?.points ?? [], cand))) continue;
-    r.label = cand;
-    placed.push(cand);
-    moved.add(e.id);
+  // Labels that can't go on their line keep ELK's spot beside it, which every other pill must then stay off: place
+  // the rest again around them until no more are left beside their lines (the set only grows, so this ends).
+  const kept = new Set(d.edges.filter((e) => e.from === e.to && elkBox.has(e.id)).map((e) => e.id));
+  const clearOfBorders = (c: Box) => !borders.some((g) => straddles(c, g));
+  const clearOfLines = (id: string, c: Box) => !d.edges.some((o) => o.id !== id && crosses(edges[o.id]?.points ?? [], c));
+  /** The best of a label's spots: clear of borders and other lines, then of borders, then of lines, then any. */
+  const best = (id: string, spots: Box[]) =>
+    spots.find((c) => clearOfBorders(c) && clearOfLines(id, c)) ?? spots.find(clearOfBorders) ?? spots.find((c) => clearOfLines(id, c)) ?? spots[0];
+  for (;;) {
+    const placed = new Map<string, Box>([...kept].map((id) => [id, elkBox.get(id)!]));
+    const newlyKept: string[] = [];
+    // Nodes, group titles and other pills are never covered. Of the spots left, a pill sits best inside one group,
+    // clear of every group's border, then clear of other lines (a pill hides what passes under it); a spot over a
+    // border or a line still beats one beside the edge. Short segments are tried with less room at their ends only
+    // when nothing else fits.
+    const clear = (c: Box) => !obstacles.some((o) => overlaps(c, o, 4));
+    const onLineSpots = new Map<string, Box[]>();
+    const lineSpots = (id: string) => {
+      let spots = onLineSpots.get(id);
+      if (!spots) {
+        const r = edges[id];
+        spots = onLine(r.points, elkBox.get(id)!).filter(clear);
+        if (!spots.length) spots = onLine(r.points, elkBox.get(id)!, 4).filter(clear);
+        onLineSpots.set(id, spots);
+      }
+      return spots;
+    };
+    const freeOf = (c: Box, except?: string) => ![...placed].some(([id, o]) => id !== except && overlaps(c, o, 2));
+    for (const e of d.edges) {
+      const r = edges[e.id];
+      if (!elkBox.has(e.id) || kept.has(e.id) || !r) continue;
+      const mine = lineSpots(e.id);
+      let cand: Box | undefined = best(e.id, mine.filter((c) => freeOf(c)));
+      // Every spot on the line is taken by one other pill: move that pill along its own line to make room.
+      for (const c of cand ? [] : mine) {
+        const blockers = [...placed].filter(([, o]) => overlaps(c, o, 2));
+        if (blockers.length !== 1 || kept.has(blockers[0][0])) continue;
+        const [other] = blockers[0];
+        const alt = best(other, lineSpots(other).filter((o) => freeOf(o, other) && !overlaps(o, c, 2)));
+        if (!alt) continue;
+        placed.set(other, alt);
+        cand = c;
+        break;
+      }
+      // No room on the line (two labelled lines side by side between the same nodes): just beside it, touching it
+      // and clear of other lines, reads as its label far better than the spot ELK left, which can be a layer away.
+      cand ??= best(e.id, besideLine(r.points, elkBox.get(e.id)!).filter((c) => clear(c) && freeOf(c) && clearOfLines(e.id, c)));
+      if (!cand) {
+        newlyKept.push(e.id);
+        continue;
+      }
+      placed.set(e.id, cand);
+    }
+    if (newlyKept.length) {
+      for (const id of newlyKept) kept.add(id);
+      continue;
+    }
+    for (const [id, box] of elkBox) edges[id].label = placed.get(id) ?? box;
+    return;
   }
-  // A label left beside its line must not end up under one that moved onto its own line; ELK keeps its own
-  // spots apart, so moving such a neighbour back is enough.
-  for (let changed = true; changed; ) {
-    changed = false;
-    for (const [id, box] of elkBox) {
-      if (moved.has(id)) continue;
-      for (const m of moved)
-        if (overlaps(box, edges[m].label!, 2)) {
-          edges[m].label = elkBox.get(m)!;
-          moved.delete(m);
-          changed = true;
-        }
+}
+
+const grow = (b: Box, m: number): Box => ({ x: b.x - m, y: b.y - m, w: b.w + 2 * m, h: b.h + 2 * m });
+
+/** Whether an orthogonal polyline runs along one of a box's sides (within 5 px of it, for more than 16 px). */
+function alongBorder(pts: Point[], g: Box): boolean {
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const run = (lo: number, hi: number, s0: number, s1: number) => Math.min(hi, Math.max(s0, s1)) - Math.max(lo, Math.min(s0, s1));
+    if (Math.abs(a.y - b.y) < 0.5) {
+      for (const y of [g.y, g.y + g.h]) if (Math.abs(a.y - y) < 5 && run(g.x, g.x + g.w, a.x, b.x) > 16) return true;
+    } else if (Math.abs(a.x - b.x) < 0.5) {
+      for (const x of [g.x, g.x + g.w]) if (Math.abs(a.x - x) < 5 && run(g.y, g.y + g.h, a.y, b.y) > 16) return true;
     }
   }
+  return false;
+}
+
+/** Whether a label box lies across a group's border (within 3 px of it), rather than wholly inside or outside. */
+function straddles(c: Box, g: Box): boolean {
+  const m = 3;
+  const outside = c.x + c.w < g.x - m || c.x > g.x + g.w + m || c.y + c.h < g.y - m || c.y > g.y + g.h + m;
+  const within = c.x >= g.x + m && c.y >= g.y + m && c.x + c.w <= g.x + g.w - m && c.y + c.h <= g.y + g.h - m;
+  return !outside && !within;
 }
 
 /** Whether a polyline passes through a box (shrunk by a pixel, so lines along its border don't count). */
@@ -642,14 +957,18 @@ function crosses(pts: Point[], box: Box): boolean {
   return false;
 }
 
+/** Room a label keeps from a bend or an end of its segment. */
+const LABEL_CLEARANCE = 12;
+
 /**
- * The label's box centered on the segment nearest to where ELK placed it (the one ELK made room for), kept
- * clear of the segment's ends; undefined when no segment is long enough to carry it.
+ * Spots for a label on its line, best first: centered on each segment long enough to carry it with 12 px to
+ * spare at both ends (a bend, a node or an arrow head), longest segment first; then the same segments with the
+ * label slid toward either end in 12 px steps, for when the middle is taken (a parallel edge's pill).
  */
-function onLine(pts: Point[], box: Box): Box | undefined {
+function onLine(pts: Point[], box: Box, clearance = LABEL_CLEARANCE): Box[] {
   const { w, h } = box;
-  const c = { x: box.x + w / 2, y: box.y + h / 2 };
-  let best: { d: number; x: number; y: number } | undefined;
+  const spots: { rank: number; box: Box }[] = [];
+  const segs: { a: Point; ux: number; uy: number; len: number; half: number }[] = [];
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i];
     const b = pts[i + 1];
@@ -657,15 +976,47 @@ function onLine(pts: Point[], box: Box): Box | undefined {
     if (len < 1e-6) continue;
     const ux = (b.x - a.x) / len;
     const uy = (b.y - a.y) / len;
-    // Half the label's extent along the segment, plus room for an arrow head or a bend at either end.
-    const half = Math.abs(ux) * (w / 2) + Math.abs(uy) * (h / 2) + 6;
-    if (len < 2 * half) continue;
-    const t = Math.min(len - half, Math.max(half, (c.x - a.x) * ux + (c.y - a.y) * uy));
-    const p = { x: a.x + ux * t, y: a.y + uy * t };
-    const dist = Math.hypot(p.x - c.x, p.y - c.y);
-    if (!best || dist < best.d - 0.5) best = { d: dist, ...p };
+    const half = Math.abs(ux) * (w / 2) + Math.abs(uy) * (h / 2) + clearance;
+    if (len >= 2 * half) segs.push({ a, ux, uy, len, half });
   }
-  return best && { x: best.x - w / 2, y: best.y - h / 2, w, h };
+  segs.sort((p, q) => q.len - p.len);
+  segs.forEach((sg, i) => {
+    const at = (t: number) => ({ x: sg.a.x + sg.ux * t - w / 2, y: sg.a.y + sg.uy * t - h / 2, w, h });
+    spots.push({ rank: i, box: at(sg.len / 2) });
+    for (let k = 1; sg.len / 2 + k * 12 <= sg.len - sg.half; k++) {
+      spots.push({ rank: segs.length + k * segs.length + i, box: at(sg.len / 2 + k * 12) });
+      spots.push({ rank: segs.length + k * segs.length + i, box: at(sg.len / 2 - k * 12) });
+    }
+  });
+  return spots.sort((p, q) => p.rank - q.rank).map((s) => s.box);
+}
+
+/** Spots for a label just beside its line, its edge 2 px from it: along each segment, longest first, either side. */
+function besideLine(pts: Point[], box: Box): Box[] {
+  const { w, h } = box;
+  const out: { rank: number; box: Box }[] = [];
+  const segs: { a: Point; ux: number; uy: number; len: number }[] = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len >= 24) segs.push({ a, ux: (b.x - a.x) / len, uy: (b.y - a.y) / len, len });
+  }
+  segs.sort((p, q) => q.len - p.len);
+  segs.forEach((sg, i) => {
+    // Offset across the segment by half the label's size across it, plus 2.
+    const off = Math.abs(sg.uy) * (w / 2) + Math.abs(sg.ux) * (h / 2) + 2;
+    const at = (t: number, side: number) => ({
+      x: sg.a.x + sg.ux * t - sg.uy * off * side - w / 2,
+      y: sg.a.y + sg.uy * t + sg.ux * off * side - h / 2,
+      w,
+      h,
+    });
+    for (let k = 0; sg.len / 2 + k * 12 <= sg.len - 12 || k === 0; k++)
+      for (const t of k ? [sg.len / 2 + k * 12, sg.len / 2 - k * 12] : [sg.len / 2])
+        for (const side of [1, -1]) out.push({ rank: k * segs.length + i, box: at(t, side) });
+  });
+  return out.sort((p, q) => p.rank - q.rank).map((s) => s.box);
 }
 
 function labelBox(label: string, center: Point): Box {

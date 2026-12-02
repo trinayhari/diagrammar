@@ -113,11 +113,12 @@ describe('exportDrawio', () => {
   it('writes colors, edge styles, arrows, labels and waypoints', async () => {
     const { xml, layout } = await exported();
     const cells = cellsOf(xml);
-    expect(cells.get('svc')!.style.fillColor).toBe('#eff6ff');
-    expect(cells.get('svc')!.style.strokeColor).toBe('#2563eb');
-    expect(cells.get('aws')!.style.strokeColor).toBe('#ea580c');
+    expect(cells.get('svc')!.style.fillColor).toBe('#eff5ff');
+    expect(cells.get('svc')!.style.strokeColor).toBe('#3b82f6');
+    expect(cells.get('aws')!.style.strokeColor).toBe('#f97316');
+    expect(cells.get('aws')!.style.fillColor).toBe('#fff3ec');
     const dotted = cells.get('hex->doc')!;
-    expect(dotted.style).toMatchObject({ dashed: '1', dashPattern: '1 3', strokeColor: '#dc2626', endArrow: 'open', edgeStyle: 'orthogonalEdgeStyle' });
+    expect(dotted.style).toMatchObject({ dashed: '1', dashPattern: '1 3', strokeColor: '#ef4444', endArrow: 'open', edgeStyle: 'orthogonalEdgeStyle' });
     expect(cells.get('check->q')!.style.dashed).toBe('1');
     expect(cells.get('check->db')!.attrs.value).toBe('yes');
     expect(cells.get('db->svc')!.style).toMatchObject({ startArrow: 'block', endArrow: 'block' });

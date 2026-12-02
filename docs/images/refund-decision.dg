@@ -1,0 +1,32 @@
+title "Refund request — decision flow"
+direction down
+
+start: Refund requested [shape: stadium, color: green]
+lookup: Look up order
+within: Within 30 days? [shape: diamond]
+policy: "Policy: unopened, 30 days" [shape: note]
+returned: Item returned? [shape: diamond]
+label: Email return label
+scan: Wait for carrier scan
+refund: Refund to card [color: blue]
+offer: Offer store credit [color: amber]
+accepts: Accepts credit? [shape: diamond]
+escalate: Escalate to support [color: red]
+credit: Issue store credit [color: amber]
+receipt: Email receipt [shape: document]
+done: Done [shape: stadium, color: slate]
+
+start -> lookup -> within
+policy -- within [style: dotted]
+within -> returned: yes
+within -> offer: no
+returned -> refund: yes
+returned -> label: no
+label -> scan
+scan -> refund: scanned
+offer -> accepts
+accepts -> credit: yes
+accepts -> escalate: no
+refund -> receipt
+credit -> receipt
+receipt -> done
