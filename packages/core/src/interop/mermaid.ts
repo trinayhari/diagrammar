@@ -110,7 +110,7 @@ export function exportMermaid(diagram: Diagram, opts: MermaidExportOptions = {})
     const label = e.label ? `|"${mermaidText(e.label).replace(/\|/g, '#124;')}"|` : '';
     out.push(`  ${mid(e.from)} ${link}${label} ${mid(e.to)}`);
     const st: string[] = [];
-    if (e.color) st.push(`stroke:${opaque(cssOr(e.color, '#64748b'))}`);
+    if (e.color) st.push(`stroke:${opaque(cssOr(e.color, '#8b8e98'))}`);
     if (e.thickness !== 1.5 && e.thickness !== 2.5) st.push(`stroke-width:${e.thickness}px`);
     if (e.style === 'dotted') st.push('stroke-dasharray:2 4');
     if (st.length) linkStyles.push(`  linkStyle ${i} ${st.join(',')}`);
@@ -136,7 +136,7 @@ export function exportMermaid(diagram: Diagram, opts: MermaidExportOptions = {})
   for (const g of diagram.groups) {
     if (!g.color && !g.fill && !g.stroke) continue;
     const c = groupColors(g, groupDepth(diagram.groups, g.id), theme);
-    out.push(`  style ${mid(g.id)} fill:${opaque(c.fill)},stroke:${opaque(c.stroke)},color:${opaque(c.text)}`);
+    out.push(`  style ${mid(g.id)} fill:${c.fill ? opaque(c.fill) : 'none'},stroke:${opaque(c.stroke)},color:${opaque(c.text)}`);
   }
   out.push(...linkStyles);
   return out.join('\n') + '\n';

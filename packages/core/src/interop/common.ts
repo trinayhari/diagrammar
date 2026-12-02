@@ -6,7 +6,7 @@
 import { isValidId, printAttrs, printEdge, printLabel } from '../edits.js';
 import type { ArrowOp } from '../parser.js';
 import { PALETTE, paletteEntry, tint } from '../colors.js';
-import { THEME_DEFS, type Theme } from '../render.js';
+import { groupStyle, nodeColors as styleNodeColors, themeOf, type Theme } from '../style.js';
 import type { ArrowHead, Attrs, DiagramGroup, DiagramNode, Direction, EdgeStyle, Point } from '../types.js';
 
 /** What every importer returns: Diagrammar source plus human/agent-readable notes on what was approximated or skipped. */
@@ -146,6 +146,38 @@ export function normalizeColor(v: string | undefined): string | undefined {
   return undefined;
 }
 
+/**
+ * The palette before the diagram look of December 2026 (Tailwind 600 strokes on 50 fills): diagrams exported by
+ * older Diagrammars, and files drawn with those common colors, still import as the named color.
+ */
+const LEGACY_PALETTE: Record<string, { accent: string; light: string }> = {
+  blue: { accent: '#2563eb', light: '#eff6ff' },
+  sky: { accent: '#0284c7', light: '#f0f9ff' },
+  cyan: { accent: '#0891b2', light: '#ecfeff' },
+  teal: { accent: '#0d9488', light: '#f0fdfa' },
+  green: { accent: '#16a34a', light: '#f0fdf4' },
+  lime: { accent: '#65a30d', light: '#f7fee7' },
+  yellow: { accent: '#ca8a04', light: '#fefce8' },
+  amber: { accent: '#d97706', light: '#fffbeb' },
+  orange: { accent: '#ea580c', light: '#fff7ed' },
+  red: { accent: '#dc2626', light: '#fef2f2' },
+  pink: { accent: '#db2777', light: '#fdf2f8' },
+  purple: { accent: '#9333ea', light: '#faf5ff' },
+  indigo: { accent: '#4f46e5', light: '#eef2ff' },
+  gray: { accent: '#4b5563', light: '#f9fafb' },
+  slate: { accent: '#475569', light: '#f8fafc' },
+  black: { accent: '#111827', light: '#f3f4f6' },
+  white: { accent: '#9ca3af', light: '#ffffff' },
+};
+
+/** A palette name whose stroke (and fill, when given) these are: today's palette or the legacy one. */
+function paletteMatch(stroke: string | undefined, fill: string | undefined): string | undefined {
+  if (!stroke) return undefined;
+  for (const [name, p] of Object.entries(PALETTE)) if (stroke === p.accent && (!fill || fill === p.light.fill)) return name;
+  for (const [name, p] of Object.entries(LEGACY_PALETTE)) if (stroke === p.accent && (!fill || fill === p.light)) return name;
+  return undefined;
+}
+
 /** Colors to Diagrammar attributes, collapsing an exact palette match into `color: name`. */
 export function colorAttrs(c: { fill?: string; stroke?: string; text?: string }): Attrs {
   const fill = normalizeColor(c.fill);
@@ -153,31 +185,28 @@ export function colorAttrs(c: { fill?: string; stroke?: string; text?: string })
   const text = normalizeColor(c.text);
   const out: Attrs = {};
   const hex = (x?: string) => (x && /^#[0-9a-f]{3}$/.test(x) ? '#' + [...x.slice(1)].map((ch) => ch + ch).join('') : x);
-  const match = Object.entries(PALETTE).find(
-    ([, p]) => hex(stroke) === p.accent && (!fill || hex(fill) === p.light),
-  );
-  if (match) out.color = match[0];
+  const match = paletteMatch(hex(stroke), hex(fill));
+  if (match) out.color = match;
   else if (stroke && hasOwn(PALETTE, stroke) && (!fill || fill === stroke)) out.color = stroke;
   else {
     if (fill) out.fill = fill;
     if (stroke) out.stroke = stroke;
   }
-  if (text && text !== '#0f172a') out.text = text; // Diagrammar's default label color
+  if (text && text !== '#0f172a' && text !== '#1c1d21') out.text = text; // Diagrammar's default label colors
   return out;
 }
 
 /** A hex that is exactly a palette accent → its name (edges and strokes read better as `red` than `#dc2626`). */
 export function paletteName(c: string | undefined): string | undefined {
   if (!c) return c;
-  const hit = Object.entries(PALETTE).find(([, p]) => p.accent === c.toLowerCase());
-  return hit ? hit[0] : c;
+  return paletteMatch(c.toLowerCase(), undefined) ?? c;
 }
 
 /** Drop colors that are just the defaults of draw.io or Diagrammar's own export, so imports stay terse. */
 export function dropDefaultColors(a: Attrs, kind: 'node' | 'group'): Attrs {
-  const fills = kind === 'node' ? ['#fff', '#ffffff'] : ['#fff', '#ffffff', '#f8fafc'];
-  const strokes = kind === 'node' ? ['#000', '#000000', '#334155'] : ['#000', '#000000', '#cbd5e1'];
-  const texts = ['#000', '#000000', '#0f172a', '#334155'];
+  const fills = kind === 'node' ? ['#fff', '#ffffff'] : ['#fff', '#ffffff', '#f8fafc', '#f8f9fa'];
+  const strokes = kind === 'node' ? ['#000', '#000000', '#334155', '#c9ccd3'] : ['#000', '#000000', '#cbd5e1', '#dcdee3'];
+  const texts = ['#000', '#000000', '#0f172a', '#334155', '#1c1d21', '#3a3d44'];
   if (a.fill && fills.includes(a.fill)) delete a.fill;
   if (a.stroke && strokes.includes(a.stroke)) delete a.stroke;
   if (a.text && texts.includes(a.text)) delete a.text;
@@ -190,36 +219,17 @@ export function orient<T extends { start: ArrowHead; end: ArrowHead }>(from: str
   return { from, to, sem };
 }
 
-/** Fill, stroke and text color of a node as the default renderer draws it. Mirrors render.ts. */
+/** Fill, stroke and text color of a node as the renderer draws it (style.ts). */
 export function nodeColors(n: DiagramNode, themeName = 'default') {
-  const t = THEME_DEFS[themeName] ?? THEME_DEFS.default;
-  const pal = paletteEntry(n.color);
-  let fill = t.nodeFill;
-  let stroke = t.nodeStroke;
-  let text = t.text;
-  if (pal) {
-    stroke = pal.accent;
-    fill = t.dark ? pal.dark : pal.light;
-    text = t.dark ? tint(pal.accent, 0.75) : t.text;
-  } else if (n.color) {
-    stroke = cssOr(n.color, stroke);
-    if (/^#[0-9a-f]{6}$/i.test(n.color)) fill = t.dark ? n.color + '33' : tint(n.color, 0.9);
-  }
-  if (n.fill) fill = paletteEntry(n.fill) ? (t.dark ? paletteEntry(n.fill)!.dark : paletteEntry(n.fill)!.light) : cssOr(n.fill, fill);
-  if (n.stroke) stroke = cssOr(n.stroke, stroke);
-  if (n.textColor) text = cssOr(n.textColor, text);
-  return { fill, stroke, text, theme: t };
+  const t = themeOf(themeName);
+  return { ...styleNodeColors(n, t), theme: t };
 }
 
-/** Fill, stroke and label color of a group as the default renderer draws it. Mirrors render.ts. */
+/** Fill, stroke and label color of a group as the renderer draws it (style.ts); `fill` is undefined for none. */
 export function groupColors(g: DiagramGroup, depth: number, themeName = 'default') {
-  const t: Theme = THEME_DEFS[themeName] ?? THEME_DEFS.default;
-  const pal = paletteEntry(g.color);
-  const stroke = cssOr(g.stroke ?? (pal ? undefined : g.color), pal ? pal.accent : t.groupStroke);
-  let fill = g.fill ? cssOr(g.fill, t.groupFill) : pal ? (t.dark ? pal.dark : pal.light) : depth % 2 ? (t.dark ? '#0f172a' : '#ffffff') : t.groupFill;
-  if (g.color && !pal && !g.fill && /^#[0-9a-f]{6}$/i.test(g.color)) fill = t.dark ? g.color + '22' : tint(g.color, 0.92);
-  const text = pal ? (t.dark ? tint(pal.accent, 0.4) : pal.accent) : t.groupText;
-  return { fill, stroke, text, dashed: !pal && !g.stroke, theme: t };
+  const t: Theme = themeOf(themeName);
+  const st = groupStyle(g, depth, t);
+  return { fill: st.fill === 'none' ? undefined : st.fill, stroke: st.stroke, text: st.title, dashed: !!st.dash, radius: st.radius, kind: st.kind, theme: t };
 }
 
 /** Like colors.cssColor, but palette names resolve to their accent and rgb()/hex pass through. */

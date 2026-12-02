@@ -57,11 +57,11 @@ describe('exportMermaid', () => {
   });
 
   it('emits classDef, class, style and linkStyle for colors', () => {
-    expect(out).toContain('classDef blue fill:#eff6ff,stroke:#2563eb,color:#0f172a');
+    expect(out).toContain('classDef blue fill:#eff5ff,stroke:#3b82f6,color:#1c1d21');
     expect(out).toContain('class svc blue');
-    expect(out).toContain('style aws fill:#fff7ed,stroke:#ea580c');
+    expect(out).toContain('style aws fill:#fff3ec,stroke:#f97316');
     const idx = d.edges.findIndex((e) => e.from === 'doc' && e.to === 'end');
-    expect(out).toContain(`linkStyle ${idx} stroke:#dc2626,stroke-dasharray:2 4`);
+    expect(out).toContain(`linkStyle ${idx} stroke:#ef4444,stroke-dasharray:2 4`);
   });
 
   it('falls back to classic shapes and emits icon shapes on request', () => {

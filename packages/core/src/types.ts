@@ -65,6 +65,8 @@ export interface DiagramNode {
   parent: string | null;
   shape: Shape;
   icon?: string;
+  /** A second, smaller line under the label (`[sublabel: "ECS Fargate ×4"]`): a version, a count, a resource kind. */
+  sublabel?: string;
   color?: string;
   fill?: string;
   stroke?: string;
@@ -104,6 +106,12 @@ export interface DiagramGroup {
   stroke?: string;
   /** Icon drawn at the left of the group's header, e.g. aws:group-vpc for an AWS-style VPC boundary. */
   icon?: string;
+  /**
+   * A boundary drawn in a vendor's style (`aws-cloud`, `region`, `az`, `vpc`, `public-subnet`, `private-subnet`,
+   * `security-group`, `k8s-cluster`, `namespace`, `azure-rg`, `gcp-project`); see kinds.ts. Implies its official
+   * header icon unless `icon` overrides it.
+   */
+  kind?: string;
   line: number;
   attrs: Attrs;
 }

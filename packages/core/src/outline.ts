@@ -2,9 +2,33 @@
 // moved from a node's bounding box onto the drawn shape. Must match shapePath/renderNode in render.ts.
 import type { DiagramNode, Point } from './types.js';
 
-/** Size of the large icon of an icon node, and the figure of a person node. */
+/** Size of the tile of an icon node, and the box of a person node's figure. */
 export const ICON_FIGURE = 48;
-export const PERSON_FIGURE = 44;
+export const PERSON_FIGURE = 48;
+/** A person's figure (lucide's user-round at 40 px in its 48 px box): head and shoulders. */
+export const PERSON_HEAD = { cy: 17.33, r: 8.33 };
+export const PERSON_BODY = { cy: 39, r: 13.33 };
+/** Height where lines from the side meet a person best: across the shoulders. */
+export const PERSON_BODY_Y = 32;
+/** Corner radius of an icon tile, and how far a hexagon's points stick out, a parallelogram leans, a note folds. */
+export const TILE_RADIUS = 10;
+export const HEX_INSET = 22;
+export const SKEW = 16;
+export const NOTE_FOLD = 12;
+/** A cylinder's lid and a queue's end cap. */
+export const cylinderLid = (h: number) => Math.min(10, h / 6);
+export const queueCap = (w: number) => Math.min(12, w / 8);
+/** A document's wavy bottom edge: two cubic humps around a baseline 5 px above the bottom. */
+export function documentWave(w: number, h: number): { start: Point; segs: [Point, Point, Point][] } {
+  const b = h - 5;
+  return {
+    start: { x: w, y: b },
+    segs: [
+      [{ x: w * 0.83, y: b + 10 }, { x: w * 0.67, y: b - 10 }, { x: w / 2, y: b }],
+      [{ x: w * 0.33, y: b + 10 }, { x: w * 0.17, y: b - 10 }, { x: 0, y: b }],
+    ],
+  };
+}
 
 type Poly = Point[];
 
@@ -76,36 +100,33 @@ export function nodeOutline(n: DiagramNode, w: number, h: number, labelWidth: nu
     case 'diamond':
       return [[{ x: w / 2, y: 0 }, { x: w, y: h / 2 }, { x: w / 2, y: h }, { x: 0, y: h / 2 }]];
     case 'hexagon': {
-      const k = Math.min(20, w / 4);
+      const k = Math.min(HEX_INSET, w / 4);
       return [[{ x: k, y: 0 }, { x: w - k, y: 0 }, { x: w, y: h / 2 }, { x: w - k, y: h }, { x: k, y: h }, { x: 0, y: h / 2 }]];
     }
     case 'parallelogram': {
-      const k = Math.min(20, w / 5);
+      const k = Math.min(SKEW, w / 5);
       return [[{ x: k, y: 0 }, { x: w, y: 0 }, { x: w - k, y: h }, { x: 0, y: h }]];
     }
     case 'cylinder': {
-      const ry = Math.min(10, h / 6);
+      const ry = cylinderLid(h);
       return [[...arc(w / 2, ry, w / 2, ry, P, 2 * P, 24), ...arc(w / 2, h - ry, w / 2, ry, 0, P, 24)]];
     }
     case 'queue': {
-      const rx = Math.min(12, w / 8);
+      const rx = queueCap(w);
       return [[...arc(w - rx, h / 2, rx, h / 2, -P / 2, P / 2, 16), ...arc(rx, h / 2, rx, h / 2, P / 2, (3 * P) / 2, 16)]];
     }
     case 'document': {
-      const wave = 8;
-      const mid = { x: w / 2, y: h - wave };
-      return [
-        [
-          { x: 0, y: 0 },
-          { x: w, y: 0 },
-          { x: w, y: h - wave },
-          ...quad({ x: w, y: h - wave }, { x: w * 0.75, y: h - wave * 2.2 }, mid),
-          ...quad(mid, { x: w * 0.25, y: h + wave * 0.2 }, { x: 0, y: h - wave }),
-        ],
-      ];
+      const wave = documentWave(w, h);
+      const pts: Point[] = [{ x: 0, y: 0 }, { x: w, y: 0 }, wave.start];
+      let cur = wave.start;
+      for (const [c0, c1, e] of wave.segs) {
+        pts.push(...cubic(cur, c0, c1, e));
+        cur = e;
+      }
+      return [pts];
     }
     case 'note': {
-      const k = 12;
+      const k = NOTE_FOLD;
       return [[{ x: 0, y: 0 }, { x: w - k, y: 0 }, { x: w, y: k }, { x: w, y: h }, { x: 0, y: h }]];
     }
     case 'cloud': {
@@ -128,12 +149,13 @@ export function nodeOutline(n: DiagramNode, w: number, h: number, labelWidth: nu
     }
     case 'icon': {
       const s = ICON_FIGURE;
-      return [[{ x: w / 2 - s / 2, y: 0 }, { x: w / 2 + s / 2, y: 0 }, { x: w / 2 + s / 2, y: s }, { x: w / 2 - s / 2, y: s }], ...label(s + 4)];
+      return [roundedRect(w / 2 - s / 2, 0, s, s, TILE_RADIUS), ...label(s + 4)];
     }
     case 'person': {
       const cx = w / 2;
-      const body = [{ x: cx - 20, y: PERSON_FIGURE }, ...quad({ x: cx - 20, y: 44 }, { x: cx - 20, y: 24 }, { x: cx, y: 24 }), ...quad({ x: cx, y: 24 }, { x: cx + 20, y: 24 }, { x: cx + 20, y: 44 })];
-      return [arc(cx, 11, 10, 10, 0, 2 * P, 36), body, ...label(48)];
+      const head = arc(cx, PERSON_HEAD.cy, PERSON_HEAD.r + 1.5, PERSON_HEAD.r + 1.5, 0, 2 * P, 36);
+      const body = arc(cx, PERSON_BODY.cy, PERSON_BODY.r + 1.5, PERSON_BODY.r + 1.5, P, 2 * P, 24);
+      return [head, body, ...label(PERSON_FIGURE + 4)];
     }
     case 'text':
       return label(0);

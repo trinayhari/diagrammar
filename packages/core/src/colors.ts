@@ -1,23 +1,47 @@
-/** Named colors: [stroke/accent, light fill, dark fill]. */
-export const PALETTE: Record<string, { accent: string; light: string; dark: string }> = {
-  blue: { accent: '#2563eb', light: '#eff6ff', dark: '#1e3a8a' },
-  sky: { accent: '#0284c7', light: '#f0f9ff', dark: '#0c4a6e' },
-  cyan: { accent: '#0891b2', light: '#ecfeff', dark: '#164e63' },
-  teal: { accent: '#0d9488', light: '#f0fdfa', dark: '#134e4a' },
-  green: { accent: '#16a34a', light: '#f0fdf4', dark: '#14532d' },
-  lime: { accent: '#65a30d', light: '#f7fee7', dark: '#365314' },
-  yellow: { accent: '#ca8a04', light: '#fefce8', dark: '#713f12' },
-  amber: { accent: '#d97706', light: '#fffbeb', dark: '#78350f' },
-  orange: { accent: '#ea580c', light: '#fff7ed', dark: '#7c2d12' },
-  red: { accent: '#dc2626', light: '#fef2f2', dark: '#7f1d1d' },
-  pink: { accent: '#db2777', light: '#fdf2f8', dark: '#831843' },
-  purple: { accent: '#9333ea', light: '#faf5ff', dark: '#581c87' },
-  indigo: { accent: '#4f46e5', light: '#eef2ff', dark: '#312e81' },
-  gray: { accent: '#4b5563', light: '#f9fafb', dark: '#1f2937' },
-  slate: { accent: '#475569', light: '#f8fafc', dark: '#1e293b' },
-  black: { accent: '#111827', light: '#f3f4f6', dark: '#030712' },
-  white: { accent: '#9ca3af', light: '#ffffff', dark: '#374151' },
+/** A named color in one mode: the line (border, edge, arrow head), the soft fill, and the text drawn on that fill. */
+export interface PaletteColor {
+  stroke: string;
+  fill: string;
+  label: string;
+}
+
+/**
+ * Named colors, for light and dark diagrams. `accent` is the light stroke, the color a name stands for in
+ * exports and swatches. A coloured node takes stroke and fill (its label stays the theme's text color); a
+ * coloured group takes the fill, the stroke at 55% and the label color for its title; an edge takes the stroke.
+ */
+export const PALETTE: Record<string, { accent: string; light: PaletteColor; dark: PaletteColor }> = {
+  blue: { accent: '#3b82f6', light: { stroke: '#3b82f6', fill: '#eff5ff', label: '#1d4ed8' }, dark: { stroke: '#60a5fa', fill: '#15233d', label: '#93c5fd' } },
+  sky: { accent: '#0ea5e9', light: { stroke: '#0ea5e9', fill: '#eef8fd', label: '#0369a1' }, dark: { stroke: '#38bdf8', fill: '#0f2533', label: '#7dd3fc' } },
+  cyan: { accent: '#06b6d4', light: { stroke: '#06b6d4', fill: '#ecfbfd', label: '#0e7490' }, dark: { stroke: '#22d3ee', fill: '#0e2a30', label: '#67e8f9' } },
+  teal: { accent: '#14b8a6', light: { stroke: '#14b8a6', fill: '#edfaf8', label: '#0f766e' }, dark: { stroke: '#2dd4bf', fill: '#0f2a27', label: '#5eead4' } },
+  green: { accent: '#22c55e', light: { stroke: '#22c55e', fill: '#eefbf3', label: '#15803d' }, dark: { stroke: '#4ade80', fill: '#12291b', label: '#86efac' } },
+  lime: { accent: '#84cc16', light: { stroke: '#84cc16', fill: '#f4fbe8', label: '#4d7c0f' }, dark: { stroke: '#a3e635', fill: '#1f2912', label: '#bef264' } },
+  yellow: { accent: '#eab308', light: { stroke: '#eab308', fill: '#fef9e7', label: '#a16207' }, dark: { stroke: '#facc15', fill: '#2b2610', label: '#fde047' } },
+  amber: { accent: '#f59e0b', light: { stroke: '#f59e0b', fill: '#fef6e7', label: '#b45309' }, dark: { stroke: '#fbbf24', fill: '#2d2210', label: '#fcd34d' } },
+  orange: { accent: '#f97316', light: { stroke: '#f97316', fill: '#fff3ec', label: '#c2410c' }, dark: { stroke: '#fb923c', fill: '#2f1d12', label: '#fdba74' } },
+  red: { accent: '#ef4444', light: { stroke: '#ef4444', fill: '#fef1f1', label: '#b91c1c' }, dark: { stroke: '#f87171', fill: '#301617', label: '#fca5a5' } },
+  pink: { accent: '#ec4899', light: { stroke: '#ec4899', fill: '#fdf0f7', label: '#be185d' }, dark: { stroke: '#f472b6', fill: '#2e1523', label: '#f9a8d4' } },
+  purple: { accent: '#a855f7', light: { stroke: '#a855f7', fill: '#f7f0fe', label: '#7e22ce' }, dark: { stroke: '#c084fc', fill: '#24173a', label: '#d8b4fe' } },
+  indigo: { accent: '#6366f1', light: { stroke: '#6366f1', fill: '#f0f0fe', label: '#4338ca' }, dark: { stroke: '#818cf8', fill: '#1a1b3a', label: '#a5b4fc' } },
+  gray: { accent: '#6b7280', light: { stroke: '#6b7280', fill: '#f5f6f7', label: '#374151' }, dark: { stroke: '#9ca3af', fill: '#1f2125', label: '#d1d5db' } },
+  slate: { accent: '#64748b', light: { stroke: '#64748b', fill: '#f4f6f9', label: '#334155' }, dark: { stroke: '#94a3b8', fill: '#1c2129', label: '#cbd5e1' } },
+  black: { accent: '#18181b', light: { stroke: '#18181b', fill: '#f2f2f3', label: '#18181b' }, dark: { stroke: '#e4e4e7', fill: '#0a0a0b', label: '#f4f4f5' } },
+  white: { accent: '#d4d4d8', light: { stroke: '#d4d4d8', fill: '#ffffff', label: '#3f3f46' }, dark: { stroke: '#52525b', fill: '#27272a', label: '#e4e4e7' } },
 };
+
+/** A palette color in a light or dark diagram, or undefined for anything that isn't a palette name. */
+export function paletteColor(v: string | undefined, dark: boolean): PaletteColor | undefined {
+  const p = paletteEntry(v);
+  return p && (dark ? p.dark : p.light);
+}
+
+/** A hex color with an alpha (0..1) as #rrggbbaa; other colors are returned as they are. */
+export function withAlpha(hex: string, alpha: number): string {
+  const h = expandHex(hex);
+  if (!/^#[0-9a-f]{6}$/i.test(h)) return hex;
+  return h + Math.round(Math.max(0, Math.min(1, alpha)) * 255).toString(16).padStart(2, '0');
+}
 
 export const PALETTE_NAMES = Object.keys(PALETTE);
 
@@ -34,7 +58,7 @@ export function cssColor(v: string | undefined, fallback: string): string {
 }
 
 export function paletteEntry(v: string | undefined) {
-  return v ? PALETTE[v.toLowerCase()] : undefined;
+  return v && Object.prototype.hasOwnProperty.call(PALETTE, v.toLowerCase()) ? PALETTE[v.toLowerCase()] : undefined;
 }
 
 /** Mix a hex color with white (amount 0..1 of white). */
