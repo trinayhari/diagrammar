@@ -123,6 +123,24 @@ describe('searchIcons ranking', () => {
     expect(top('k8s service')).toEqual(['k8s:svc']);
     expect(top('kubernetes secret')).toEqual(['k8s:secret']);
     expect(top('azure postgres')).toEqual(['azure:database-postgresql-server']);
+    // The vendor's service for a brand (its keywords), before the brand's logo and other vendors' icons.
+    expect(top('aws postgres')).toEqual(['aws:rds']);
+    expect(top('gcp postgres', 2).sort()).toEqual(['gcp:alloydb', 'gcp:cloud-sql']);
+    expect(top('aws redis')).toEqual(['aws:elasticache']);
+    // Boundaries: the vendor's group icon of that name.
+    expect(top('aws cloud')).toEqual(['aws:group-cloud']);
+    expect(top('aws region')).toEqual(['aws:group-region']);
+    expect(top('aws storage', 6)).not.toContain('gcp:cloud-storage');
+  });
+
+  it('prefers an official icon named exactly as asked over a logo with a vendor prefix', () => {
+    expect(top('cloud functions')).toEqual(['gcp:cloud-functions']); // not logos:google-cloud-functions
+  });
+
+  it("doesn't read a concept as another vendor's product", () => {
+    expect(top('internet', 6)).not.toContain('logos:google-cloud'); // synonym cloud ≠ Google Cloud
+    expect(top('internet', 2)).toEqual(expect.arrayContaining(['lucide:globe']));
+    expect(top('cloud')).toEqual(['lucide:cloud']);
   });
 
   it("doesn't let an official alias steal a brand's or a concept's name", () => {

@@ -428,13 +428,24 @@ export class IconRegistry {
         // Synonyms stand for generic concepts ("browser" → globe): they don't pull in an official icon of that name.
         const w = synonym && e.set.official && e.bonus > 0 && this.genericWords().has(v) ? w0 - e.bonus : w0;
         let s = scoreName(e.name, e.compact, v);
+        // A synonym names a concept ("internet" → cloud), not a product: another vendor's "<vendor>-cloud" logo
+        // (logos:google-cloud) isn't what it means.
+        // Nor does a generic word ("cloud"): it's lucide:cloud, not logos:google-cloud.
+        if ((synonym || (v !== 'lambda' && this.genericWords().has(v))) && (s === 101 || s === 99) && e.name !== v) s = 75;
         if (e.titleKey && e.titleKey === v) s = Math.max(s, 96);
-        if (s < 62 && e.keywords?.includes(v)) s = 62;
+        // "aws cloud", "aws region": the vendor's boundary (group) icon of that name.
+        if (e.set.official && e.name === `group-${v}`) s = Math.max(s, context ? 92 : 80);
+        // With a vendor named ("aws postgres"), its icons' keywords (RDS: postgres) count almost as names.
+        if (e.keywords?.includes(v)) s = Math.max(s, context && e.set.prefix === context ? 80 : 62);
         if (s > 0 && s + w > best) best = s + w;
       }
       if (best <= 0) continue;
       let score = best + e.bonus - Math.min(8, e.show.length * 0.12);
-      if (context) score += e.set.prefix === context ? 12 : e.set.official ? -6 : 0;
+      // The query is exactly an official icon's name ("cloud functions" → gcp:cloud-functions): it beats a brand
+      // logo that only matches with a vendor prefix (logos:google-cloud-functions).
+      if (best >= 100 && e.set.official && e.bonus > 0 && (!context || e.set.prefix === context)) score += 3;
+      // A vendor word asks for that vendor's icon: its set first, then logos, then the other vendors' sets.
+      if (context) score += e.set.prefix === context ? 12 : e.set.official ? -12 : -8;
       if (VARIANT_RE.test(e.name) && !q.includes(e.name.split('-').pop()!)) score -= 3;
       scored.push({ e, score, match: best });
     }
