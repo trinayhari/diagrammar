@@ -119,8 +119,9 @@ route, so the editor should encode names with `encodeURIComponent`.
 | `GET /api/icons/search?q=&limit=` | | `{ icons: [{ name, set, title? }] }`, `name` being the full `prefix:name` (`aws:lambda`), `set` its prefix, `title` what an official icon shows (`AWS Lambda`); an official alias is listed once, as its icon |
 | `GET /api/icons/sets` | | `{ sets: [{ prefix, name, total, license, description, version?, official? }] }` |
 | `GET /api/icons/:prefix/:name` | | `{ body, width, height, dark? }` (cached, immutable), `dark` being the icon's variant for dark backgrounds where the set has one (`aws:user` → `aws:user-dark`'s `{ body, width, height }`); 404 with `suggestions` |
-| `GET /api/events` | | Server-Sent Events: `change` `{ name, version, author }`, `delete` `{ name }`, `rename` `{ from, to }` |
-| `GET /api/info` | | `{ app: "diagrammar", version, dir, mcpUrl, editorUrl, launch: { command, args } }`; `launch` starts this same Diagrammar (`npx -y diagrammar`, or `node <checkout>/packages/cli/dist/cli.js` from a source checkout), for agent configs |
+| `GET /api/events` | | Server-Sent Events: `change` `{ name, version, author }`, `delete` `{ name }`, `rename` `{ from, to }`, `agent` `{ agents }` (agent presence, as in `/api/info`) |
+| `GET /api/info` | | `{ app: "diagrammar", version, dir, mcpUrl, editorUrl, launch: { command, args }, agents }`; `launch` starts this same Diagrammar (`npx -y diagrammar`, or `node <checkout>/packages/cli/dist/cli.js` from a source checkout), for agent configs. `agents` lists the MCP clients seen in the last 30 minutes, most recent first: `{ client, transport, connectedAt, lastSeenAt, toolCalls, lastTool?: { name, diagram?, at } }` (`client` is the name the client gave at MCP `initialize`; stateless HTTP calls are credited to the client that initialized last) |
+| `POST /api/agent-activity` | `{ client, tool?, args? }` | `{ agents }`; how a `diagrammar mcp` process that reuses this editor reports its agent's calls (presence only, in memory) |
 | `POST /mcp` | | MCP Streamable HTTP endpoint (stateless: no session id) |
 
 `author` is `"user"`, `"agent"` or `"external"` (a change seen on disk; when another Diagrammar process
