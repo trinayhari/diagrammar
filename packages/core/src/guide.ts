@@ -15,7 +15,7 @@ spacing 1.2            # 1 = default; larger spreads nodes out
 \`\`\`
 id                                   # label defaults to the id
 id: Label text                       # label after a colon
-api: API Gateway [icon: logos:aws-api-gateway]
+api: API Gateway [icon: aws:api-gateway]
 db: "Orders DB [primary]" [shape: cylinder, color: green]
 \`\`\`
 - Ids: letters, digits, \`_\`, \`-\`, \`.\`; start with a letter or \`_\` (e.g. \`order_db\`, \`api-gw\`).
@@ -26,11 +26,21 @@ db: "Orders DB [primary]" [shape: cylinder, color: green]
 | key | values |
 |---|---|
 | shape | rounded (default), rect, circle, ellipse, diamond, cylinder (database), person, cloud, hexagon, document, queue, note, parallelogram, stadium, text, icon |
-| icon | an Iconify name such as \`logos:aws-lambda\`, \`logos:postgresql\`, \`lucide:user\` (find names with search_icons). With no shape, the node is drawn as a large icon with the label below. With a shape, the icon sits beside the label. |
+| icon | an icon name such as \`aws:lambda\`, \`azure:functions\`, \`gcp:bigquery\`, \`k8s:pod\`, \`logos:postgresql\`, \`lucide:user\` (find names with search_icons). With no shape, the node is drawn as a large icon with the label below. With a shape, the icon sits beside the label. |
 | color | blue, sky, cyan, teal, green, lime, yellow, amber, orange, red, pink, purple, indigo, gray, slate, black, white, or #hex |
 | fill, stroke, text | colors for the fill, border and label |
 | width, height | size in pixels |
 | note | tooltip text; link: a URL |
+
+### Icons
+- \`aws:\`, \`azure:\`, \`gcp:\`, \`k8s:\` are the vendors' official architecture icons: \`aws:lambda\`, \`aws:api-gateway\`, \`aws:s3\`,
+  \`aws:dynamodb\`; \`azure:functions\`, \`azure:app-service\`, \`azure:cosmos-db\`; \`gcp:cloud-run\`, \`gcp:bigquery\`, \`gcp:gke\`;
+  \`k8s:pod\`, \`k8s:deploy\`, \`k8s:svc\`, \`k8s:ing\`. Use them for cloud services; AWS's are colored tiles already, so leave
+  the node's shape out. AWS resources are \`aws:<service>-<resource>\` (\`aws:s3-bucket\`, \`aws:vpc-nat-gateway\`). A Google
+  Cloud product without an icon of its own (\`gcp:pub-sub\`) draws its category's icon, as Google's own diagrams do.
+- \`logos:\` (product logos: \`logos:postgresql\`, \`logos:redis\`, \`logos:kafka-icon\`), \`devicon:\` (languages and
+  frameworks), \`simple-icons:\` (monochrome brands), \`lucide:\` and \`mdi:\` (generic: \`lucide:user\`, \`lucide:database\`)
+  cover everything else. \`logos:aws-*\` names still work and draw the official AWS icons.
 
 ## Edges
 \`\`\`
@@ -57,7 +67,10 @@ group vpc "AWS VPC" [color: orange] {
   lb: Load balancer
 }
 \`\`\`
-Groups nest. \`}\` closes a group on its own line.
+Groups nest. \`}\` closes a group on its own line. Group attributes: color, fill, stroke, and icon, drawn at the
+left of the group's title, for boundaries in a vendor's style: \`group vpc "VPC 10.0.0.0/16" [icon: aws:group-vpc] {\`
+(also \`aws:group-cloud\`, \`aws:group-region\`, \`aws:group-account\`, \`aws:group-public-subnet\`,
+\`aws:group-private-subnet\`, \`k8s:ns\`, \`azure:resource-group\`).
 
 ## Layout
 Layout is automatic. When someone drags a node in the editor, its position is pinned in a
@@ -109,21 +122,68 @@ worker -> db
 `,
   },
   'aws-serverless': {
-    description: 'AWS serverless API using official logos as icons',
+    description: 'AWS serverless API drawn with the official AWS architecture icons and group icons',
     source: `title "Serverless API on AWS"
 direction right
 
 client: Mobile app [icon: lucide:smartphone]
-group aws "AWS" [color: orange] {
-  apigw: API Gateway [icon: logos:aws-api-gateway]
-  fn: Lambda [icon: logos:aws-lambda]
-  table: DynamoDB [icon: logos:aws-dynamodb]
-  bucket: S3 uploads [icon: logos:aws-s3]
+group aws "AWS Cloud" [icon: aws:group-cloud-logo] {
+  group region "us-east-1" [icon: aws:group-region] {
+    apigw: API Gateway [icon: aws:api-gateway]
+    fn: Lambda [icon: aws:lambda]
+    table: DynamoDB [icon: aws:dynamodb]
+    bucket: S3 uploads [icon: aws:s3]
+  }
 }
 client -> apigw: HTTPS
 apigw -> fn
 fn -> table
 fn -> bucket: presigned URL
+`,
+  },
+  'azure-web-app': {
+    description: 'Azure web app with Functions, Cosmos DB and Key Vault, using the official Azure icons',
+    source: `title "Web app on Azure"
+direction right
+
+users: Users [shape: person]
+group rg "Resource group: shop-prod" [icon: azure:resource-group] {
+  fd: Front Door [icon: azure:front-door]
+  web: App Service [icon: azure:app-service]
+  fn: Functions [icon: azure:functions]
+  db: Cosmos DB [icon: azure:cosmos-db]
+  bus: Service Bus [icon: azure:service-bus]
+  kv: Key Vault [icon: azure:key-vault]
+}
+users -> fd: HTTPS
+fd -> web
+web -> db
+web ..> bus: orders
+bus -> fn
+fn -> db
+web ..> kv: secrets
+`,
+  },
+  'gcp-data-pipeline': {
+    description: 'Google Cloud event pipeline into BigQuery, using the official Google Cloud icons',
+    source: `title "Event pipeline on Google Cloud"
+direction right
+
+app: Mobile app [icon: lucide:smartphone]
+group project "Project: analytics" [color: blue] {
+  run: Ingest API [icon: gcp:cloud-run]
+  topic: Events topic [icon: gcp:pub-sub]
+  flow: Dataflow job [icon: gcp:dataflow]
+  lake: Raw events [icon: gcp:cloud-storage]
+  bq: BigQuery [icon: gcp:bigquery]
+  bi: Looker [icon: gcp:looker]
+}
+app -> run: HTTPS
+run -> topic
+topic -> flow
+flow -> lake
+flow -> bq
+bq -> bi
 `,
   },
   flowchart: {
@@ -146,23 +206,25 @@ deploy -> done
 `,
   },
   kubernetes: {
-    description: 'Kubernetes deployment with ingress, services and a stateful database',
+    description: 'Kubernetes app (ingress, service, deployment, StatefulSet) drawn with the Kubernetes community icons',
     source: `title "Kubernetes app"
 direction right
 
 users: Users [shape: person]
 group cluster "Kubernetes cluster" [color: blue] {
-  ingress: Ingress [icon: logos:nginx]
-  group ns "namespace: shop" {
-    svc: Service
-    pod1: Pod 1 [icon: logos:kubernetes]
-    pod2: Pod 2 [icon: logos:kubernetes]
-    pg: Postgres StatefulSet [shape: cylinder]
+  group ns "namespace: shop" [icon: k8s:ns] {
+    ingress: Ingress [icon: k8s:ing]
+    svc: web Service [icon: k8s:svc]
+    deploy: web Deployment [icon: k8s:deploy]
+    cfg: ConfigMap [icon: k8s:cm]
+    pg: postgres StatefulSet [icon: k8s:sts]
+    pvc: Volume claim [icon: k8s:pvc]
   }
 }
-users -> ingress -> svc
-svc -> pod1 & pod2
-pod1 & pod2 -> pg
+users -> ingress -> svc -> deploy
+deploy ..> cfg
+deploy -> pg
+pg -> pvc
 `,
   },
   'event-driven': {

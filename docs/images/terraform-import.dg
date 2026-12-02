@@ -3,16 +3,16 @@ direction right
 # Imported from Terraform (1 file, 10 resources; providers: AWS). Ids are Terraform addresses.
 
 group provider.aws "AWS us-east-1" {
-  aws_s3_bucket.data: "data\nS3 bucket" [icon: logos:aws-s3]
-  aws_lambda_function.processor: "processor\nLambda function" [icon: logos:aws-lambda]
-  aws_iam_role.lambda: "lambda\nIAM role" [icon: logos:aws-iam, shape: rounded, color: slate]
-  group aws_vpc.main "VPC main-vpc (10.0.0.0/16)" [color: orange] {
+  aws_s3_bucket.data: "data\nS3 bucket" [icon: aws:s3]
+  aws_lambda_function.processor: "processor\nLambda function" [icon: aws:lambda]
+  aws_iam_role.lambda: "lambda\nIAM role" [icon: aws:iam, shape: rounded, color: slate]
+  group aws_vpc.main "VPC main-vpc (10.0.0.0/16)" [color: orange, icon: aws:group-vpc] {
     aws_security_group.web: "web\nsecurity group" [shape: rounded, color: red]
     aws_security_group.db: "db\nsecurity group" [shape: rounded, color: red]
     module.vpc_endpoints: "module.vpc_endpoints\n./modules/vpc-endpoints" [icon: logos:terraform-icon, shape: rounded, color: purple]
-    group aws_subnet.public "Subnet public-subnet (10.0.1.0/24)" [color: green] {
-      aws_instance.web: "web-server\nEC2 instance" [icon: logos:aws-ec2]
-      aws_db_instance.main: RDS instance [icon: logos:aws-rds]
+    group aws_subnet.public "Subnet public-subnet (10.0.1.0/24)" [color: green, icon: aws:group-public-subnet] {
+      aws_instance.web: "web-server\nEC2 instance" [icon: aws:ec2]
+      aws_db_instance.main: RDS instance [icon: aws:rds]
     }
   }
 }

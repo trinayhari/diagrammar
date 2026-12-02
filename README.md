@@ -143,9 +143,9 @@ direction right
 
 user: Shopper [shape: person]
 # groups are boundaries: accounts, VPCs, clusters, teams; they nest
-group aws "AWS" [color: orange] {
-  api: API Gateway [icon: logos:aws-api-gateway]
-  fn: Checkout [icon: logos:aws-lambda]
+group aws "AWS Cloud" [icon: aws:group-cloud-logo] {
+  api: API Gateway [icon: aws:api-gateway]
+  fn: Checkout [icon: aws:lambda]
   db: Orders [shape: cylinder, color: green]
 }
 stripe: Stripe [icon: logos:stripe]
@@ -164,8 +164,18 @@ fn -> audit & metrics
 
 Shapes: `rounded`, `rect`, `circle`, `diamond`, `cylinder`, `person`, `cloud`, `hexagon`, `document`, `queue`,
 `note`, `stadium`, … Colors: a palette name or `#hex`. Themes: `theme dark`, `mono`, `sketch` (with none, the
-editor follows light/dark mode and exports are light). Icons come from the Iconify `logos`, `lucide`,
-`simple-icons` and `mdi` sets. The full reference, the same one agents read, is [docs/SYNTAX.md](docs/SYNTAX.md).
+editor follows light/dark mode and exports are light). The full reference, the same one agents read, is
+[docs/SYNTAX.md](docs/SYNTAX.md).
+
+Icons: the vendors' own, current architecture icons, bundled so they work offline —
+[AWS Architecture Icons](https://aws.amazon.com/architecture/icons/) (July 2026 package: `aws:lambda`,
+`aws:s3`, resources such as `aws:s3-bucket`, and group icons such as `aws:group-vpc` for boundaries),
+[Azure architecture icons](https://learn.microsoft.com/azure/architecture/icons/) (V25: `azure:functions`,
+`azure:cosmos-db`), [Google Cloud icons](https://cloud.google.com/icons) (2025 system: `gcp:cloud-run`,
+`gcp:bigquery`) and the [Kubernetes icons](https://github.com/kubernetes/community/tree/master/icons)
+(`k8s:pod`, `k8s:deploy`) — plus Iconify's `logos`, `devicon`, `simple-icons`, `lucide` and `mdi` for everything
+else. `logos:aws-*` names from older diagrams draw the current AWS icons. Versions and terms:
+[packages/icons](packages/icons/README.md).
 
 ## Import and export
 
@@ -203,11 +213,11 @@ Server) is a good MCP server for one-shot cloud diagrams, built on the Python
 | IaC input | Terraform, Kubernetes, Helm, Compose straight to a diagram | Terraform, Kubernetes and Helm parsed to structured data the model turns into code; Helm has a fallback without the `helm` binary |
 | Other inputs | Mermaid, Graphviz DOT, draw.io | – |
 | Outputs | SVG, PNG, draw.io, Mermaid, Excalidraw | PNG, draw.io |
-| Icons | Iconify sets: ~65 AWS service logos, thousands of product/brand logos and generic icons; thinner for GCP and Azure services | The `diagrams` package's 2000+ official AWS, GCP, Azure, Kubernetes and on-prem icons |
+| Icons | The current official AWS (850+ incl. resources and group icons), Azure (600+), Google Cloud and Kubernetes icon sets, plus thousands of product/brand logos and generic icons | The `diagrams` package's 2000+ AWS, GCP, Azure, Kubernetes and on-prem icons |
 | Diagram kinds | Architecture, infrastructure, flowcharts, data flows | Infrastructure, plus what the `diagrams` package can draw |
 | License | MIT | Apache-2.0 |
 
-Pick diagram-mcp-server when you need the official icon set of every GCP or Azure service in a picture you won't
+Pick diagram-mcp-server when you need on-prem and SaaS icon sets Diagrammar doesn't have, in a picture you won't
 edit again. Pick Diagrammar when the diagram should live in the repo, keep being edited by people and agents,
 or start from your existing Terraform, Kubernetes or other diagrams.
 
@@ -246,5 +256,7 @@ variables still work; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#names-from
 ## License
 
 [MIT](LICENSE) © Trinayaan Hariharan. The bundled Inter fonts are under the SIL Open Font License 1.1
-([packages/cli/fonts/OFL.txt](packages/cli/fonts/OFL.txt)); icons come from their Iconify sets under their own
-licenses.
+([packages/cli/fonts/OFL.txt](packages/cli/fonts/OFL.txt)). The AWS, Azure and Google Cloud icons are their
+vendors', redistributed for drawing architecture diagrams under the vendors' terms, and the Kubernetes icons are
+Apache-2.0 (see [packages/icons/NOTICE](packages/icons/NOTICE)); the other icons come from their Iconify sets under
+their own licenses.

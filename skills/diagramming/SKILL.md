@@ -13,7 +13,7 @@ drag, rename and restyle what you made. Write diagrams so a person can keep edit
 | Tool | Use it to |
 |---|---|
 | `diagram_syntax` | Read the language (do this once per session before your first diagram). `example: "aws-serverless"` returns a full example. |
-| `search_icons` | Find icon names (`logos:aws-lambda`, `logos:postgresql`, `lucide:user`). Never guess icon names. |
+| `search_icons` | Find icon names: the official cloud icons (`aws:lambda`, `azure:functions`, `gcp:bigquery`, `k8s:pod`), product logos (`logos:postgresql`) and generic icons (`lucide:user`). Never guess icon names. |
 | `create_diagram` | Make a new diagram. Returns diagnostics, a summary, the editor link and a PNG to check. |
 | `import_diagram` | Start from what exists: Terraform, Kubernetes manifests, Helm charts, Docker Compose, Mermaid, DOT or draw.io (`source` text or a `path` to a file or folder). Saves and renders it like `create_diagram`, with notes on what was approximated. |
 | `edit_diagram` | Change an existing diagram with operations (`add_node`, `update_node`, `add_edge`, `remove_node`, `add_group`, …). **Prefer this for changes**: it keeps the human's layout, comments and formatting. |
@@ -54,9 +54,9 @@ title "Checkout"
 direction right
 
 user: Shopper [shape: person]
-group aws "AWS" [color: orange] {
-  api: API Gateway [icon: logos:aws-api-gateway]
-  fn: Checkout Lambda [icon: logos:aws-lambda]
+group aws "AWS Cloud" [icon: aws:group-cloud-logo] {
+  api: API Gateway [icon: aws:api-gateway]
+  fn: Checkout Lambda [icon: aws:lambda]
   db: Orders [shape: cylinder]
 }
 stripe: Stripe [icon: logos:stripe]
@@ -68,7 +68,11 @@ fn ..> stripe: charge (async)
 ```
 - Declare nodes first (inside their groups), edges after. Ids are short and stable (`order_db`); labels
   are 1–4 words. Put protocol/verbs on edge labels, not in node names.
-- Groups for real boundaries (cloud account, VPC, cluster, team, trust zone). Nest at most 2–3 deep.
+- Groups for real boundaries (cloud account, VPC, cluster, team, trust zone). Nest at most 2–3 deep. Give cloud
+  boundaries their vendor's group icon: `[icon: aws:group-cloud-logo]`, `aws:group-region`, `aws:group-vpc`,
+  `aws:group-public-subnet`, `aws:group-private-subnet`, `k8s:ns`, `azure:resource-group`.
+- For cloud services use the official icons on icon nodes (no shape): `aws:*`, `azure:*`, `gcp:*`, `k8s:*`. Prefer
+  them over `logos:aws-*` or brand logos for AWS, Azure, Google Cloud and Kubernetes services.
 - Shapes carry meaning: `cylinder` datastores, `queue` queues/streams, `person` actors, `diamond`
   decisions, `document` files/reports, `cloud` external networks.
 - Colors carry meaning too (e.g. green = data, purple = async/messaging, red = external/risky); use few.

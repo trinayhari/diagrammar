@@ -4,7 +4,7 @@ import { execSync } from 'node:child_process';
 
 if (!/\bpnpm\//.test(process.env.npm_config_user_agent ?? '')) {
   console.error(
-    'diagrammar: pack and publish with pnpm (pnpm publish), which turns "@diagrammar/core": "workspace:*" into its version. Publish @diagrammar/core first.',
+    'diagrammar: pack and publish with pnpm (pnpm publish), which turns "@diagrammar/core": "workspace:*" (and @diagrammar/icons) into their versions. Publish @diagrammar/core and @diagrammar/icons first.',
   );
   process.exit(1);
 }

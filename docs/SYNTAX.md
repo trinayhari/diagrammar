@@ -15,7 +15,7 @@ spacing 1.2            # 1 = default; larger spreads nodes out
 ```
 id                                   # label defaults to the id
 id: Label text                       # label after a colon
-api: API Gateway [icon: logos:aws-api-gateway]
+api: API Gateway [icon: aws:api-gateway]
 db: "Orders DB [primary]" [shape: cylinder, color: green]
 ```
 - Ids: letters, digits, `_`, `-`, `.`; start with a letter or `_` (e.g. `order_db`, `api-gw`).
@@ -26,11 +26,21 @@ db: "Orders DB [primary]" [shape: cylinder, color: green]
 | key | values |
 |---|---|
 | shape | rounded (default), rect, circle, ellipse, diamond, cylinder (database), person, cloud, hexagon, document, queue, note, parallelogram, stadium, text, icon |
-| icon | an Iconify name such as `logos:aws-lambda`, `logos:postgresql`, `lucide:user` (find names with search_icons). With no shape, the node is drawn as a large icon with the label below. With a shape, the icon sits beside the label. |
+| icon | an icon name such as `aws:lambda`, `azure:functions`, `gcp:bigquery`, `k8s:pod`, `logos:postgresql`, `lucide:user` (find names with search_icons). With no shape, the node is drawn as a large icon with the label below. With a shape, the icon sits beside the label. |
 | color | blue, sky, cyan, teal, green, lime, yellow, amber, orange, red, pink, purple, indigo, gray, slate, black, white, or #hex |
 | fill, stroke, text | colors for the fill, border and label |
 | width, height | size in pixels |
 | note | tooltip text; link: a URL |
+
+### Icons
+- `aws:`, `azure:`, `gcp:`, `k8s:` are the vendors' official architecture icons: `aws:lambda`, `aws:api-gateway`, `aws:s3`,
+  `aws:dynamodb`; `azure:functions`, `azure:app-service`, `azure:cosmos-db`; `gcp:cloud-run`, `gcp:bigquery`, `gcp:gke`;
+  `k8s:pod`, `k8s:deploy`, `k8s:svc`, `k8s:ing`. Use them for cloud services; AWS's are colored tiles already, so leave
+  the node's shape out. AWS resources are `aws:<service>-<resource>` (`aws:s3-bucket`, `aws:vpc-nat-gateway`). A Google
+  Cloud product without an icon of its own (`gcp:pub-sub`) draws its category's icon, as Google's own diagrams do.
+- `logos:` (product logos: `logos:postgresql`, `logos:redis`, `logos:kafka-icon`), `devicon:` (languages and
+  frameworks), `simple-icons:` (monochrome brands), `lucide:` and `mdi:` (generic: `lucide:user`, `lucide:database`)
+  cover everything else. `logos:aws-*` names still work and draw the official AWS icons.
 
 ## Edges
 ```
@@ -57,7 +67,10 @@ group vpc "AWS VPC" [color: orange] {
   lb: Load balancer
 }
 ```
-Groups nest. `}` closes a group on its own line.
+Groups nest. `}` closes a group on its own line. Group attributes: color, fill, stroke, and icon, drawn at the
+left of the group's title, for boundaries in a vendor's style: `group vpc "VPC 10.0.0.0/16" [icon: aws:group-vpc] {`
+(also `aws:group-cloud`, `aws:group-region`, `aws:group-account`, `aws:group-public-subnet`,
+`aws:group-private-subnet`, `k8s:ns`, `azure:resource-group`).
 
 ## Layout
 Layout is automatic. When someone drags a node in the editor, its position is pinned in a
