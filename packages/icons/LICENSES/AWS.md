@@ -13,9 +13,10 @@ AWS's terms, as published on that page:
 > You can build diagrams with preexisting libraries on third-party tools. Check that you're using up-to-date icons,
 > because some libraries may contain legacy icon sets.
 
-The package itself carries no license file. AWS publishes no separate redistribution license: the icons are made
-available for creating architecture diagrams, and AWS lists third-party diagramming tools (draw.io, Cloudcraft,
-Lucid, Figma, …) that ship them in their libraries. Diagrammar ships them on the same footing, for drawing
-architecture diagrams, unmodified except for SVG optimization (no visual change). AWS, the AWS logo and the service
+The package itself carries no license file, and AWS publishes no redistribution license: the icons are made
+available for creating architecture diagrams. So the `diagrammar` npm package does not include them. The first time
+a diagram uses an `aws:` icon (or on `diagrammar icons install`), the CLI downloads the asset package above from
+AWS's own address, checks its SHA-256, and converts it on the user's machine (SVG optimization only, no visual
+change); the user then uses the icons under these terms, for drawing architecture diagrams. AWS, the AWS logo and the service
 names and icons are trademarks of Amazon.com, Inc. or its affiliates; use them per the AWS Trademark Guidelines
 (https://aws.amazon.com/trademark-guidelines/) and the AWS Site Terms (https://aws.amazon.com/terms/).

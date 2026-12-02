@@ -8,8 +8,8 @@ drag, and an MCP server so your AI agent edits the same diagrams with you. Node 
 Source, docs and screenshots: [github.com/trinayhari/diagrammar](https://github.com/trinayhari/diagrammar).
 
 ```bash
+npx diagrammar serve --open         # editor + HTTP API on http://127.0.0.1:5178 (MCP at /mcp), diagrams in ./diagrams
 npx diagrammar init                 # creates ./diagrams/example.dg and prints MCP config snippets
-npx diagrammar serve --open         # editor + HTTP API on http://127.0.0.1:5178 (MCP at /mcp)
 npx diagrammar render diagrams/example.dg -o example.svg
 npx diagrammar check diagrams       # exit 1 on errors; file:line:col diagnostics
 
@@ -18,7 +18,17 @@ npx diagrammar import terraform ./infra -o diagrams/infra.dg
 npx diagrammar import helm ./charts/web -f values-prod.yaml --name k8s/web   # needs helm on PATH
 kubectl get deploy,svc,ing -o yaml | npx diagrammar import k8s - -o diagrams/cluster.dg
 npx diagrammar export diagrams/infra.dg -o infra.excalidraw                   # .svg .png .drawio .mmd .excalidraw
+npx diagrammar icons install        # fetch the AWS and Google Cloud icons now (otherwise on first use)
 ```
+
+Or `npm install -g diagrammar` for a `diagrammar` command. Node 20 or newer.
+
+> **First run: AWS and Google Cloud icons are downloaded.** Their terms let you use the icons in diagrams but don't
+> allow redistributing them, so this package doesn't contain them. The first diagram that uses an `aws:` or `gcp:`
+> icon downloads the vendor's own release (~13 MB from AWS, ~1 MB from Google), checks it against a pinned SHA-256,
+> converts it and caches it in `~/.cache/diagrammar/icons`; it takes a few seconds. Until then (and offline) those
+> icons draw as placeholder tiles with their names, and the CLI, MCP tools and editor say how to get them. Details:
+> [Icons](#icons).
 
 ## Connect an agent
 
@@ -109,22 +119,48 @@ aren't set.
 
 ## Icons
 
-The vendors' official architecture icons, bundled through `@diagrammar/icons` and read lazily per set: `aws`
-(AWS Architecture Icons, July 2026 package: services, resources, `aws:group-*` boundary icons), `azure` (Azure
-architecture icons V25), `gcp` (Google Cloud core product and category icons) and `k8s` (Kubernetes community
-icons). Search ranks them first for cloud services (`"lambda"` → `aws:lambda`, `"cosmos"` → `azure:cosmos-db`,
-`"k8s deployment"` → `k8s:deploy`). Everything else comes from [Iconify](https://iconify.design) sets: `logos`
-(full-color product logos), `devicon` (languages and frameworks), `simple-icons` (monochrome brand logos),
-`lucide` (generic line icons) and `mdi`. `logos:aws-*` names draw the official AWS icons. Versions and licenses:
+The vendors' official architecture icons, read lazily per set: `aws` (AWS Architecture Icons, July 2026 package:
+services, resources, `aws:group-*` boundary icons), `azure` (Azure architecture icons V25), `gcp` (Google Cloud
+core product and category icons) and `k8s` (Kubernetes community icons). Search ranks them first for cloud services
+(`"lambda"` → `aws:lambda`, `"cosmos"` → `azure:cosmos-db`, `"k8s deployment"` → `k8s:deploy`). Everything else
+comes from [Iconify](https://iconify.design) sets: `logos` (full-color product logos), `devicon` (languages and
+frameworks), `simple-icons` (monochrome brand logos), `lucide` (generic line icons) and `mdi`. `logos:aws-*` names
+draw the official AWS icons (the older logos until those are downloaded). Versions and licenses:
 [packages/icons](https://github.com/trinayhari/diagrammar/tree/main/packages/icons).
+
+Azure's and the Kubernetes icons ship in this package. AWS's and Google's are downloaded from the vendors the first
+time a diagram uses one (search and "did you mean" work before that: only the names ship):
+
+| | |
+|---|---|
+| `diagrammar icons status` | Where each set comes from (bundled, downloaded, or not yet) and the cache folder |
+| `diagrammar icons install [aws\|gcp]` | Download now, e.g. while building a Docker image or before going offline (`--force` again) |
+| `diagrammar icons clear [aws\|gcp]` | Delete the downloaded sets |
+| `DIAGRAMMAR_ICON_CACHE` | Cache folder (default `$XDG_CACHE_HOME/diagrammar/icons`, else `~/.cache/diagrammar/icons`) |
+| `DIAGRAMMAR_ICONS_DIR` | A folder with `aws.json` / `gcp.json` (a cache copied from another machine) or the vendors' zips as downloaded from [aws.amazon.com/architecture/icons](https://aws.amazon.com/architecture/icons/) and [cloud.google.com/icons](https://cloud.google.com/icons), used instead of the network |
+| `DIAGRAMMAR_ICONS_DOWNLOAD=0` | Never download on first use (`icons install` still does) |
+
+The download is the vendor's file at a pinned address, checked against its SHA-256, and converted on your machine
+with the same code that builds the sets in the repository (same output, byte for byte). While it runs, `render` and
+`export` wait for it; MCP tools wait up to 20 seconds and otherwise answer with placeholders and a line such as
+*"AWS icons are downloading (first run, ~13 MB from aws.amazon.com)…"*; the editor's icons appear when it's done.
+Offline, the notice says to run `diagrammar icons install` or set `DIAGRAMMAR_ICONS_DIR`. Behind a proxy, set
+`NODE_USE_ENV_PROXY=1` (Node 22.21+ or 24+) so Node's `fetch` uses `HTTPS_PROXY`.
 
 ## Publishing
 
-`diagrammar` depends on `@diagrammar/core` and `@diagrammar/icons` (`workspace:*` in the monorepo), so publish
-those first, then this package, all with `pnpm publish`, which rewrites `workspace:*` to their versions. `prepack` builds
-from scratch (so `dist/cli.js` and the bundled editor are always included) and refuses `npm pack` /
-`npm publish`, which would ship the `workspace:*` range as is.
+Only this package is published: `@diagrammar/core` and the icon converter are bundled into `dist/` (tsup
+`noExternal`), so its dependencies are all on npm and nothing under `@diagrammar/` is published. `prepack` builds
+from scratch (core, the editor into `dist/web`, the icon sets it may ship into `dist/icons`) and writes the
+manifest npm publishes, without the monorepo's `workspace:*` devDependencies; `postpack` puts the monorepo's
+`package.json` back. So `npm pack` and `npm publish` work from this folder (pnpm installed for the build), and
+`test/pack.test.ts` packs the package and checks that no AWS or Google Cloud artwork is in it.
+
+Releases: push a `v*` tag matching `package.json`'s version (or run the Release workflow by hand), which builds,
+tests and runs `npm publish --provenance --access public` with the `NPM_TOKEN` secret.
 
 ## License
 
-MIT © Trinayaan Hariharan. Bundled Geist fonts: SIL Open Font License 1.1 (`fonts/OFL.txt`).
+MIT © Trinayaan Hariharan. Bundled Geist fonts: SIL Open Font License 1.1 (`fonts/OFL.txt`). Azure icons ©
+Microsoft (for architecture diagrams, per Microsoft's terms), Kubernetes icons Apache-2.0; AWS and Google Cloud
+icons are not included and are downloaded from the vendors under their terms. See `NOTICE`.

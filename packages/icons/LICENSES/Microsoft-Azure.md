@@ -18,5 +18,5 @@ and its do's and don'ts:
 > product icons to represent your product or service.
 
 The zip's FAQ adds that the full name of the service should appear near the icon. Diagrammar redistributes the
-icons only for that permitted use (drawing architecture diagrams), unmodified except for SVG optimization (no
-visual change). The zip also contains Microsoft's Terms of Use (Microsoft_Terms_of_Use.pdf), which apply.
+icons (in the `diagrammar` npm package) only for that permitted use (drawing architecture diagrams), unmodified
+except for SVG optimization (no visual change). The terms above were checked again on 2026-12-02, word for word. The zip also contains Microsoft's Terms of Use (Microsoft_Terms_of_Use.pdf), which apply.
