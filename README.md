@@ -17,14 +17,17 @@ Rendered with `diagrammar render` (sources in [docs/images](docs/images)).
 
 | | |
 |---|---|
-| ![Serverless photo sharing on AWS](docs/images/aws-photo-sharing.png) | ![A shop on Kubernetes](docs/images/k8s-shop.png) |
-| **AWS, serverless.** Nested groups, AWS icons, dashed async edges, fan-out (`api -> upload & feed`). | **Kubernetes.** Namespaces as groups, logo icons, labelled routes. |
-| ![Terraform import, dark theme](docs/images/terraform-import.png) | ![Flowchart, sketch theme](docs/images/flowchart-sketch.png) |
-| **Imported from Terraform**, `--theme dark`: VPC and subnet nesting, security groups, IAM, made by `diagrammar import terraform`. | **Flowchart**, `--theme sketch`: decisions, loops, edge labels, `direction down`. |
+| ![A three-tier web app on AWS](docs/images/aws-web-app.png) | ![A shop on Kubernetes](docs/images/k8s-shop.png) |
+| **AWS, three tiers.** `kind` boundaries (AWS Cloud › Region › VPC › public and private subnets), the official AWS icons, sublabels, labelled edges. | **Kubernetes.** A cluster and its namespaces (`kind: k8s-cluster`, `namespace`), the Kubernetes icons, kinds as sublabels. |
+| ![Refund decision flowchart](docs/images/refund-decision.png) | ![Terraform import, dark theme](docs/images/terraform-import.png) |
+| **Flowchart**, `direction down`: decisions, a note, coloured outcomes. | **Imported from Terraform**, `--theme dark`: VPC and subnet nesting, security groups, IAM, made by `diagrammar import terraform`. |
+| ![Serverless photo sharing on AWS](docs/images/aws-photo-sharing.png) | ![Flowchart, sketch theme](docs/images/flowchart-sketch.png) |
+| **AWS, serverless.** Nested groups, dashed async edges, fan-out (`api -> upload & feed`). | **Sketch theme**, `--theme sketch`: loops and edge labels. |
 
 <details>
 <summary>More screenshots: dark mode, connecting an agent</summary>
 
+![The AWS web app in the dark theme](docs/images/aws-web-app-dark.png)
 ![The editor in dark mode](docs/images/editor-dark.png)
 ![The Connect an agent dialog](docs/images/connect-agent.png)
 
@@ -189,7 +192,7 @@ else. `logos:aws-*` names from older diagrams draw the current AWS icons. Versio
 | Graphviz DOT (`.dot`, `.gv`) | ✓ | | Clusters, shapes, edge styles |
 | draw.io (`.drawio`) | ✓ | ✓ | Import keeps positions (also compressed files); export keeps groups as containers and embeds icons |
 | Excalidraw (`.excalidraw`) | | ✓ | Icons as images, groups as rectangles (or frames) |
-| SVG / PNG | | ✓ | PNGs use bundled Inter fonts, so they look the same on any machine |
+| SVG / PNG | | ✓ | PNGs use bundled Geist fonts, so they look the same on any machine |
 
 Imports and exports work from the CLI (`diagrammar import`, `diagrammar render`), MCP (`import_diagram`,
 `export_diagram`), the HTTP API (`POST /api/import`, `GET /api/diagrams/:name/export.svg`, …) and the editor
@@ -255,7 +258,7 @@ variables still work; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#names-from
 
 ## License
 
-[MIT](LICENSE) © Trinayaan Hariharan. The bundled Inter fonts are under the SIL Open Font License 1.1
+[MIT](LICENSE) © Trinayaan Hariharan. The bundled Geist fonts are under the SIL Open Font License 1.1
 ([packages/cli/fonts/OFL.txt](packages/cli/fonts/OFL.txt)). The AWS, Azure and Google Cloud icons are their
 vendors', redistributed for drawing architecture diagrams under the vendors' terms, and the Kubernetes icons are
 Apache-2.0 (see [packages/icons/NOTICE](packages/icons/NOTICE)); the other icons come from their Iconify sets under

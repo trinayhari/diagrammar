@@ -26,7 +26,8 @@ db: "Orders DB [primary]" [shape: cylinder, color: green]
 | key | values |
 |---|---|
 | shape | rounded (default), rect, circle, ellipse, diamond, cylinder (database), person, cloud, hexagon, document, queue, note, parallelogram, stadium, text, icon |
-| icon | an icon name such as `aws:lambda`, `azure:functions`, `gcp:bigquery`, `k8s:pod`, `logos:postgresql`, `lucide:user` (find names with search_icons). With no shape, the node is drawn as a large icon with the label below. With a shape, the icon sits beside the label. |
+| icon | an icon name such as `aws:lambda`, `azure:functions`, `gcp:bigquery`, `k8s:pod`, `logos:postgresql`, `lucide:user` (find names with search_icons). With no shape, the node is drawn as a 48 px icon tile with the label below. With a shape, a small icon sits beside the label. |
+| sublabel | a smaller second line under the label: a version, a count, a resource kind (`[sublabel: "ECS Fargate ×4"]`) |
 | color | blue, sky, cyan, teal, green, lime, yellow, amber, orange, red, pink, purple, indigo, gray, slate, black, white, or #hex |
 | fill, stroke, text | colors for the fill, border and label |
 | width, height | size in pixels |
@@ -36,7 +37,7 @@ db: "Orders DB [primary]" [shape: cylinder, color: green]
 - `aws:`, `azure:`, `gcp:`, `k8s:` are the vendors' official architecture icons: `aws:lambda`, `aws:api-gateway`, `aws:s3`,
   `aws:dynamodb`; `azure:functions`, `azure:app-service`, `azure:cosmos-db`; `gcp:cloud-run`, `gcp:bigquery`, `gcp:gke`;
   `k8s:pod`, `k8s:deploy`, `k8s:svc`, `k8s:ing`. Use them for cloud services; AWS's are colored tiles already, so leave
-  the node's shape out. AWS resources are `aws:<service>-<resource>` (`aws:s3-bucket`, `aws:vpc-nat-gateway`). A Google
+  the node's shape out (logos and `lucide:` glyphs are put on a tile of their own). AWS resources are `aws:<service>-<resource>` (`aws:s3-bucket`, `aws:vpc-nat-gateway`). A Google
   Cloud product without an icon of its own (`gcp:pub-sub`) draws its category's icon, as Google's own diagrams do.
 - `logos:` (product logos: `logos:postgresql`, `logos:redis`, `logos:kafka-icon`), `devicon:` (languages and
   frameworks), `simple-icons:` (monochrome brands), `lucide:` and `mdi:` (generic: `lucide:user`, `lucide:database`)
@@ -67,10 +68,37 @@ group vpc "AWS VPC" [color: orange] {
   lb: Load balancer
 }
 ```
-Groups nest. `}` closes a group on its own line. Group attributes: color, fill, stroke, and icon, drawn at the
-left of the group's title, for boundaries in a vendor's style: `group vpc "VPC 10.0.0.0/16" [icon: aws:group-vpc] {`
-(also `aws:group-cloud`, `aws:group-region`, `aws:group-account`, `aws:group-public-subnet`,
-`aws:group-private-subnet`, `k8s:ns`, `azure:resource-group`).
+Groups nest. `}` closes a group on its own line. Group attributes: kind, color, fill, stroke, and icon (drawn at
+the left of the group's title, e.g. `aws:group-account`).
+
+### Cloud boundaries: `kind`
+`kind` draws a group as the vendor's own boundary (its line, fill, corner icon and title color), the way AWS and
+Kubernetes diagrams are drawn. Nest them as the real thing nests:
+```
+group aws "AWS Cloud" [kind: aws-cloud] {
+  group region "us-east-1" [kind: region] {
+    group vpc "VPC 10.0.0.0/16" [kind: vpc] {
+      group app "Private subnet" [kind: private-subnet] {
+        fn: Checkout [icon: aws:lambda]
+      }
+    }
+  }
+}
+```
+| kind | draws |
+|---|---|
+| aws-cloud | AWS Cloud: solid dark line, AWS logo in the corner |
+| region | AWS Region: dashed teal line, Region icon |
+| az | Availability Zone: dashed teal line |
+| vpc | VPC: purple line, VPC icon; a CIDR at the end of the title is drawn in mono |
+| public-subnet, private-subnet | Subnets: green or teal line and fill, lock icon |
+| security-group | Security group: red line |
+| k8s-cluster | Kubernetes cluster: blue panel, Kubernetes logo |
+| namespace | Kubernetes namespace: dashed blue box with an "ns" chip |
+| azure-rg | Azure resource group: dashed grey box, blue cube |
+| gcp-project | Google Cloud project: grey panel |
+
+A kind brings its official icon; `icon` replaces it, and color, fill and stroke still override the kind's.
 
 ## Layout
 Layout is automatic. When someone drags a node in the editor, its position is pinned in a
@@ -85,6 +113,6 @@ layout {
 ## Tips for clean diagrams
 - 5–25 nodes per diagram reads best; split bigger systems into several diagrams.
 - Declare nodes first (grouped by tier), then edges; keep labels short (2–4 words).
-- Use groups for boundaries (VPC, cluster, team, region) and colors for meaning, not decoration.
+- Use groups for boundaries (VPC, cluster, team, region), with a `kind` for cloud ones, and colors for meaning, not decoration.
 - direction right for pipelines/request flows, down for hierarchies and org charts.
 - Use [shape: cylinder] for datastores, [shape: queue] for queues/streams, [shape: person] for actors, [shape: diamond] for decisions.

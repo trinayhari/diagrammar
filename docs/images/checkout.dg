@@ -3,7 +3,7 @@ direction right
 
 user: Shopper [shape: person]
 # groups are boundaries: accounts, VPCs, clusters, teams; they nest
-group aws "AWS Cloud" [icon: aws:group-cloud-logo] {
+group aws "AWS Cloud" [kind: aws-cloud] {
   api: API Gateway [icon: aws:api-gateway]
   fn: Checkout [icon: aws:lambda]
   db: Orders [shape: cylinder, color: green]
