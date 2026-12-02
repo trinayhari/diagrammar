@@ -20,6 +20,9 @@ export const OFFICIAL_ICON_SETS = [
     "total": 857,
     "aliases": 989,
     "bytes": 1251745,
+    "sha256": "c5abf5c4d6e1bc051c2e715c9849ee174948d446331f17e20d05752ba0aec511",
+    "redistributable": false,
+    "downloadBytes": 13988918,
     "file": "sets/aws.json",
     "meta": "sets/aws.meta.json"
   },
@@ -43,6 +46,9 @@ export const OFFICIAL_ICON_SETS = [
     "total": 627,
     "aliases": 1314,
     "bytes": 1341852,
+    "sha256": "1af662eef49af1bcca308f5814d648720cc3880e5801a3cbabc584d424e04b94",
+    "redistributable": true,
+    "downloadBytes": 1045239,
     "file": "sets/azure.json",
     "meta": "sets/azure.meta.json"
   },
@@ -66,6 +72,9 @@ export const OFFICIAL_ICON_SETS = [
     "total": 45,
     "aliases": 475,
     "bytes": 97015,
+    "sha256": "6d16220574e97e20834f98f584fdcfdb61679d5d3299a02ae76361e3dce32d70",
+    "redistributable": false,
+    "downloadBytes": 1114646,
     "file": "sets/gcp.json",
     "meta": "sets/gcp.meta.json"
   },
@@ -90,6 +99,8 @@ export const OFFICIAL_ICON_SETS = [
     "total": 76,
     "aliases": 76,
     "bytes": 189403,
+    "sha256": "eb6f70baa4d78592bc128d5f9d22624a9aad8db9c3a185534f2c817fd67ad058",
+    "redistributable": true,
     "file": "sets/k8s.json",
     "meta": "sets/k8s.meta.json"
   }
