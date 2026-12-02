@@ -87,9 +87,9 @@ export const OFFICIAL_ICON_SETS = [
       "svc",
       "ing"
     ],
-    "total": 41,
+    "total": 76,
     "aliases": 76,
-    "bytes": 97152,
+    "bytes": 189403,
     "file": "sets/k8s.json",
     "meta": "sets/k8s.meta.json"
   }

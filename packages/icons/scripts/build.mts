@@ -718,6 +718,15 @@ async function buildK8s(): Promise<SetBuilder> {
       .replace(/font-family="Sans"/g, 'font-family="Arial, Helvetica, sans-serif"');
     addIcon(set, ic.name, svg, { title: ic.title, category: ic.category, kind: ic.file.startsWith('resources') ? 'resource' : 'component', keywords: ic.aliases.length ? [ic.title.toLowerCase()] : undefined }, `icons/svg/${ic.file}.svg`);
     for (const a of ic.aliases) addAlias(set, a, ic.name);
+    // The upstream labeled variant, with the kind's short name drawn under the glyph (k8s:deploy-labeled).
+    if (ic.file.includes('/unlabeled/')) {
+      const file = ic.file.replace('/unlabeled/', '/labeled/');
+      const labeled = (await download(`${K8S.raw}/${K8S.commit}/icons/svg/${file}.svg`, `k8s-${K8S.commit.slice(0, 7)}-${file.replace(/\//g, '_')}.svg`))
+        .toString('utf8')
+        .replace(/font-family:Sans\b/g, 'font-family:Arial, Helvetica, sans-serif')
+        .replace(/font-family="Sans"/g, 'font-family="Arial, Helvetica, sans-serif"');
+      addIcon(set, `${ic.name}-labeled`, labeled, { title: `${ic.title} (labeled)`, category: ic.category, kind: ic.file.startsWith('resources') ? 'resource' : 'component' }, `icons/svg/${file}.svg`);
+    }
   }
   return set;
 }

@@ -7,9 +7,9 @@ The vendors' own, current architecture icons for Diagrammar, as [Iconify JSON](h
 | `aws` | AWS Architecture Icons — service tiles, resource icons, group (boundary) icons, category icons | Asset package **07312026** (Q3 2026, released July 31, 2026) from [aws.amazon.com/architecture/icons](https://aws.amazon.com/architecture/icons/) | 857 | 989 | 1.2 MB (410 KB) |
 | `azure` | Azure Architecture Icons | **V25** (`Azure_Public_Service_Icons_V25.zip`, the August 2025 update; page updated 2026-07-09) from [learn.microsoft.com/azure/architecture/icons](https://learn.microsoft.com/en-us/azure/architecture/icons/) | 627 | 1314 | 1.3 MB (320 KB) |
 | `gcp` | Google Cloud icons — 19 core product icons, 26 category icons, ~470 product names mapped to their category icon | The 2025 icon system (zips dated 2025-08-21; product guide updated May 2026) from [cloud.google.com/icons](https://cloud.google.com/icons) | 45 | 475 | 95 KB (27 KB) |
-| `k8s` | Kubernetes community icons — resources and components | kubernetes/community `icons/` at [`3fee69a`](https://github.com/kubernetes/community/tree/3fee69ad263e629006d328e6635eaa1f99fc6bd7/icons) (2026-12-01) | 41 | 76 | 95 KB (12 KB) |
+| `k8s` | Kubernetes community icons — resources and components | kubernetes/community `icons/` at [`3fee69a`](https://github.com/kubernetes/community/tree/3fee69ad263e629006d328e6635eaa1f99fc6bd7/icons) (2026-12-01) | 76 | 76 | 185 KB (22 KB) |
 
-About 2.7 MB in all (about 0.8 MB gzipped). The server reads a set's file the first time one of its icons is asked for;
+About 2.75 MB in all (about 0.8 MB gzipped). The server reads a set's file the first time one of its icons is asked for;
 the editor fetches a set's JSON only when a diagram uses that prefix.
 
 Checked when built (2026-12-02): the AWS page links the 07312026 package as its latest (the `aws-icons` npm package,
@@ -46,7 +46,9 @@ Kebab-case, without vendor prefixes, plus aliases for the official and the usual
   `k8s:pv`, `k8s:sc`, `k8s:vol`, `k8s:ns`, `k8s:quota`, `k8s:limits`, `k8s:crd`, `k8s:sa`, `k8s:role`, `k8s:c-role`,
   `k8s:rb`, `k8s:crb`, `k8s:user`, `k8s:group`, `k8s:node`, `k8s:control-plane`, `k8s:etcd`, `k8s:ca`, and the
   control-plane components `k8s:api`, `k8s:c-m`, `k8s:c-c-m`, `k8s:sched`, `k8s:kubelet`, `k8s:k-proxy` (these
-  six exist only with their label drawn in, as in the upstream set).
+  six exist only with their label drawn in, as in the upstream set). Every resource and infrastructure icon also
+  comes in the upstream labeled variant, with the kind's short name drawn under the glyph: `k8s:deploy-labeled`,
+  `k8s:svc-labeled`, `k8s:node-labeled`… (from `icons/svg/resources/labeled` and `infrastructure_components/labeled`).
 
 `sets/<prefix>.meta.json` gives each icon (and each Google product alias) a display name, the vendor's category, a
 kind (`service`, `resource`, `group`, `category`, `product`, `component`), search keywords, and for AWS groups the
@@ -72,9 +74,9 @@ pnpm --filter @diagrammar/icons build:icons --update-hashes  # accept a changed 
 
 `scripts/sources.mts` pins every download (URL and SHA-256, or a git commit), so a build reproduces the committed
 JSON byte for byte; builds of the rest of the repo never need the network. The script unzips the vendor packages,
-picks the files (AWS: the 48 px service icons, 48 px resource icons, 32 px group icons, 48 px category icons; Azure:
-every service icon; Google: the core and category icons; Kubernetes: the unlabeled resource and infrastructure
-icons), and runs each SVG through SVGO: metadata, titles and comments are dropped, `<style>` rules are inlined as
+picks the files (AWS: the 48 px service icons, 48 px resource icons, 32 px group icons with their `_Dark` variants,
+48 px category icons; Azure: every service icon; Google: the core and category icons; Kubernetes: the resource and
+infrastructure icons, unlabeled and labeled, and the labeled control-plane components), and runs each SVG through SVGO: metadata, titles and comments are dropped, `<style>` rules are inlined as
 attributes (Illustrator's `.st0` classes would leak between icons otherwise), `xlink:href` becomes `href`, raster
 images and scripts are refused, and every id is prefixed with the icon's own name (`azure-functions_a`), so the
 gradients and clip paths of two icons never clash (Diagrammar's renderer also prefixes ids per drawing). Names,

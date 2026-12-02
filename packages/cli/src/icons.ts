@@ -163,7 +163,7 @@ const SYNONYMS: Record<string, string[]> = {
   llm: ['brain', 'openai', 'anthropic'],
 };
 /** Variants that are rarely what a diagram wants (outlines, wordmarks, dated logos). */
-const VARIANT_RE = /-(outline|off|wordmark|dark|light|mono|\d{4}|alt|box|circle|square|plain|line|original)(-|$)/;
+const VARIANT_RE = /-(outline|off|wordmark|dark|light|mono|\d{4}|alt|box|circle|square|plain|line|original|labeled)(-|$)/;
 
 interface IndexEntry {
   set: IconSetSpec;
