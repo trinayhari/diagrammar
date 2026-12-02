@@ -1,6 +1,7 @@
 # Working on Diagrammar
 
-- Monorepo with pnpm workspaces: `packages/core` (language), `packages/cli` (server, MCP, CLI), `apps/web` (editor).
+- Monorepo with pnpm workspaces: `packages/core` (language), `packages/cli` (server, MCP, CLI), `apps/web` (editor), `apps/site`
+  (landing page). The logo, icons and brand spec are in `brand/` (`brand/BRAND-SPEC.md`).
 - Read `docs/ARCHITECTURE.md` first; it is the contract between packages (HTTP API, events, core exports).
 - The language reference agents see is `SYNTAX_GUIDE` in `packages/core/src/guide.ts`; after changing it run
   `pnpm --filter @diagrammar/core gen-docs` to refresh `docs/SYNTAX.md` (a test checks they match).
