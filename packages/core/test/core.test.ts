@@ -479,12 +479,12 @@ describe('edge endpoints', () => {
 });
 
 describe('text metrics', () => {
-  it("are Inter's, including common non-ASCII characters", async () => {
+  it("are Geist's, including common non-ASCII characters", async () => {
     const { textWidth } = await import('../src/index.js');
-    // Advance widths read from the bundled Inter-Medium.ttf, in 1/1000 em.
-    expect(textWidth('API Gateway', 1000)).toBeCloseTo(6107, -1);
-    expect(textWidth('→', 1000)).toBe(954);
-    expect(textWidth('—', 1000)).toBe(1000);
+    // Advance widths read from the bundled Geist-Medium.ttf, in 1/1000 em.
+    expect(textWidth('API Gateway', 1000)).toBe(689 + 657 + 280 + 243 + 713 + 565 + 410 + 576 + 829 + 565 + 553);
+    expect(textWidth('→', 1000)).toBe(798);
+    expect(textWidth('—', 1000)).toBe(908);
     expect(textWidth('é', 1000)).toBe(textWidth('e', 1000));
     expect(textWidth('Zürich', 1000)).toBe(textWidth('Zurich', 1000));
   });
