@@ -34,6 +34,9 @@ importers:
       '@diagrammar/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@diagrammar/icons':
+        specifier: workspace:*
+        version: link:../../packages/icons
       '@lezer/highlight':
         specifier: ^1.2.5
         version: 1.2.5

@@ -9,7 +9,7 @@ import { parseCached } from '../engine';
 
 const NODE_KEYS: Array<[string, string]> = [
   ['shape', 'rounded, rect, cylinder, person, diamond…'],
-  ['icon', 'Iconify name, e.g. logos:aws-lambda'],
+  ['icon', 'icon name, e.g. aws:lambda, azure:functions, logos:postgresql'],
   ['color', 'named color or #hex'],
   ['fill', 'fill color'],
   ['stroke', 'border color'],
@@ -27,6 +27,7 @@ const EDGE_KEYS: Array<[string, string]> = [
   ['start', 'start head'],
 ];
 const GROUP_KEYS: Array<[string, string]> = [
+  ['icon', 'header icon, e.g. aws:group-vpc'],
   ['color', 'named color or #hex'],
   ['fill', 'fill color'],
   ['stroke', 'border color'],

@@ -1,12 +1,14 @@
 /**
  * Browser-only workspace: diagrams in localStorage, history snapshots in IndexedDB (last 50 per diagram),
- * live updates between tabs over BroadcastChannel, icons from the public Iconify API.
+ * live updates between tabs over BroadcastChannel, icons from the public Iconify API (the official AWS, Azure,
+ * Google Cloud and Kubernetes sets from the editor's own build).
  */
 import { EXAMPLES, parse } from '@diagrammar/core';
 import { summarizeChange, diagramTitle } from '../model';
 import { hashString, normalizeDiagramName } from '../util';
 import { LEGACY_DB_NAME } from '../migrate';
-import { IconifySource } from './icons';
+import { IconifySource, OfficialIconSource } from './icons';
+import { OFFICIAL_SET_URLS } from './officialSets';
 import {
   ConflictError,
   ExistsError,
@@ -168,7 +170,7 @@ export class LocalBackend implements Backend {
   constructor(opts: LocalBackendOptions = {}) {
     this.kv = opts.kv ?? webStorageKV(localStorage);
     this.snaps = opts.snapshots ?? (typeof indexedDB !== 'undefined' ? indexedDbSnapshots() : memorySnapshots());
-    this.icons = opts.icons ?? new IconifySource();
+    this.icons = opts.icons ?? new OfficialIconSource(OFFICIAL_SET_URLS, new IconifySource());
     this.now = opts.now ?? Date.now;
     this.channel = opts.channel !== undefined ? opts.channel : typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('diagrammar-local') : null;
     if (this.channel)
