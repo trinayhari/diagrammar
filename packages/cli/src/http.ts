@@ -486,12 +486,26 @@ export function createApp(opts: AppOptions): Hono {
 
 const escHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+/** The brand mark (BRAND-SPEC §1) for the fallback page: ink in currentColor, the circle node in sky. */
+const MARK_SVG = `<svg viewBox="0 0 64 64" width="22" height="22" aria-hidden="true"><rect x="6" y="6" width="24" height="24" rx="6" fill="currentColor"/><path d="M30 18H38A8 8 0 0 1 46 26V34" fill="none" stroke="currentColor" stroke-width="5"/><circle cx="46" cy="46" r="12" fill="#46A5D8"/></svg>`;
+const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><g transform="scale(.5)"><rect x="6" y="6" width="24" height="24" rx="6" fill="#1A1718"/><path d="M30 18H38A8 8 0 0 1 46 26V34" fill="none" stroke="#1A1718" stroke-width="5"/><circle cx="46" cy="46" r="12" fill="#46A5D8"/></g></svg>`;
+/** The brand's paper, ink, grid and pills, in a few lines. */
+const FALLBACK_CSS = [
+  "body{font:15px/1.55 Geist,system-ui,-apple-system,'Segoe UI',sans-serif;margin:0 auto;max-width:960px;padding:24px 24px 64px;color:#1A1718;background:linear-gradient(#EFEEEE 1px,transparent 1px) 0 0/24px 24px,linear-gradient(90deg,#EFEEEE 1px,transparent 1px) 0 0/24px 24px,#FAFAFA;-webkit-font-smoothing:antialiased}",
+  '.brand{display:flex;align-items:center;gap:8px;font-size:16px;letter-spacing:-.03em;margin-bottom:40px}',
+  'h1{font-weight:300;font-size:44px;letter-spacing:-.04em;line-height:1.05;margin:0 0 16px}h2{font-weight:400;font-size:20px;letter-spacing:-.02em;margin:32px 0 8px}',
+  "code{font-family:'Geist Mono',ui-monospace,Menlo,monospace;font-size:.88em;background:#F0EFEF;padding:.1em .4em;border-radius:6px}",
+  'p{color:#4A4647;max-width:680px}img{display:block;max-width:100%;background:#fff;border:1px solid #ECEAEB;border-radius:12px}',
+  'a{color:#16759B;text-decoration:none}a:hover{text-decoration:underline}ul{list-style:none;padding:0}li{padding:10px 14px;margin:6px 0;background:#fff;border:1px solid #ECEAEB;border-radius:12px}',
+].join('');
+
 /** A plain page for when the editor isn't built: lists diagrams, or shows one that live-reloads. */
 async function fallbackPage(store: DiagramStore, pathname: string, base: string): Promise<string> {
   const name = pathname.startsWith('/d/') ? pathname.slice(3).replace(/\/$/, '') : '';
   const list = await store.list();
-  const head = `<!doctype html><html><head><meta charset="utf-8"><title>Diagrammar${name ? ` — ${escHtml(name)}` : ''}</title>
-<style>body{font:15px/1.5 system-ui,sans-serif;margin:2rem auto;max-width:960px;padding:0 1rem;color:#0f172a}code{background:#f1f5f9;padding:.1em .3em;border-radius:4px}img{max-width:100%;border:1px solid #e2e8f0;border-radius:8px}a{color:#2563eb}</style></head><body>`;
+  const head = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Diagrammar${name ? ` — ${escHtml(name)}` : ''}</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(FAVICON_SVG)}">
+<style>${FALLBACK_CSS}</style></head><body><header class="brand">${MARK_SVG}<span>diagrammar</span></header>`;
   const note = `<p>The Diagrammar server is running, but the editor isn't built here. Build it with <code>pnpm --filter @diagrammar/web build</code> (or pass <code>--web &lt;dir&gt;</code>). MCP endpoint: <code>${escHtml(base)}/mcp</code>.</p>`;
   const live = `<script>new EventSource('/api/events').addEventListener('change',e=>{const d=JSON.parse(e.data);document.querySelectorAll('img[data-name]').forEach(i=>{if(i.dataset.name===d.name)i.src=i.src.split('?')[0]+'?download=0&v='+d.version})})</script>`;
   if (name) {
