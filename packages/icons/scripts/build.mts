@@ -798,9 +798,20 @@ async function checkSources() {
     const sha = createHash('sha256').update(buf).digest('hex');
     console.log(sha === z.sha256 ? `Google Cloud: ${z.url.split('/').pop()} unchanged` : `Google Cloud: ${z.url} changed (sha256 ${sha})`);
   }
-  const res = await fetch('https://api.github.com/repos/kubernetes/community/commits?path=icons&per_page=1');
-  const sha = res.ok ? ((await res.json()) as Array<{ sha: string }>)[0]?.sha : undefined;
-  console.log(!sha ? 'Kubernetes: could not ask GitHub' : sha === K8S.commit ? 'Kubernetes: up to date' : `Kubernetes: icons/ last changed in ${sha} (pinned ${K8S.commit})`);
+  // The pin is a commit of the whole repository, usually newer than the last change to icons/: compare the last
+  // change to icons/ as of the pin with the last change on master.
+  const lastIconsChange = async (ref?: string) => {
+    const res = await fetch(`https://api.github.com/repos/kubernetes/community/commits?path=icons&per_page=1${ref ? `&sha=${ref}` : ''}`);
+    return res.ok ? ((await res.json()) as Array<{ sha: string }>)[0]?.sha : undefined;
+  };
+  const [latest, pinned] = await Promise.all([lastIconsChange(), lastIconsChange(K8S.commit)]);
+  console.log(
+    !latest || !pinned
+      ? 'Kubernetes: could not ask GitHub'
+      : latest === pinned
+        ? `Kubernetes: up to date (icons/ last changed in ${latest.slice(0, 7)}, pinned ${K8S.version})`
+        : `Kubernetes: icons/ changed in ${latest} after the pinned ${K8S.commit}`,
+  );
 }
 
 async function main() {
