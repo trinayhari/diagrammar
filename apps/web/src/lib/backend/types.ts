@@ -36,7 +36,19 @@ export type BackendEvent =
   | { type: 'change'; name: string; version: string; author: Author | string }
   | { type: 'delete'; name: string }
   | { type: 'rename'; from: string; to: string }
+  | { type: 'agent'; agents: AgentPresence[] }
   | { type: 'status'; connected: boolean };
+
+/** An MCP client using `diagrammar serve`, as `GET /api/info` lists it (docs/ARCHITECTURE.md). */
+export interface AgentPresence {
+  /** The name the client gave at MCP initialize: `claude-code`, `codex-mcp-client`, `cursor-vscode`… or "agent". */
+  client: string;
+  transport: 'stdio' | 'http';
+  connectedAt: string;
+  lastSeenAt: string;
+  toolCalls: number;
+  lastTool?: { name: string; diagram?: string; at: string };
+}
 
 export interface BackendInfo {
   kind: 'api' | 'local';
@@ -45,6 +57,10 @@ export interface BackendInfo {
   mcpUrl?: string;
   /** The command line that starts this server's Diagrammar (`npx -y diagrammar`, or `node …/cli.js` from a source checkout). */
   launch?: { command: string; args: string[] };
+  /** The OS account running the server, for the person's avatar initials. */
+  user?: string;
+  /** Agents seen recently (servers before agent presence don't send it). */
+  agents?: AgentPresence[];
 }
 
 export interface IconSource {
