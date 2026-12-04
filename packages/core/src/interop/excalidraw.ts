@@ -5,6 +5,7 @@
 import { INLINE_ICON, INLINE_ICON_GAP, nodeGeometry, layoutBounds } from '../layout.js';
 import type { ArrowHead, Box, Diagram, DiagramNode, IconResolver, Layout, Point } from '../types.js';
 import { textWidth } from '../measure.js';
+import { TABLE_HEADER, TABLE_PAD_X, monoWidth, tableGeometry } from '../table.js';
 import { base64Encode, cssOr, groupColors, groupDepth, hash32, iconSvgDocument, nodeColors, opaque } from './common.js';
 
 export interface ExcalidrawExportOptions {
@@ -32,7 +33,22 @@ function fractionalIndex(i: number): string {
 /** Font size of labels beside an inline icon: Diagrammar's own, so label and icon fit the box the layout made. */
 const INLINE_LABEL_SIZE = 14;
 
-const ARROWHEADS: Record<ArrowHead, string | null> = { none: null, arrow: 'triangle', open: 'arrow', diamond: 'diamond', circle: 'circle_outline' };
+const ARROWHEADS: Record<ArrowHead, string | null> = {
+  none: null,
+  arrow: 'triangle',
+  open: 'arrow',
+  diamond: 'diamond',
+  circle: 'circle_outline',
+  // Excalidraw's crow's feet have no "zero or" forms: the closest it draws.
+  one: 'crowfoot_one',
+  'zero-or-one': 'crowfoot_one',
+  many: 'crowfoot_many',
+  'one-or-many': 'crowfoot_one_or_many',
+  'zero-or-many': 'crowfoot_many',
+};
+
+/** Key badge text colors (light, dark), as Diagrammar draws them. */
+const BADGE_INK: Record<string, [string, string]> = { PK: ['#8a5300', '#f5c451'], FK: ['#1f4fb4', '#93b4f8'], UK: ['#5b33b6', '#c2b0f7'] };
 
 /** Export a laid-out diagram as an Excalidraw scene (pretty-printed JSON string). */
 export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: ExcalidrawExportOptions = {}): string {
@@ -86,7 +102,7 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
     return el;
   };
 
-  const text = (id: string, content: string, center: Point, opt: { size?: number; color: string; container?: string; align?: 'left' | 'center'; valign?: 'top' | 'middle'; topLeft?: Point }) => {
+  const text = (id: string, content: string, center: Point, opt: { size?: number; color: string; container?: string; align?: 'left' | 'center' | 'right'; valign?: 'top' | 'middle'; topLeft?: Point }) => {
     const size = opt.size ?? 16;
     const lines = content.split('\n');
     const w = Math.ceil(Math.max(...lines.map((l) => textWidth(l, size))) + 2);
@@ -152,6 +168,40 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
     const label = geo.lines.join('\n');
     const frameId = frameFor(n.parent);
     const style = { strokeColor: opaque(c.stroke), backgroundColor: opaque(c.fill), strokeWidth: 2, frameId, link: n.link ?? null };
+    if (n.shape === 'table') {
+      // A rectangle for the whole table (arrows bind to it), the header band and its title, a name, type and key
+      // text per row (and its note), all in one group so it moves as one.
+      const g = tableGeometry(n);
+      const gid = 'g-' + id;
+      const muted = opaque(c.theme.mutedText);
+      const header = opaque(c.colored || n.fill ? c.fill : c.theme.tileFill);
+      const own = { groupIds: [gid], frameId };
+      base(id, 'rectangle', { x: p.x, y: p.y, w: box.w, h: box.h }, { ...style, backgroundColor: opaque(n.fill ? c.fill : c.theme.nodeFill), strokeWidth: 1, groupIds: [gid] });
+      base(uid('header', n.id), 'rectangle', { x: p.x, y: p.y, w: box.w, h: Math.min(TABLE_HEADER, box.h) }, { ...style, backgroundColor: header, strokeWidth: 1, link: null, groupIds: [gid] });
+      const free = (key: string, content: string, x: number, cy: number, o: { size: number; color: string; align?: 'left' | 'right'; family?: number }) => {
+        // Excalidraw clips text to its element's width: measure mono (Cascadia) text as mono.
+        const w = Math.ceil((o.family === 3 ? monoWidth(content, o.size) : textWidth(content, o.size)) + 2);
+        const el = text(uid(key, n.id), content, { x: 0, y: 0 }, { size: o.size, color: o.color, align: o.align ?? 'left', topLeft: { x: o.align === 'right' ? x - w : x, y: cy - (o.size * 1.25) / 2 } });
+        if (o.family) Object.assign(el, { fontFamily: o.family, width: w });
+        Object.assign(el, own);
+        return el;
+      };
+      free('tabletitle', n.label, p.x + TABLE_PAD_X, p.y + Math.min(TABLE_HEADER, box.h) / 2, { size: 14, color: opaque(c.text) });
+      g.rows.forEach((r, i) => {
+        const cy = p.y + r.cy;
+        const k = `${i}-${r.row.name}`;
+        free(`rowname-${k}`, r.row.name, p.x + TABLE_PAD_X, cy, { size: 13, color: opaque(c.text) });
+        if (r.type) free(`rowtype-${k}`, r.type, p.x + g.typeRight, cy, { size: 12, color: muted, align: 'right', family: sketch ? undefined : 3 });
+        let bx = p.x + g.badgeX;
+        for (const b of r.badges) {
+          free(`rowkey-${k}-${b.text}`, b.text, bx, cy, { size: 10, color: BADGE_INK[b.text] ? (c.theme.dark ? BADGE_INK[b.text][1] : BADGE_INK[b.text][0]) : muted });
+          bx += b.w + 3;
+        }
+        if (r.noteLines.length) free(`rownote-${k}`, r.noteLines.join('\n'), p.x + TABLE_PAD_X, cy + 14, { size: 11, color: muted });
+      });
+      nodeEl.set(n.id, id);
+      continue;
+    }
     const iconData = n.icon && n.shape !== 'person' ? opts.icons?.(n.icon) : undefined;
     let fileId = '';
     if (iconData) {

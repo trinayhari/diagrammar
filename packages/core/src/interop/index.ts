@@ -17,3 +17,5 @@ export { K8S_KIND_ICONS, groupIconForTerraformType, groupKindAttrs, iconForAwsGr
 export type { ImportResult, SourceFile } from './common.js';
 export { parseXml } from './xml.js';
 export type { XmlElement } from './xml.js';
+export { importSql } from './sql.js';
+export type { SqlImportOptions } from './sql.js';

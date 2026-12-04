@@ -1,6 +1,6 @@
 import { edgeLabelSize, type Box, type EditOp, type Layout, type Point } from '@diagrammar/core';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { addNodeOps, connectOps, connectToNewNodeOps, dragParent, dragRoots, draggedNodes, dropTargetGroup, labelOp, movedPositions, reparentOps, withParent } from '../lib/canvasOps';
+import { addNodeOps, connectOps, connectToNewNodeOps, dragParent, dragRoots, draggedNodes, dropTargetGroup, movedPositions, renameOps, reparentOps, withParent } from '../lib/canvasOps';
 import { changedIds, dragLayout, type LayoutPart, type View } from '../lib/engine';
 import { ARROW_DIRECTIONS, currentNode, cycleNode, nearestInDirection, nearestTo } from '../lib/keynav';
 import { snapDelta, type Guide } from '../lib/snap';
@@ -11,7 +11,7 @@ const KINDS: Array<[LayoutPart, string]> = [
   ['groups', 'group'],
   ['edges', 'edge'],
 ];
-import { parseRefKey, refKey, toggleInSelection, type Selection } from '../lib/model';
+import { hitKey, hitRow, parseRefKey, refKey, toggleInSelection, type Selection } from '../lib/model';
 import { clamp } from '../lib/util';
 import { cx } from './ui';
 
@@ -33,6 +33,8 @@ export interface CanvasHandle {
   /** Center of the visible area in diagram coordinates (where toolbar-added nodes go). */
   center(): Point;
   getViewport(): Viewport;
+  /** The table row clicked last, while it's the tinted part of the selection (Delete removes it instead of the table). */
+  activeRow(): { table: string; row: string } | null;
 }
 
 export interface CanvasProps {
@@ -94,11 +96,16 @@ function parseViewBox(svg: string): Box | null {
   return m ? { x: +m[1], y: +m[2], w: +m[3], h: +m[4] } : null;
 }
 
-function hitKey(target: EventTarget | null): string | null {
-  const el = (target as Element | null)?.closest?.('[data-fd-kind]');
-  const kind = el?.getAttribute('data-fd-kind');
-  if (!el || !kind || !['node', 'edge', 'group'].includes(kind)) return null;
-  return `${kind}:${el.getAttribute('data-fd-id')}`;
+/** Height of a table's header band (core's TABLE_HEADER): double-clicking it renames the table. */
+const TABLE_HEADER = 36;
+
+/** A table row's band inside its table (y and height from the rendered row's hit rect), for highlighting and editing. */
+function rowBand(target: EventTarget | null): { y: number; h: number } | null {
+  const g = (target as Element | null)?.closest?.('[data-fd-kind="row"]');
+  const rect = g?.querySelector('rect');
+  const y = Number(rect?.getAttribute('y'));
+  const h = Number(rect?.getAttribute('height'));
+  return rect && Number.isFinite(y) && h > 0 ? { y, h } : null;
 }
 
 const inside = (b: Box, p: Point, m = 0) => p.x >= b.x - m && p.x <= b.x + b.w + m && p.y >= b.y - m && p.y <= b.y + b.h + m;
@@ -124,7 +131,16 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
   const [hover, setHover] = useState<string | null>(null);
   const [guides, setGuides] = useState<Guide[]>([]);
   const [space, setSpace] = useState(false);
-  const [editing, setEditing] = useState<{ key: string; value: string; box: Box } | null>(null);
+  const [editing, setEditing] = useState<{ key: string; value: string; box: Box; row?: { table: string; name: string } } | null>(null);
+  /** The table row last clicked (its table is what's selected): highlighted while the table stays selected. */
+  const [rowSel, setRowSel] = useState<{ table: string; row: string; y: number; h: number; source: string } | null>(null);
+  const rowSelRef = useRef(rowSel);
+  rowSelRef.current = rowSel;
+  // The row stops being active once its table leaves the selection (so selecting the table again some other way
+  // doesn't bring the tint, and Delete, back to that row).
+  useEffect(() => {
+    if (rowSel && !props.selection.includes(`node:${rowSel.table}`)) setRowSel(null);
+  }, [props.selection, rowSel]);
   const raf = useRef(0);
   /** Puts the original SVG back if a group drop's edit never re-renders (refused); cleared by the next drag. */
   const restoreTimer = useRef(0);
@@ -217,8 +233,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       let value = '';
       let box: Box | null = null;
       if (r.kind === 'node') {
-        value = v.diagram.nodes.find((n) => n.id === r.id)?.label ?? '';
+        const n = v.diagram.nodes.find((x) => x.id === r.id);
+        value = n?.label ?? '';
         box = v.layout.nodes[r.id] ?? null;
+        // A table's name is in its header band.
+        if (box && n?.shape === 'table') box = { ...box, h: Math.min(box.h, TABLE_HEADER) };
       } else if (r.kind === 'group') {
         value = v.diagram.groups.find((g) => g.id === r.id)?.label ?? '';
         const gb = v.layout.groups[r.id];
@@ -313,6 +332,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
         return { x: (host.clientWidth / 2 - v.x) / v.s, y: (host.clientHeight / 2 - v.y) / v.s };
       },
       getViewport: () => vpRef.current,
+      activeRow() {
+        const r = rowSelRef.current;
+        const p = propsRef.current;
+        return r && r.source === p.view?.source && p.selection.includes(`node:${r.table}`) ? { table: r.table, row: r.row } : null;
+      },
     }),
     [fit, zoomAt, boxOf, applyVp, startEdit, revealImpl],
   );
@@ -487,6 +511,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
     }
     const key = hitKey(e.target);
     const sel = propsRef.current.selection;
+    const row = hitRow(e.target);
+    const band = row && rowBand(e.target);
+    setRowSel(row && band && view ? { ...row, ...band, source: view.source } : null);
     // Connector tool: a drag from anywhere on a node draws an edge from it.
     if (key && props.tool === 'connect' && !readOnly && key.startsWith('node:') && view?.layout.nodes[parseRefKey(key).id]) {
       const b = view.layout.nodes[parseRefKey(key).id];
@@ -658,8 +685,18 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
 
   const onDoubleClick = (e: React.MouseEvent) => {
     if (readOnly || (e.target as Element).closest('.canvas-ui, .label-editor')) return;
-    // Pointer capture from the first click retargets this event to the canvas, so hit-test the point itself.
-    const key = hitKey(document.elementFromPoint(e.clientX, e.clientY));
+    // Pointer capture from the first click retargets this event to the canvas, so hit-test the point itself, under
+    // the connect handles the first click put on the node (one sits on the middle of a table's header).
+    const under = document.elementsFromPoint(e.clientX, e.clientY).find((x) => !x.closest('[data-handle]')) ?? null;
+    const key = hitKey(under);
+    // A table's row: rename the row (its name, in the row's band); the header renames the table.
+    const row = hitRow(under);
+    const band = row && rowBand(under);
+    const tb = row ? view?.layout.nodes[row.table] : undefined;
+    if (row && band && tb && view?.diagram.nodes.find((n) => n.id === row.table)?.rows?.some((r) => r.name === row.row)) {
+      setEditing({ key: `node:${row.table}`, value: row.row, box: { x: tb.x, y: tb.y + band.y, w: tb.w, h: band.h }, row: { table: row.table, name: row.row } });
+      return;
+    }
     if (key && !key.startsWith('group:')) {
       startEdit(key);
       return;
@@ -683,8 +720,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
     setEditing(null);
     el.current?.focus({ preventScroll: true });
     if (!ed || value === null || !view) return;
-    const op = labelOp(view.diagram, ed.key, value.trim());
-    if (op) props.onApply([op], { select: [ed.key] });
+    if (ed.row) {
+      const name = value.trim();
+      if (name && name !== ed.row.name) props.onApply([{ op: 'update_row', table: ed.row.table, name: ed.row.name, newName: name }], { select: [ed.key] });
+      return;
+    }
+    const r = renameOps(view.diagram, ed.key, value.trim());
+    if (r) props.onApply(r.ops, { select: [r.select] });
   };
 
   // Overlay (editor-only states, docs/DESIGN.md section E; never exported) ---------------------
@@ -715,7 +757,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       }
       const b = r.kind === 'node' ? layout.nodes[r.id] : layout.groups[r.id];
       if (!b) return null;
-      return <rect key={cls + key} className={cx(cls, r.kind === 'group' && 'group')} x={b.x - pad} y={b.y - pad} width={b.w + pad * 2} height={b.h + pad * 2} rx={(r.kind === 'group' ? 12 : NODE_R) + pad} />;
+      // Tables have tighter corners (6 px) than other nodes.
+      const radius = r.kind === 'group' ? 12 : props.view?.diagram.nodes.find((n) => n.id === r.id)?.shape === 'table' ? 6 : NODE_R;
+      return <rect key={cls + key} className={cx(cls, r.kind === 'group' && 'group')} x={b.x - pad} y={b.y - pad} width={b.w + pad * 2} height={b.h + pad * 2} rx={radius + pad} />;
     };
     const ports = (id: string, out: number, key: string) => {
       const b = layout.nodes[id];
@@ -788,6 +832,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
     }
     if (hover && !gesture && !props.selection.includes(`node:${hover}`)) overlay.push(outline(`node:${hover}`, 'ov-hover', 0));
     for (const k of props.selection) overlay.push(outline(k, 'ov-sel'));
+    // The clicked row of a selected table, tinted (until the source changes and rows may have moved).
+    const rb = rowSel && rowSel.source === props.view?.source && props.selection.includes(`node:${rowSel.table}`) ? layout.nodes[rowSel.table] : undefined;
+    if (rowSel && rb)
+      overlay.push(<rect key="row-sel" className="ov-row" data-testid="row-highlight" x={rb.x} y={rb.y + rowSel.y} width={rb.w} height={rowSel.h} style={{ fill: 'color-mix(in srgb, var(--accent-sel) 12%, transparent)', stroke: 'none' }} />);
     for (const k of props.flash.keys) if (!ag?.keys.includes(k)) overlay.push(<g key={`flash-${props.flash.seq}-${k}`}>{outline(k, 'ov-agent')}</g>);
     if (gesture?.kind === 'connect') {
       if (gesture.target) {
@@ -879,8 +927,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
           <LabelEditor
             box={editing.box}
             initial={editing.value}
-            multiline={editing.key.startsWith('node:')}
-            kind={parseRefKey(editing.key).kind}
+            multiline={editing.key.startsWith('node:') && !editing.row}
+            kind={editing.row || view?.diagram.nodes.find((n) => `node:${n.id}` === editing.key)?.shape === 'table' ? 'group' : parseRefKey(editing.key).kind}
             onDone={commitEdit}
           />
         )}

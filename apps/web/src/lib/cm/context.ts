@@ -7,9 +7,13 @@ export type CompletionContext =
   | { kind: 'attrKey'; from: number; prefix: string; target: Target; used: string[] }
   | { kind: 'attrValue'; key: string; from: number; prefix: string; target: Target }
   | { kind: 'ref'; from: number; prefix: string }
-  | { kind: 'directiveValue'; directive: 'direction' | 'theme'; from: number; prefix: string }
+  | { kind: 'directiveValue'; directive: 'kind' | 'direction' | 'theme'; from: number; prefix: string }
   | { kind: 'lineStart'; from: number; prefix: string; indented: boolean }
-  | { kind: 'layoutEntry'; from: number; prefix: string };
+  | { kind: 'layoutEntry'; from: number; prefix: string }
+  /** A row's type in a table body (`email: te`). */
+  | { kind: 'rowType'; from: number; prefix: string }
+  /** A row's flags in a table body (`id: uuid [p`): pk, fk, unique, null, note. */
+  | { kind: 'rowFlag'; from: number; prefix: string; used: string[] };
 
 const ARROW_RE = /(<\.\.>|<->|<=>|\.\.>|<\.\.|->|<-|--|\.\.|=>|==)/;
 
@@ -37,11 +41,109 @@ function inQuotes(text: string): boolean {
   return q;
 }
 
+/** Split `text` at unquoted `sep`s outside brackets; each piece with its offset. */
+function splitOutside(text: string, sep: string): { text: string; at: number }[] {
+  const out: { text: string; at: number }[] = [];
+  let q = false;
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '\\') i++;
+      else if (c === '"') q = false;
+      continue;
+    }
+    if (c === '"') q = true;
+    else if (c === '[') depth++;
+    else if (c === ']') depth = Math.max(0, depth - 1);
+    else if (c === sep && !depth) {
+      out.push({ text: text.slice(start, i), at: start });
+      start = i + 1;
+    }
+  }
+  out.push({ text: text.slice(start), at: start });
+  return out;
+}
+
+/**
+ * The table whose multi-line `{ … }` body line `lineNo` is in (its id), or null. Reads back to the nearest line
+ * that opens or closes a block, the way the parser does: a line ending in "{" that isn't a group or layout opens a
+ * table, and a lone "}" closes it. `line(n)` gives the text of 1-based line n.
+ */
+export function tableAt(line: (n: number) => string, lineNo: number): string | null {
+  for (let l = lineNo - 1; l >= 1 && l >= lineNo - 5000; l--) {
+    const raw = line(l).trimStart();
+    if (raw.startsWith('#') || raw.startsWith('//')) continue;
+    const code = stripTrailingComment(raw).trim();
+    if (!code) continue;
+    if (code === '}') return null;
+    if (!code.endsWith('{')) continue;
+    if (/^layout\s*\{/.test(code) || /^group\s+\S/.test(code)) return null;
+    return /^[A-Za-z_][A-Za-z0-9_]*(?:[-.][A-Za-z0-9_]+)*/.exec(code)?.[0] ?? null;
+  }
+  return null;
+}
+
+/** Index of the `{` that opens a one-line table body in `before` (outside quotes and brackets), or -1. */
+function bodyOpen(before: string): number {
+  let q = false;
+  let depth = 0;
+  for (let i = 0; i < before.length; i++) {
+    const c = before[i];
+    if (q) {
+      if (c === '\\') i++;
+      else if (c === '"') q = false;
+      continue;
+    }
+    if (c === '"') q = true;
+    else if (c === '[') depth++;
+    else if (c === ']') depth = Math.max(0, depth - 1);
+    else if (c === '{' && !depth) return i;
+  }
+  return -1;
+}
+
+/**
+ * Completion inside one table row (`name: type [flags]`). `text` is the row's text before the cursor, starting
+ * at the row's first character; `at` is where that is in the line.
+ */
+function rowContext(text: string, at: number): CompletionContext | null {
+  // The flags: the first "[" outside quotes that doesn't start "[]" (so `text[]` stays part of the type).
+  let q = false;
+  let open = -1;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '\\' && q) i++;
+    else if (text[i] === '"') q = !q;
+    else if (!q && text[i] === '[' && text[i + 1] !== ']') {
+      open = i;
+      break;
+    } else if (!q && text[i] === '[') i++;
+  }
+  if (open >= 0) {
+    const inside = text.slice(open + 1);
+    if (inside.includes(']') || inQuotes(inside)) return null;
+    const segs = splitOutside(inside, ',');
+    const cur = segs[segs.length - 1];
+    const used = segs.slice(0, -1).map((s) => s.text.split(/[:=]/)[0].trim().toLowerCase()).filter(Boolean);
+    const k = /^(\s*)([A-Za-z][\w-]*)?$/.exec(cur.text);
+    if (!k) return null; // a note's value
+    return { kind: 'rowFlag', from: at + open + 1 + cur.at + k[1].length, prefix: k[2] ?? '', used };
+  }
+  if (inQuotes(text)) return null;
+  const m = /^("(?:[^"\\]|\\.)*"|[A-Za-z_][A-Za-z0-9_$-]*)(\s*:\s*|\s+)(.*)$/.exec(text);
+  if (!m || m[3].includes('"')) return null;
+  // After "name:" offer types at once; after "name " only once a type is being typed.
+  if (!m[2].includes(':') && !m[3]) return null;
+  return { kind: 'rowType', from: at + text.length - m[3].length, prefix: m[3] };
+}
+
 /**
  * @param before the line's text before the cursor
  * @param inLayout whether the line is inside a `layout { }` block
+ * @param inTable whether the line is a row of a multi-line table body (see tableAt)
  */
-export function completionContext(before: string, inLayout = false): CompletionContext | null {
+export function completionContext(before: string, inLayout = false, inTable = false): CompletionContext | null {
   const trimmed = before.replace(/^\s+/, '');
   const indentLen = before.length - trimmed.length;
   if (/^(#|\/\/)/.test(trimmed)) return null;
@@ -51,8 +153,33 @@ export function completionContext(before: string, inLayout = false): CompletionC
     const m = /^([\w.-]*)$/.exec(trimmed);
     return m ? { kind: 'layoutEntry', from: indentLen, prefix: m[1] } : null;
   }
-  if (inQuotes(before)) return null;
+  if (inTable) {
+    if (trimmed.startsWith('}')) return null;
+    return rowContext(trimmed, indentLen);
+  }
+  // A one-line table body: `teams { id: uuid [pk]; na…`.
+  const brace = bodyOpen(before);
+  if (brace >= 0) {
+    const head = before.slice(0, brace);
+    if (/^\s*(group\s|layout\b)/.test(head) || ARROW_RE.test(head.replace(/"(?:[^"\\]|\\.)*"/g, '""').split(/[:[]/)[0])) return null;
+    const body = before.slice(brace + 1);
+    if (splitOutside(body, '}').length > 1) return null; // after the closing brace
+    const rows = splitOutside(body, ';');
+    const last = rows[rows.length - 1];
+    const lead = last.text.length - last.text.trimStart().length;
+    return rowContext(last.text.slice(lead), brace + 1 + last.at + lead);
+  }
   const open = attrOpen(before);
+  // `[card: "0..` : a quoted attribute value being typed.
+  if (open >= 0 && inQuotes(before)) {
+    const tail = splitOutside(before.slice(open + 1), ',');
+    const kv = /^\s*([A-Za-z][\w-]*)\s*[:=]\s*("[^"]*)$/.exec(tail[tail.length - 1].text);
+    if (!kv || inQuotes(before.slice(0, open))) return null;
+    const head = before.slice(0, open);
+    const target: Target = /^\s*group\s/.test(head) ? 'group' : ARROW_RE.test(head.split(':')[0]) ? 'edge' : 'node';
+    return { kind: 'attrValue', key: kv[1].toLowerCase(), from: before.length - kv[2].length, prefix: kv[2], target };
+  }
+  if (inQuotes(before)) return null;
   const head = open >= 0 ? before.slice(0, open) : before;
   const target: Target = /^\s*group\s/.test(head) ? 'group' : ARROW_RE.test(head.split(':')[0]) ? 'edge' : 'node';
   if (open >= 0 && !before.slice(open).includes(']')) {
@@ -80,8 +207,8 @@ export function completionContext(before: string, inLayout = false): CompletionC
     return { kind: 'attrKey', from: segStart + k[1].length, prefix: k[2] ?? '', target, used };
   }
   if (open >= 0) return null; // after the attribute list
-  const dir = /^(direction|theme)\s+(\w*)$/.exec(trimmed);
-  if (dir) return { kind: 'directiveValue', directive: dir[1] as 'direction' | 'theme', from: before.length - dir[2].length, prefix: dir[2] };
+  const dir = /^(kind|direction|theme)\s+(\w*)$/.exec(trimmed);
+  if (dir) return { kind: 'directiveValue', directive: dir[1] as 'kind' | 'direction' | 'theme', from: before.length - dir[2].length, prefix: dir[2] };
   if (/^(title|spacing)\s/.test(trimmed)) return null;
   // Ids and arrows never contain ":", so a colon (outside quotes) means we're typing a label.
   if (/:/.test(head.replace(/"(?:[^"\\]|\\.)*"/g, ''))) return null;

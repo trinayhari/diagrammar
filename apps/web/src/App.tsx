@@ -19,7 +19,7 @@ import { addGroupOps, addNodeOps, commitMove, deleteOps, draggedNodes, duplicate
 import { diffLines, merge3 } from './lib/diff';
 import { IconCache, LayoutEngine, parseCached, displayTheme, svgFor, viewDiagnostics, type View } from './lib/engine';
 import { INTEROP_EXPORTS, download, exportFileName, exportInterop, svgToPng } from './lib/exporters';
-import { changedElements, elementsAtPos, lineOf, parseRefKey, pruneSelection, refKey, sameSelection, type Selection } from './lib/model';
+import { changedElements, codeVisible, elementsAtPos, lineOf, parseRefKey, pruneSelection, refKey, sameSelection, type Selection } from './lib/model';
 import { dragHasFiles, filesFromDrop } from './lib/importers';
 import { focusedControlOwnsKey } from './lib/keynav';
 import { DiagramSession, type SessionSnapshot } from './lib/session';
@@ -615,10 +615,13 @@ export function App() {
   }, [toast]);
 
   // --- Canvas actions -------------------------------------------------------------------------
-  const deleteSelection = useCallback(() => {
+  /** Delete the selection; from the keyboard (`activeRow`), a clicked (tinted) table row instead of its table. */
+  const deleteSelection = useCallback((activeRow = false) => {
     const v = viewRef.current;
     if (!v || !selRef.current.length) return;
-    applyOps(deleteOps(v.diagram, selRef.current), { select: [] });
+    const row = activeRow ? (canvas.current?.activeRow() ?? null) : null;
+    const ops = deleteOps(v.diagram, selRef.current, row);
+    applyOps(ops, { select: ops.some((o) => o.op === 'remove_row') && row ? [`node:${row.table}`] : [] });
   }, [applyOps]);
 
   const onMove = useCallback(
@@ -726,6 +729,10 @@ export function App() {
     if (mode === 'diagram') setMode('split');
     requestAnimationFrame(() => code.current?.goTo(line));
   };
+  /** A table row picked in the inspector: its line in the code pane, if that's open; the view and zoom stay. */
+  const peekLine = (line: number) => {
+    if (codeVisible(mode)) code.current?.show(line);
+  };
 
   const resolveIncoming = (choice: 'mine' | 'theirs' | 'merge') => {
     const s = sessionRef.current;
@@ -780,7 +787,7 @@ export function App() {
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selRef.current.length) {
           e.preventDefault();
-          deleteSelection();
+          deleteSelection(true);
         }
       } else if (e.key === 'Escape') {
         if (tool !== 'select') setTool('select');
@@ -1062,11 +1069,12 @@ export function App() {
                   icons={icons}
                   searchIcons={searchIcons}
                   onApply={applyOps}
-                  onDelete={deleteSelection}
+                  onDelete={() => deleteSelection()}
                   onClose={() => setSelection([])}
                   onRenameId={(id, newId) => applyOps([{ op: 'rename_node', id, newId }], { select: [`node:${newId}`] })}
                   onSelect={selectFromCanvas}
                   onReveal={revealLine}
+                  onPeek={peekLine}
                 />
               )}
               {!preview && (

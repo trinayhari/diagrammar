@@ -3,9 +3,9 @@
  * import `.drawio` files (plain or compressed) back into Diagrammar source, keeping the positions.
  */
 import { parse } from '../parser.js';
-import { isValidId } from '../edits.js';
+import { applyEdit, isValidId } from '../edits.js';
 import { layoutBounds, nodeGeometry } from '../layout.js';
-import { SHAPES, type ArrowHead, type Attrs, type Box, type Diagram, type DiagramNode, type Direction, type EdgeStyle, type IconResolver, type Layout, type Point, type Shape } from '../types.js';
+import { SHAPES, type TableRow, type ArrowHead, type Attrs, type Box, type Diagram, type DiagramNode, type Direction, type EdgeStyle, type IconResolver, type Layout, type Point, type Shape } from '../types.js';
 import {
   SourceBuilder,
   base64DecodeBytes,
@@ -32,6 +32,8 @@ import { tint } from '../colors.js';
 import { edgeColor } from '../style.js';
 import { isGroupKind } from '../kinds.js';
 import { findAll, parseXml, type XmlElement } from './xml.js';
+import { TABLE_HEADER, TABLE_PAD_X, ROW_HEIGHT, isCrowsFoot, monoWidth, rowBadges, tableGeometry } from '../table.js';
+import { textWidth } from '../measure.js';
 
 export interface DrawioExportOptions {
   /** Resolve icons so icon nodes embed their SVG (`image=data:image/svg+xml,...`). Without it they become labelled boxes. */
@@ -98,6 +100,11 @@ const DRAWIO_ARROW: Record<ArrowHead, [string, string]> = {
   open: ['open', '0'],
   diamond: ['diamond', '1'],
   circle: ['oval', '0'],
+  one: ['ERmandOne', '0'],
+  'zero-or-one': ['ERzeroToOne', '0'],
+  many: ['ERmany', '0'],
+  'one-or-many': ['ERoneToMany', '0'],
+  'zero-or-many': ['ERzeroToMany', '0'],
 };
 
 /** draw.io's AWS group shapes for the AWS kinds (its group icons, in its `mxgraph.aws4` stencils). */
@@ -170,9 +177,20 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
 
   // Geometry actually used for each node (icons and people are drawn smaller than their Diagrammar box).
   const cellBox = new Map<string, Box>();
+  /** Cells of table rows, by "table\u0000row": their id and box (absolute, as in the layout), for edges to attach to. */
+  const rowCells = new Map<string, { id: string; box: Box }>();
+  const taken = new Set([...diagram.nodes.map((n) => n.id), ...diagram.groups.map((g) => g.id)]);
   for (const n of diagram.nodes) {
     const box = layout.nodes[n.id];
     if (!box) continue;
+    if (n.shape === 'table') {
+      const parent = n.parent && layout.groups[n.parent] ? n.parent : null;
+      const p = parentBox(parent);
+      const a = abs(box);
+      cells.push(...drawioTable(n, { x: a.x - p.x, y: a.y - p.y, w: box.w, h: box.h }, parent ?? '1', theme, taken, (row, id, y, h) => rowCells.set(`${n.id}\u0000${row}`, { id, box: { x: box.x, y: box.y + y, w: box.w, h } })));
+      cellBox.set(n.id, { x: a.x, y: a.y, w: box.w, h: box.h });
+      continue;
+    }
     const c = nodeColors(n, theme);
     const parent = n.parent && layout.groups[n.parent] ? n.parent : null;
     const p = parentBox(parent);
@@ -272,27 +290,33 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
       style.dashed = 1;
       style.dashPattern = '1 3';
     }
+    // Crow's feet need more room than draw.io's 5 px heads to read.
+    if (DRAWIO_ARROW[e.arrowEnd][0].startsWith('ER')) style.endSize = 10;
+    if (DRAWIO_ARROW[e.arrowStart][0].startsWith('ER')) style.startSize = 10;
+    // An end at a table's row attaches to the row's cell, so it stays on the row when the table moves in draw.io.
+    const fromRow = e.fromRow !== undefined ? rowCells.get(`${e.from}\u0000${e.fromRow}`) : undefined;
+    const toRow = e.toRow !== undefined ? rowCells.get(`${e.to}\u0000${e.toRow}`) : undefined;
     const pts = route?.points ?? [];
-    if (pts.length >= 2 && e.from !== e.to) {
-      const anchor = (id: string, pt: Point, kx: string, ky: string) => {
+    if (pts.length >= 2 && (e.from !== e.to || fromRow || toRow)) {
+      const anchor = (id: string, pt: Point, kx: string, ky: string, rowBox?: Box) => {
         const n = diagram.nodes.find((x) => x.id === id);
         // icons and people are drawn smaller than their box; draw.io rotates a queue's (direction=south) constraints
         if (n && (n.shape === 'icon' || n.shape === 'person' || n.shape === 'queue')) return;
-        const raw = layout.nodes[id] ?? layout.groups[id];
+        const raw = rowBox ?? layout.nodes[id] ?? layout.groups[id];
         if (!raw) return;
         style[kx] = frac((pt.x - raw.x) / raw.w);
         style[ky] = frac((pt.y - raw.y) / raw.h);
         style[kx.replace('X', 'Dx')] = 0;
         style[ky.replace('Y', 'Dy')] = 0;
       };
-      anchor(e.from, pts[0], 'exitX', 'exitY');
-      anchor(e.to, pts[pts.length - 1], 'entryX', 'entryY');
+      anchor(e.from, pts[0], 'exitX', 'exitY', fromRow?.box);
+      anchor(e.to, pts[pts.length - 1], 'entryX', 'entryY', toRow?.box);
     }
-    const bends = pts.length > 2 && e.from !== e.to ? pts.slice(1, -1).map(abs) : [];
+    const bends = pts.length > 2 && (e.from !== e.to || fromRow || toRow) ? pts.slice(1, -1).map(abs) : [];
     const points = bends.length ? `<Array as="points">${bends.map((q) => `<mxPoint x="${fmt(q.x - p.x)}" y="${fmt(q.y - p.y)}"/>`).join('')}</Array>` : '';
     const value = e.label ? escapeXml(escapeHtml(e.label).replace(/\n/g, '<br>')) : '';
     cells.push(
-      `<mxCell id="${escapeXml(e.id)}" value="${value}" style="${styleString(style)}" edge="1" parent="${escapeXml(container ?? '1')}" source="${escapeXml(e.from)}" target="${escapeXml(e.to)}"><mxGeometry relative="1" as="geometry">${points}</mxGeometry></mxCell>`,
+      `<mxCell id="${escapeXml(e.id)}" value="${value}" style="${styleString(style)}" edge="1" parent="${escapeXml(container ?? '1')}" source="${escapeXml(fromRow?.id ?? e.from)}" target="${escapeXml(toRow?.id ?? e.to)}"><mxGeometry relative="1" as="geometry">${points}</mxGeometry></mxCell>`,
     );
   }
 
@@ -313,6 +337,96 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
     `  </diagram>\n` +
     `</mxfile>\n`
   );
+}
+
+/** Key column colors (as Diagrammar's badges): PK amber, FK blue, UK violet. */
+const KEY_INK: Record<string, { light: string; dark: string }> = { PK: { light: '#8a5300', dark: '#f5c451' }, FK: { light: '#1f4fb4', dark: '#93b4f8' }, UK: { light: '#5b33b6', dark: '#c2b0f7' } };
+const KEY_SIZE = 10;
+const TYPE_SIZE = 11;
+
+/**
+ * A table as draw.io's own ER table (its "Entity Relation" palette's shape=table): a header with the name, one
+ * shape=tableRow cell per row (edges attach to these), each with partialRectangle cells for the key (PK, FK, UK),
+ * the name (bold for a primary key, the note under it) and the type. Same box as the layout's; rows at the same y.
+ */
+function drawioTable(n: DiagramNode, box: Box, parent: string, theme: string, taken: Set<string>, onRow: (row: string, id: string, y: number, h: number) => void): string[] {
+  const geo = tableGeometry(n);
+  const c = nodeColors(n, theme);
+  const t = c.theme;
+  const headerFill = c.colored || n.fill ? c.fill : t.tileFill;
+  const bodyFill = n.fill ? c.fill : t.nodeFill;
+  const keyText = geo.rows.map((g) => rowBadges(g.row).join(', '));
+  const keyW = keyText.some(Boolean) ? Math.ceil(Math.max(...keyText.map((k) => textWidth(k, KEY_SIZE, true))) + TABLE_PAD_X + 6) : 0;
+  const typeW = geo.rows.some((g) => g.type) ? Math.ceil(Math.max(...geo.rows.map((g) => monoWidth(g.type, TYPE_SIZE))) + TABLE_PAD_X + 8) : 0;
+  const nameW = Math.max(20, box.w - keyW - typeW);
+  const cellId = (raw: string) => {
+    let id = raw;
+    for (let k = 2; taken.has(id); k++) id = `${raw}#${k}`;
+    taken.add(id);
+    return id;
+  };
+  const style = styleString({
+    shape: 'table',
+    startSize: TABLE_HEADER,
+    container: 1,
+    collapsible: 0,
+    childLayout: 'tableLayout',
+    fixedRows: 1,
+    rowLines: 0,
+    columnLines: 0,
+    fontStyle: 1,
+    align: 'left',
+    spacingLeft: TABLE_PAD_X - 2,
+    resizeLast: 1,
+    html: 1,
+    whiteSpace: 'wrap',
+    rounded: 1,
+    arcSize: 6,
+    absoluteArcSize: 1,
+    fillColor: opaque(headerFill),
+    swimlaneFillColor: opaque(bodyFill),
+    strokeColor: opaque(c.stroke),
+    fontColor: opaque(c.text),
+    fontSize: 13,
+    strokeWidth: 1.25,
+    fdShape: 'table',
+    fdIcon: n.icon,
+    fdWidth: n.width,
+    fdHeight: n.height,
+  });
+  const value = escapeXml(escapeHtml(n.label));
+  const geomXml = `<mxGeometry x="${fmt(box.x)}" y="${fmt(box.y)}" width="${fmt(box.w)}" height="${fmt(box.h)}" as="geometry"/>`;
+  const out: string[] = [];
+  if (n.note || n.link) {
+    const extra = (n.note ? ` tooltip="${escapeXml(n.note)}"` : '') + (n.link ? ` link="${escapeXml(n.link)}"` : '');
+    out.push(`<UserObject label="${value}"${extra} id="${escapeXml(n.id)}"><mxCell style="${style}" vertex="1" parent="${escapeXml(parent)}">${geomXml}</mxCell></UserObject>`);
+  } else out.push(`<mxCell id="${escapeXml(n.id)}" value="${value}" style="${style}" vertex="1" parent="${escapeXml(parent)}">${geomXml}</mxCell>`);
+  const part = { shape: 'partialRectangle', connectable: 0, fillColor: 'none', top: 0, left: 0, bottom: 0, right: 0, overflow: 'hidden', whiteSpace: 'wrap', html: 1 };
+  geo.rows.forEach((g, i) => {
+    const r = g.row;
+    // The last row takes the table's bottom padding, so the rows fill the body as tableLayout expects.
+    const h = i === geo.rows.length - 1 ? box.h - g.y : g.h;
+    const rowId = cellId(`${n.id}.${r.name}`);
+    onRow(r.name, rowId, g.y, h);
+    const noted = g.noteLines.length > 0;
+    const v = { verticalAlign: noted ? 'top' : 'middle', spacingTop: noted ? Math.round((ROW_HEIGHT - 16) / 2) : undefined };
+    out.push(
+      `<mxCell id="${escapeXml(rowId)}" value="" style="${styleString({ shape: 'tableRow', horizontal: 0, startSize: 0, swimlaneHead: 0, swimlaneBody: 0, fillColor: 'none', collapsible: 0, dropTarget: 0, points: '[[0,0.5],[1,0.5]]', portConstraint: 'eastwest', top: 0, left: 0, right: 0, bottom: 0, fdRow: 1 })}" vertex="1" parent="${escapeXml(n.id)}"><mxGeometry y="${fmt(g.y)}" width="${fmt(box.w)}" height="${fmt(h)}" as="geometry"/></mxCell>`,
+    );
+    const cell = (suffix: string, html: string, x: number, w: number, st: Record<string, string | number | undefined>) =>
+      out.push(
+        `<mxCell id="${escapeXml(cellId(`${rowId}#${suffix}`))}" value="${escapeXml(html)}" style="${styleString({ ...part, ...st })}" vertex="1" parent="${escapeXml(rowId)}"><mxGeometry x="${fmt(x)}" width="${fmt(w)}" height="${fmt(h)}" as="geometry"><mxRectangle width="${fmt(w)}" height="${fmt(h)}" as="alternateBounds"/></mxGeometry></mxCell>`,
+      );
+    if (keyW) {
+      const first = rowBadges(r)[0];
+      cell('key', escapeHtml(keyText[i]), 0, keyW, { ...v, align: 'center', fontSize: KEY_SIZE, fontStyle: 1, fontColor: first ? (t.dark ? KEY_INK[first].dark : KEY_INK[first].light) : undefined, fdKey: 1 });
+    }
+    const note = noted ? `<br><font style="font-size: 11px;" color="${opaque(t.mutedText)}">${escapeHtml(r.note!).replace(/\n/g, '<br>')}</font>` : '';
+    cell('name', escapeHtml(r.name) + note, keyW, nameW, { ...v, align: 'left', spacingLeft: keyW ? 2 : TABLE_PAD_X - 2, fontSize: 12, fontStyle: r.pk ? 1 : 0, fontColor: opaque(c.text), fdName: 1 });
+    if (typeW)
+      cell('type', escapeHtml(g.type), keyW + nameW, box.w - keyW - nameW, { ...v, align: 'right', spacingRight: TABLE_PAD_X - 2, fontSize: TYPE_SIZE, fontFamily: 'monospace', fontColor: opaque(t.mutedText), fdType: 1 });
+  });
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -516,6 +630,30 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
   const isLayer = (c: Cell | undefined) => !!c && !c.vertex && !c.edge && (!c.parent || !byId.get(c.parent)?.vertex);
   const text = (c: Cell) => (c.style.html === '1' || /<[a-z][^>]*>|&[a-z#0-9]+;/i.test(c.value) ? htmlToText(c.value) : c.value).trim();
 
+  // Tables: draw.io's ER table (shape=table, a shape=tableRow child per row, cells in each row), ours included.
+  // Each becomes one table node; its row and cell children aren't shapes of their own.
+  const tables = new Map<string, Omit<TableRow, 'line'>[]>();
+  /** Row (and row cell) id → [table cell id, row name]. */
+  const inTable = new Map<string, [string, string | undefined]>();
+  {
+    const kids = new Map<string, Cell[]>();
+    for (const c of cells) if (c.vertex) kids.set(c.parent, [...(kids.get(c.parent) ?? []), c]);
+    const isTable = (c: Cell) => c.vertex && (c.style.fdShape === 'table' || (c.style.shape ?? c.base) === 'table');
+    for (const t of cells) {
+      if (!isTable(t) || inTable.has(t.id)) continue;
+      const rows: Omit<TableRow, 'line'>[] = [];
+      const rowCells = (kids.get(t.id) ?? []).filter((c) => (c.style.shape ?? c.base) === 'tableRow').sort((a, c) => finite(a.geo?.y) - finite(c.geo?.y));
+      for (const rc of rowCells) {
+        const parts = (kids.get(rc.id) ?? []).sort((a, c) => finite(a.geo?.x) - finite(c.geo?.x));
+        const row = tableRowOf(parts.map((p) => ({ text: text(p), key: p.style.fdKey === '1' })));
+        const name = row && !rows.some((r) => r.name === row.name) ? row.name : undefined;
+        if (row && name) rows.push(row);
+        for (const c of [rc, ...parts]) inTable.set(c.id, [t.id, name]);
+      }
+      tables.set(t.id, rows);
+    }
+  }
+
   // Title
   const titleCell = cells.find((c) => c.style.fdTitle === '1');
   if (titleCell) b.title = text(titleCell);
@@ -531,7 +669,7 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     }
   }
 
-  const vertices = cells.filter((c) => c.vertex && c !== titleCell && !byId.get(c.parent)?.edge);
+  const vertices = cells.filter((c) => c.vertex && c !== titleCell && !byId.get(c.parent)?.edge && !inTable.has(c.id));
   const childCount = new Map<string, number>();
   for (const v of vertices) childCount.set(v.parent, (childCount.get(v.parent) ?? 0) + 1);
   // Invisible draw.io "group" cells (selection groups) are flattened; containers become groups.
@@ -636,7 +774,7 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
   const shapes = new Map<string, ShapeInfo>();
   for (const v of vertices) {
     if (invisibleGroup(v)) continue;
-    const info: ShapeInfo = isContainer(v) ? {} : guessShape(v, unknownShapes);
+    const info: ShapeInfo = isContainer(v) || tables.has(v.id) ? {} : guessShape(v, unknownShapes);
     shapes.set(v.id, info);
     const label = text(v);
     const nice = isValidId(v.id) && !AUTO_ID.test(v.id) && v.id.length <= 40 && !/^\d/.test(v.id);
@@ -667,6 +805,20 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
   for (const v of nodeCells) {
     const info = shapes.get(v.id) ?? {};
     const attrs: Attrs = {};
+    const rows = tables.get(v.id);
+    if (rows) {
+      // The header's fill is the table's color; Diagrammar's own plain header gray isn't one.
+      const header = normalizeColor(v.style.fillColor);
+      Object.assign(attrs, dropDefaultColors(colorAttrs({ fill: header && !['#f0efef', '#262324'].includes(header) ? header : undefined, stroke: v.style.strokeColor }), 'node'));
+      if (v.style.fdIcon) attrs.icon = v.style.fdIcon;
+      if (v.style.fdWidth) attrs.width = v.style.fdWidth;
+      if (v.style.fdHeight) attrs.height = v.style.fdHeight;
+      if (v.tooltip) attrs.note = v.tooltip;
+      if (v.link && !/^data:/.test(v.link)) attrs.link = v.link;
+      const p = effectiveParent(v);
+      b.node(fdId.get(v.id)!, text(v), attrs, p && fdId.has(p.id) ? fdId.get(p.id)! : null).rows = rows;
+      continue;
+    }
     if (info.icon) attrs.icon = info.icon;
     if (info.shape && info.shape !== 'rounded' && !(info.shape === 'icon' && info.icon)) attrs.shape = info.shape;
     if (info.stencil) {
@@ -697,6 +849,12 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
 
   // Edges
   const resolveEnd = (id?: string): string | undefined => {
+    // A table's row: `table.row` (the table itself when the row's name can't be written in an edge).
+    const row = id ? inTable.get(id) : undefined;
+    if (row) {
+      const t = fdId.get(row[0]);
+      return t && row[1] && /^[A-Za-z_][A-Za-z0-9_]*(?:[-.][A-Za-z0-9_]+)*$/.test(row[1]) ? `${t}.${row[1]}` : t;
+    }
     let c = id ? byId.get(id) : undefined;
     while (c && !fdId.has(c.id)) c = c.vertex ? byId.get(c.parent) : undefined;
     return c ? fdId.get(c.id) : undefined;
@@ -721,6 +879,12 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     const head = (v: string | undefined, dflt: ArrowHead): ArrowHead => {
       if (v === undefined || v === '') return dflt;
       if (v === 'none') return 'none';
+      // draw.io's ER (crow's foot) ends
+      if (/^ER(mandOne|one)$/i.test(v)) return 'one';
+      if (/^ERzeroToOne$/i.test(v)) return 'zero-or-one';
+      if (/^ERoneToMany$/i.test(v)) return 'one-or-many';
+      if (/^ERzeroToMany$/i.test(v)) return 'zero-or-many';
+      if (/^ERmany$/i.test(v)) return 'many';
       if (/^open/.test(v)) return 'open';
       if (/^(oval|circle|dot)/.test(v)) return 'circle';
       if (/^diamond/.test(v)) return 'diamond';
@@ -729,7 +893,9 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     const style: EdgeStyle = s.dashed === '1' ? (/^\s*[0-2](\s|$)/.test(s.dashPattern ?? '') ? 'dotted' : 'dashed') : 'solid';
     const width = Number(s.strokeWidth ?? 1);
     const o = orient(from, to, { style, start: head(s.startArrow, 'none'), end: head(s.endArrow, 'arrow'), thick: width >= 2.5 && style === 'solid' });
-    const { op, attrs } = edgeOperator(o.sem);
+    const { op: plainOp, attrs } = edgeOperator(o.sem);
+    // Crow's feet at both ends are a relationship, not a two-way arrow: `a -> b [start: …, arrow: …]` reads better.
+    const op = isCrowsFoot(o.sem.start) && isCrowsFoot(o.sem.end) && !o.sem.thick ? (style === 'solid' ? '->' : '..>') : plainOp;
     const color = normalizeColor(s.strokeColor);
     if (color && !/^#(000|000000|64748b|8b8e98|9a9596|8e898a)$/.test(color)) attrs.color = paletteName(color)!;
     if (width >= 2 && width < 2.5) attrs.thickness = String(width);
@@ -768,7 +934,51 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     }
     spreadApart(pinned, b.positions);
   }
-  return { source: b.toString(), warnings };
+  const source = b.toString();
+  // A drawing of only tables is an ER diagram: say so, so it reads (and exports to Mermaid) as one.
+  const parsed = parse(source).diagram;
+  if (parsed.nodes.length && parsed.nodes.every((n) => n.shape === 'table') && !parsed.kindSet) return { source: applyEdit(source, { op: 'set', key: 'kind', value: 'er' }), warnings };
+  return { source, warnings };
+}
+
+const KEY_WORD = /^(pk|fk|uk|uq|u|ak)\d*$/i;
+
+/**
+ * A row of a draw.io table from its cells' texts, left to right: a key cell (PK, FK, "PK, FK", UK…), the name (a
+ * note on the lines under it), the type; or "name: type" / "name type" in one cell. Undefined without a name.
+ */
+function tableRowOf(parts: { text: string; key: boolean }[]): Omit<TableRow, 'line'> | undefined {
+  const keys: string[] = [];
+  const rest: string[] = [];
+  // With a key column (our own export's), only it holds keys: a row named "u" or "pk" is a name.
+  const keyColumn = parts.some((p) => p.key);
+  for (const p of parts) {
+    if (!p.text) continue;
+    const words = p.text.split(/[\s,|/]+/).filter(Boolean);
+    if (p.key || (!keyColumn && words.every((w) => KEY_WORD.test(w)))) keys.push(...words.map((w) => w.toUpperCase()));
+    else rest.push(p.text);
+  }
+  if (!rest.length) return undefined;
+  const [first, ...more] = rest[0].split('\n');
+  let name = first.trim().replace(/^[+\-#~]\s*/, '');
+  let type = rest[1]?.split('\n')[0].trim();
+  if (!type) {
+    const m = /^(.+?)\s*:\s*(.+)$/.exec(name) ?? /^(\S+)\s+(.+)$/.exec(name);
+    if (m) [name, type] = [m[1], m[2]];
+  }
+  if (!name) return undefined;
+  const row: Omit<TableRow, 'line'> = { name };
+  if (type?.endsWith('?')) {
+    type = type.slice(0, -1).trim();
+    row.nullable = true;
+  }
+  if (type) row.type = type;
+  if (keys.some((k) => k.startsWith('PK'))) row.pk = true;
+  if (keys.some((k) => k.startsWith('FK'))) row.fk = true;
+  if (keys.some((k) => /^(UK|UQ|U|AK)/.test(k))) row.unique = true;
+  const note = more.join(' ').trim();
+  if (note) row.note = note;
+  return row;
 }
 
 interface Pinned {

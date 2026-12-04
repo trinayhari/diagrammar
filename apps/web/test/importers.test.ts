@@ -40,13 +40,13 @@ describe('format detection', () => {
   it('sniffs Mermaid with Windows line endings and front matter', () => {
     expect(sniffFormat('---\r\ntitle: Flow\r\n---\r\nflowchart LR\r\n  A --> B\r\n')).toBe('mermaid');
   });
-  it('detects other Mermaid diagram types as Mermaid, so the importer says only flowcharts import', async () => {
+  it('detects other Mermaid diagram types as Mermaid, so the importer names what it imports', async () => {
     for (const head of ['sequenceDiagram', 'classDiagram', 'stateDiagram-v2', 'erDiagram', 'gantt', 'C4Context', 'mindmap']) {
       expect(sniffFormat(`${head}\n  x\n`), head).toBe('mermaid');
     }
     const r = await runImport('mermaid', [{ path: 'pasted', content: 'sequenceDiagram\n  Alice->>John: Hi\n' }]);
     expect(r.source).toBe('');
-    expect(r.warnings.join(' ')).toMatch(/only flowcharts/);
+    expect(r.warnings.join(' ')).toMatch(/"sequenceDiagram" diagrams aren't supported yet; Diagrammar imports: flowchart/);
   });
   it('picks the most common format across files', () => {
     expect(detectFormat([fixture('terraform-modules/main.tf'), { path: 'README.md', content: 'hi' }, { path: 'vars.tf', content: '' }])).toBe('terraform');
@@ -101,5 +101,36 @@ describe('suggestImportName', () => {
     expect(suggestImportName([{ path: 'Order Flow.drawio', content: '' }], '', [], 'drawio')).toBe('order-flow');
     expect(suggestImportName([{ path: 'main.tf', content: '' }], 'title "Terraform infrastructure"\n', [], 'terraform')).toBe('terraform');
     expect(suggestImportName([{ path: 'pasted', content: '' }], 'title "Platform overview"\n', ['platform-overview'], 'mermaid')).toBe('platform-overview-2');
+  });
+});
+
+describe('SQL import', () => {
+  it('detects SQL from the .sql extension and from CREATE TABLE / ALTER TABLE text', () => {
+    expect(detectFileFormat({ path: 'db/schema.sql', content: '' })).toBe('sql');
+    expect(detectFileFormat({ path: '001_init.up.sql', content: 'select 1' })).toBe('sql');
+    expect(sniffFormat('-- schema\nCREATE TABLE users (\n  id serial primary key\n);')).toBe('sql');
+    expect(sniffFormat('/* dump */\ncreate table if not exists t (a int);')).toBe('sql');
+    expect(sniffFormat('CREATE TEMPORARY TABLE t (a int);')).toBe('sql');
+    expect(sniffFormat('ALTER TABLE users ADD COLUMN bio text;')).toBe('sql');
+    expect(sniffFormat('SET NAMES utf8;\nCREATE TABLE `t` (`a` int) ENGINE=InnoDB;')).toBe('sql');
+    // a Diagrammar ER source isn't SQL
+    expect(sniffFormat('kind er\nusers { id: uuid [pk] }\norders.user_id -> users.id\n')).toBe('diagrammar');
+  });
+  it('treats a migrations folder as one multi-file import, in file-name order', async () => {
+    const files = [
+      { path: 'migrations/2_posts.sql', content: 'CREATE TABLE posts (id int primary key, user_id int references users);' },
+      { path: 'migrations/1_users.sql', content: 'CREATE TABLE users (id int primary key);' },
+      { path: 'migrations/1_users.down.sql', content: 'DROP TABLE users;' },
+    ];
+    expect(detectFormat(files)).toBe('sql');
+    const r = await runImport('sql', files);
+    const d = parse(r.source).diagram;
+    expect(d.diagnostics).toEqual([]);
+    expect(d.kind).toBe('er');
+    expect(d.nodes.map((n) => n.id)).toEqual(['users', 'posts']);
+    expect(d.edges.map((e) => e.id)).toEqual(['posts.user_id->users.id']);
+    expect(r.warnings).toEqual([expect.stringMatching(/Skipped 1 down migration/)]);
+    expect(suggestImportName(files, r.source, [], 'sql')).toBe('schema');
+    expect(suggestImportName([{ path: 'blog.sql', content: '' }], r.source, [], 'sql')).toBe('blog');
   });
 });

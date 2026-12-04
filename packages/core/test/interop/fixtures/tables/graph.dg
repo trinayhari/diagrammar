@@ -1,0 +1,25 @@
+title "Checkout"
+user: Customer [shape: person]
+group aws "AWS" [color: orange] {
+  group vpc "VPC" {
+    api: API Gateway [icon: logos:aws-api-gateway]
+    svc: Order service [color: blue, note: "Owns orders", link: https://example.com]
+    check: Valid? [shape: diamond]
+  }
+  db: Orders DB [shape: cylinder, color: green]
+  q: Jobs [shape: queue]
+}
+hex: Hex [shape: hexagon]
+doc: Doc [shape: document]
+tx: Just text [shape: text]
+user -> api: HTTPS
+api -> svc -> check
+check -> db: yes
+check ..> q: no
+q => hex
+db <-> svc
+svc -- hex
+hex -> doc [style: dotted, color: red, arrow: open]
+doc -> tx [arrow: diamond, start: circle]
+svc -> svc: retry
+user -> aws: signs in

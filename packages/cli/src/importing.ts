@@ -13,6 +13,7 @@ import {
   importDrawio,
   importKubernetes,
   importMermaid,
+  importSql,
   importTerraform,
   parse,
   type Direction,
@@ -22,8 +23,8 @@ import {
 import { DiagrammarError } from './errors.js';
 import { DATA_DIRS, env } from './names.js';
 
-export type ImportFormat = 'mermaid' | 'dot' | 'drawio' | 'kubernetes' | 'helm' | 'terraform' | 'compose';
-export const IMPORT_FORMATS: ImportFormat[] = ['mermaid', 'dot', 'drawio', 'kubernetes', 'helm', 'terraform', 'compose'];
+export type ImportFormat = 'mermaid' | 'dot' | 'drawio' | 'kubernetes' | 'helm' | 'terraform' | 'compose' | 'sql';
+export const IMPORT_FORMATS: ImportFormat[] = ['mermaid', 'dot', 'drawio', 'kubernetes', 'helm', 'terraform', 'compose', 'sql'];
 
 /** Names people also use for the formats (CLI and HTTP accept them). */
 const ALIASES: Record<string, ImportFormat> = {
@@ -38,6 +39,12 @@ const ALIASES: Record<string, ImportFormat> = {
   hcl: 'terraform',
   'docker-compose': 'compose',
   'docker compose': 'compose',
+  ddl: 'sql',
+  postgres: 'sql',
+  postgresql: 'sql',
+  mysql: 'sql',
+  sqlite: 'sql',
+  migrations: 'sql',
 };
 
 export function parseImportFormat(s: string): ImportFormat | undefined {
@@ -53,6 +60,7 @@ export const FORMAT_LABEL: Record<ImportFormat, string> = {
   helm: 'Helm',
   terraform: 'Terraform',
   compose: 'Docker Compose',
+  sql: 'SQL',
 };
 
 /** File names each format reads. Anything else is refused, so a path can't pull a key file or a .env into a diagram. */
@@ -63,6 +71,7 @@ const FILE_PATTERNS: Record<Exclude<ImportFormat, 'helm'>, RegExp> = {
   kubernetes: /\.(ya?ml|json)$/i,
   terraform: /\.tf(\.json)?$/i,
   compose: /\.ya?ml$/i,
+  sql: /\.sql$/i,
 };
 const EXTENSIONS_TEXT: Record<Exclude<ImportFormat, 'helm'>, string> = {
   mermaid: '.mmd or .mermaid',
@@ -71,9 +80,10 @@ const EXTENSIONS_TEXT: Record<Exclude<ImportFormat, 'helm'>, string> = {
   kubernetes: '.yaml, .yml or .json',
   terraform: '.tf or .tf.json',
   compose: '.yaml or .yml',
+  sql: '.sql',
 };
 /** Formats that read a whole folder (recursively). */
-const FOLDER_FORMATS = new Set<ImportFormat>(['kubernetes', 'terraform']);
+const FOLDER_FORMATS = new Set<ImportFormat>(['kubernetes', 'terraform', 'sql']);
 const COMPOSE_NAMES = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml'];
 
 export interface ImportLimits {
@@ -190,7 +200,8 @@ export async function resolveInputPath(path: string, ctx: PathContext): Promise<
 /**
  * Read the input for `format` from a file or folder. Folders: Kubernetes reads every .yaml/.yml/.json and
  * Terraform every .tf/.tf.json below it (skipping dot-folders such as .terraform and .git, node_modules and
- * symlinked folders); Compose looks for compose.yaml / docker-compose.yml in it. Throws ImportError with a hint.
+ * symlinked folders), SQL every .sql (migrations, applied in file-name order by the importer); Compose looks for
+ * compose.yaml / docker-compose.yml in it. Throws ImportError with a hint.
  */
 export async function readImportPath(format: Exclude<ImportFormat, 'helm'>, path: string, ctx: PathContext): Promise<ImportInput> {
   const limits = { ...IMPORT_LIMITS, ...ctx.limits };
@@ -558,6 +569,9 @@ export async function convertImport(format: ImportFormat, input: { text: string 
     case 'compose':
       res = importDockerCompose(text, o);
       break;
+    case 'sql':
+      res = importSql(files ?? text, o);
+      break;
   }
   // Mermaid, DOT and draw.io take no options: apply title/direction on top.
   if ((opts.title || opts.direction) && ['mermaid', 'dot', 'drawio'].includes(format) && res.source.trim()) res = { ...res, source: setDirectives(res.source, opts) };
@@ -569,7 +583,12 @@ function setDirectives(source: string, opts: ConvertOptions): string {
   let s = source;
   const put = (key: 'title' | 'direction', value: string) => {
     const re = new RegExp(`^${key}\\b.*$`, 'm');
-    s = re.test(s) ? s.replace(re, `${key} ${value}`) : `${key} ${value}\n${s}`;
+    if (re.test(s)) s = s.replace(re, `${key} ${value}`);
+    else {
+      // After a kind line (`kind er` stays first), else at the top.
+      const kind = /^kind\s+\S+[^\n]*\n/.exec(s);
+      s = kind ? `${kind[0]}${key} ${value}\n${s.slice(kind[0].length)}` : `${key} ${value}\n${s}`;
+    }
   };
   if (opts.direction) put('direction', opts.direction);
   if (opts.title) put('title', JSON.stringify(opts.title));
@@ -583,7 +602,7 @@ export function isEmptyImport(res: ImportResult): boolean {
 }
 
 /** Folder names that say what's in them but not whose it is: "terraform" alone would clash across projects. */
-const GENERIC_DIRS = /^(terraform|tf|infra|infrastructure|iac|k8s|kube|kubernetes|kubernetes-manifests|manifests|deploy|deployment|deployments|helm|helm-chart|helm-charts|chart|charts|compose|docker|ops|devops)$/;
+const GENERIC_DIRS = /^(terraform|tf|infra|infrastructure|iac|k8s|kube|kubernetes|kubernetes-manifests|manifests|deploy|deployment|deployments|helm|helm-chart|helm-charts|chart|charts|compose|docker|ops|devops|migrations|migrate|sql)$/;
 
 /**
  * A diagram name for an import, from the file or folder name ("infra/main.tf" → "infra"). A generic

@@ -1,0 +1,62 @@
+kind er
+title "SaaS billing"
+
+organizations: Organizations {
+  id: uuid [pk]
+  name: text
+  stripe_customer_id: text [unique, null]
+  created_at: timestamptz
+}
+users: Users {
+  id: uuid [pk]
+  org_id: uuid [fk]
+  email: citext [unique]
+  role: text [note: "owner, admin or member"]
+}
+plans: Plans {
+  id: text [pk, note: "e.g. pro-monthly"]
+  name: text
+  price_cents: int
+  interval: text
+}
+subscriptions: Subscriptions {
+  id: uuid [pk]
+  org_id: uuid [fk, unique]
+  plan_id: text [fk]
+  status: text
+  current_period_end: timestamptz
+}
+invoices: Invoices {
+  id: uuid [pk]
+  subscription_id: uuid [fk]
+  amount_cents: int
+  status: text
+  paid_at: timestamptz [null]
+}
+invoice_lines: Invoice lines {
+  id: uuid [pk]
+  invoice_id: uuid [fk]
+  description: text
+  amount_cents: int
+}
+payments: Payments {
+  id: uuid [pk]
+  invoice_id: uuid [fk]
+  method_id: uuid [fk, null]
+  amount_cents: int
+}
+payment_methods: Payment methods {
+  id: uuid [pk]
+  org_id: uuid [fk]
+  brand: text
+  last4: char(4)
+}
+
+users.org_id -> organizations.id: belongs to
+subscriptions.org_id -> organizations.id
+subscriptions.plan_id -> plans.id
+invoices.subscription_id -> subscriptions.id
+invoice_lines.invoice_id -> invoices.id
+payments.invoice_id -> invoices.id
+payments.method_id -> payment_methods.id
+payment_methods.org_id -> organizations.id

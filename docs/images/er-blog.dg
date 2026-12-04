@@ -1,0 +1,49 @@
+kind er
+title "Blog"
+# Imported from SQL migrations: diagrammar import sql db/migrations (or import_diagram {from: "sql"})
+
+users {
+  id: bigserial [pk]
+  email: varchar(255) [unique, note: "Login, stored lower-cased"]
+  username: varchar(50) [unique]
+  password_hash: text
+  created_at: timestamp with time zone
+  avatar_url: text [null]
+}
+
+posts {
+  id: bigserial [pk]
+  author_id: bigint [fk]
+  title: text
+  slug: text [unique]
+  body: text
+  status: varchar(16)
+  published_at: timestamptz [null]
+  created_at: timestamptz
+}
+
+comments {
+  id: bigserial [pk]
+  post_id: bigint [fk]
+  author_id: bigint [fk, null]
+  parent_id: bigint [fk, null]
+  body: text
+  created_at: timestamptz
+}
+
+tags {
+  id: serial [pk]
+  name: text [unique]
+}
+
+post_tags {
+  post_id: bigint [pk, fk]
+  tag_id: integer [pk, fk]
+}
+
+posts.author_id -> users.id
+comments.post_id -> posts.id
+comments.author_id -> users.id
+comments.parent_id -> comments.id
+post_tags.post_id -> posts.id
+post_tags.tag_id -> tags.id

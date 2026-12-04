@@ -12,6 +12,21 @@ import {
   nodeGeometry,
 } from './layout.js';
 import { textWidth } from './measure.js';
+import {
+  BADGE_GAP,
+  BADGE_H,
+  BADGE_SIZE,
+  ROW_NAME_SIZE,
+  ROW_NOTE_LINE,
+  ROW_NOTE_SIZE,
+  ROW_TYPE_SIZE,
+  TABLE_HEADER,
+  TABLE_ICON,
+  TABLE_ICON_GAP,
+  TABLE_PAD_X,
+  TABLE_TITLE_SIZE,
+  tableGeometry,
+} from './table.js';
 import { HEX_INSET, NODE_RADIUS, NOTE_FOLD, PERSON_BODY, PERSON_FIGURE, PERSON_HEAD, SKEW, TILE_RADIUS, cylinderLid, documentWave, queueCap } from './outline.js';
 import {
   THEME_DEFS,
@@ -88,9 +103,20 @@ export function renderSvg(d: Diagram, layout: Layout, opts: RenderOptions = {}):
   out.push('</g>');
 
   out.push('<g class="fd-edges">');
+  // Crow's feet narrow where lines end close together (several at one row), so they don't run into each other.
+  const tips: Point[] = [];
+  for (const e of d.edges) {
+    const pts = layout.edges[e.id]?.points;
+    if (pts && pts.length >= 2) tips.push(pts[0], pts[pts.length - 1]);
+  }
+  const room = (p: Point) => {
+    let near = Infinity;
+    for (const q of tips) if (q !== p && Math.abs(q.x - p.x) < 1) near = Math.min(near, Math.abs(q.y - p.y));
+    return near === Infinity || near < 0.5 ? CROW.spread : Math.max(3, Math.min(CROW.spread, near / 2 - 0.75));
+  };
   for (const e of d.edges) {
     const route = layout.edges[e.id];
-    if (route && route.points.length >= 2) out.push(renderEdge(e, route.points, route.label, theme));
+    if (route && route.points.length >= 2) out.push(renderEdge(e, route.points, route.label, theme, room(route.points[0]), room(route.points[route.points.length - 1])));
   }
   out.push('</g>');
 
@@ -175,11 +201,15 @@ export function arrowLength(kind: string, thickness: number): number {
     case 'open':
       return 1;
     default:
+      // Crow's feet (one, many…) run to the border along the line, so the line isn't shortened for them.
       return 0;
   }
 }
 
-function arrowHead(kind: string, tip: Point, from: Point, color: string, bg: string, thickness: number): string {
+/** Crow's-foot marks, measured back along the line from the border: bars, the foot's three prongs, the open circle. */
+const CROW = { foot: 12, spread: 6.5, r: 3.75 };
+
+function arrowHead(kind: string, tip: Point, from: Point, color: string, bg: string, thickness: number, spread = CROW.spread): string {
   if (kind === 'none') return '';
   const ang = Math.atan2(tip.y - from.y, tip.x - from.x);
   const pt = (along: number, across: number) => ({
@@ -205,6 +235,29 @@ function arrowHead(kind: string, tip: Point, from: Point, color: string, bg: str
       const c = pt(3.5, 0);
       return `<circle cx="${r(c.x)}" cy="${r(c.y)}" r="3.5" fill="${bg}" stroke="${color}" stroke-width="1.5"/>`;
     }
+    case 'one':
+    case 'zero-or-one':
+    case 'many':
+    case 'one-or-many':
+    case 'zero-or-many': {
+      const sw = Math.max(1.25, Math.min(thickness, 2.5));
+      const line = (a: Point, b: Point) => `M${r(a.x)},${r(a.y)}L${r(b.x)},${r(b.y)}`;
+      const bar = (along: number) => line(pt(along, spread), pt(along, -spread));
+      const foot = kind === 'many' || kind === 'one-or-many' || kind === 'zero-or-many';
+      let d = '';
+      if (foot) d += line(pt(CROW.foot, 0), pt(0, spread)) + line(pt(CROW.foot, 0), pt(0, -spread)) + line(pt(CROW.foot, 0), tip);
+      if (kind === 'one') d += bar(7) + bar(12);
+      if (kind === 'zero-or-one') d += bar(7);
+      if (kind === 'one-or-many') d += bar(CROW.foot + 4);
+      let s = `<path d="${d}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round"/>`;
+      const cr = Math.min(CROW.r, spread - 0.5);
+      const ring = kind === 'zero-or-one' ? 12 + cr : kind === 'zero-or-many' ? CROW.foot + 3 + cr : 0;
+      if (ring) {
+        const c = pt(ring, 0);
+        s += `<circle cx="${r(c.x)}" cy="${r(c.y)}" r="${r(cr)}" fill="${bg}" stroke="${color}" stroke-width="${sw}"/>`;
+      }
+      return s;
+    }
     default:
       return poly([tip, pt(L, L / 2), pt(L, -L / 2)]);
   }
@@ -224,7 +277,7 @@ function trim(pts: Point[], atStart: number, atEnd: number): Point[] {
   return p;
 }
 
-function renderEdge(e: DiagramEdge, pts: Point[], label: Box | undefined, t: Theme): string {
+function renderEdge(e: DiagramEdge, pts: Point[], label: Box | undefined, t: Theme, startSpread?: number, endSpread?: number): string {
   const color = edgeColor(e, t);
   const dotted = e.style === 'dotted';
   const width = dotted ? Math.max(2, e.thickness + 0.5) : e.thickness;
@@ -235,8 +288,8 @@ function renderEdge(e: DiagramEdge, pts: Point[], label: Box | undefined, t: The
   let s = `<g data-fd-kind="edge" data-fd-id="${esc(e.id)}">`;
   s += `<path d="${d}" fill="none" stroke="transparent" stroke-width="14" data-fd-hit="1"/>`;
   s += `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}"${dash} stroke-linejoin="round"/>`;
-  s += arrowHead(e.arrowEnd, pts[pts.length - 1], pts[pts.length - 2], color, t.background, e.thickness);
-  s += arrowHead(e.arrowStart, pts[0], pts[1], color, t.background, e.thickness);
+  s += arrowHead(e.arrowEnd, pts[pts.length - 1], pts[pts.length - 2], color, t.background, e.thickness, endSpread);
+  s += arrowHead(e.arrowStart, pts[0], pts[1], color, t.background, e.thickness, startSpread);
   if (e.label && label) s += pill(e.label, label, t);
   return s + '</g>';
 }
@@ -436,7 +489,76 @@ function textLines(lines: string[], x: number, y0: number, lineHeight: number, c
     .join('');
 }
 
+/** Key badge colors (fill, text) in light and dark themes; mono draws them outlined in black. */
+const BADGES: Record<string, { light: [string, string]; dark: [string, string] }> = {
+  PK: { light: ['#fdf0c8', '#8a5300'], dark: ['#3b2f12', '#f5c451'] },
+  FK: { light: ['#e0eafc', '#1f4fb4'], dark: ['#18264a', '#93b4f8'] },
+  UK: { light: ['#ece6fb', '#5b33b6'], dark: ['#2a1c4d', '#c2b0f7'] },
+};
+
+/**
+ * A table: a header band with its name (and icon), then one row per column: name on the left (bold for a primary
+ * key), type right-aligned in mono, key badges at the far right, a note in small type under the row. Each row is a
+ * `data-fd-kind="row"` element (`data-fd-id="table.row"`) inside the table's node, for the editor to hit-test.
+ */
+function renderTable(n: DiagramNode, box: Box, t: Theme, opts: RenderOptions): string {
+  const geo = tableGeometry(n);
+  const { w, h } = box;
+  const c = nodeColors(n, t);
+  const R = 6;
+  const sw = t.nodeStrokeWidth;
+  const headerFill = c.colored || n.fill ? c.fill : t.tileFill;
+  const bodyFill = n.fill ? c.fill : t.nodeFill;
+  const hh = Math.min(TABLE_HEADER, h);
+  let s = `<g data-fd-kind="node" data-fd-id="${esc(n.id)}" data-fd-shape="table" transform="translate(${r(box.x)},${r(box.y)})">`;
+  if (n.note || n.link) s += `<title>${esc([n.note, n.link].filter(Boolean).join('\n'))}</title>`;
+  s += `<rect width="${w}" height="${h}" fill="transparent" data-fd-hit="1"/>`;
+  s += `<rect width="${w}" height="${h}" rx="${R}" fill="${bodyFill}"/>`;
+  s +=
+    hh >= h
+      ? `<rect width="${w}" height="${h}" rx="${R}" fill="${headerFill}"/>`
+      : `<path d="M0,${R}A${R},${R} 0 0 1 ${R},0L${w - R},0A${R},${R} 0 0 1 ${w},${R}L${w},${hh}L0,${hh}Z" fill="${headerFill}"/>` +
+        `<path d="M0,${hh}L${w},${hh}" stroke="${c.stroke}" stroke-width="${sw}"/>`;
+  let tx = TABLE_PAD_X;
+  if (n.icon) {
+    s += inlineIcon(n, tx, (hh - TABLE_ICON) / 2, c, t, opts);
+    tx += TABLE_ICON + TABLE_ICON_GAP;
+  }
+  s += `<text x="${tx}" y="${r(hh / 2)}" font-size="${TABLE_TITLE_SIZE}" font-weight="600" fill="${c.text}" dominant-baseline="central">${esc(n.label)}</text>`;
+  const divider = t.dark ? 'rgba(255,255,255,0.07)' : t.name === 'mono' ? '#d0d0d0' : 'rgba(0,0,0,0.065)';
+  geo.rows.forEach((g, i) => {
+    const row = g.row;
+    s += `<g data-fd-kind="row" data-fd-id="${esc(n.id + '.' + row.name)}" data-fd-table="${esc(n.id)}" data-fd-row="${esc(row.name)}">`;
+    if (row.note) s += `<title>${esc(row.note)}</title>`;
+    s += `<rect y="${g.y}" width="${w}" height="${g.h}" fill="transparent"/>`;
+    if (i > 0) s += `<path d="M${sw / 2},${g.y}L${w - sw / 2},${g.y}" stroke="${divider}" stroke-width="1"/>`;
+    s += `<text x="${TABLE_PAD_X}" y="${r(g.cy)}" font-size="${ROW_NAME_SIZE}" font-weight="${row.pk ? 600 : 400}" fill="${c.text}" dominant-baseline="central" xml:space="preserve">${esc(row.name)}</text>`;
+    if (g.type) {
+      const base = esc(g.type.replace(/\?$/, ''));
+      const q = row.nullable ? `<tspan fill="${t.mutedText}" opacity="0.7">?</tspan>` : '';
+      s += `<text x="${r(geo.typeRight)}" y="${r(g.cy)}" font-family="${esc(t.monoFont)}" font-size="${ROW_TYPE_SIZE}" fill="${t.mutedText}" text-anchor="end" dominant-baseline="central" xml:space="preserve">${base}${q}</text>`;
+    }
+    let bx = geo.badgeX;
+    for (const b of g.badges) {
+      const col = BADGES[b.text];
+      const mono = t.name === 'mono';
+      const [fill, ink] = mono ? ['#ffffff', '#000000'] : t.dark ? col.dark : col.light;
+      s +=
+        `<rect x="${r(bx)}" y="${r(g.cy - BADGE_H / 2)}" width="${b.w}" height="${BADGE_H}" rx="3.5" fill="${fill}"${mono ? ' stroke="#000000" stroke-width="0.75"' : ''}/>` +
+        `<text x="${r(bx + b.w / 2)}" y="${r(g.cy)}" font-size="${BADGE_SIZE}" font-weight="600" letter-spacing="0.3" fill="${ink}" text-anchor="middle" dominant-baseline="central">${b.text}</text>`;
+      bx += b.w + BADGE_GAP;
+    }
+    g.noteLines.forEach((l, k) => {
+      s += `<text x="${TABLE_PAD_X}" y="${r(g.cy + 14 + k * ROW_NOTE_LINE)}" font-size="${ROW_NOTE_SIZE}" fill="${t.mutedText}" dominant-baseline="central">${esc(l)}</text>`;
+    });
+    s += '</g>';
+  });
+  s += `<rect x="${sw / 2}" y="${sw / 2}" width="${r(w - sw)}" height="${r(h - sw)}" rx="${R}" fill="none" stroke="${c.stroke}" stroke-width="${sw}"/>`;
+  return s + '</g>';
+}
+
 function renderNode(n: DiagramNode, box: Box, t: Theme, opts: RenderOptions): string {
+  if (n.shape === 'table') return renderTable(n, box, t, opts);
   const geo = nodeGeometry(n);
   const { lines, sub, fontSize, lineHeight } = geo;
   const { w, h } = box;

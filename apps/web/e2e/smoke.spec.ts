@@ -80,7 +80,7 @@ test('import: paste Mermaid, upload draw.io, preview live, create diagrams', asy
   // Paste a Mermaid flowchart: detected, converted and previewed in the browser.
   await page.getByTestId('import-button').click();
   await page.getByTestId('import-text').fill('flowchart LR\n  subgraph backend [Backend]\n    api(API) --> db[(Orders DB)]\n  end\n  web[Web app] -->|HTTPS| api\n');
-  await expect(page.getByTestId('import-format')).toHaveText('Mermaid flowchart');
+  await expect(page.getByTestId('import-format')).toHaveText('Mermaid (flowchart, erDiagram)');
   await expect(page.getByTestId('import-counts')).toHaveText('3 nodes · 2 edges · 1 group');
   await expect(page.getByTestId('import-preview').locator('svg [data-fd-kind="node"][data-fd-id="db"]')).toBeVisible();
   await page.getByTestId('import-name').fill('from-mermaid');

@@ -43,11 +43,11 @@ export function lineOf(d: Diagram, r: ElementRef): number | undefined {
   return d.groups.find((g) => g.id === r.id)?.line;
 }
 
-/** Elements declared on a source line: a node line, an edge line (all its pairs), a group's opening or closing brace, or a layout entry. */
+/** Elements declared on a source line: a node line, a table's row or closing brace, an edge line (all its pairs), a group's opening or closing brace, or a layout entry. */
 export function elementsAtLine(res: ParseResult, line: number): ElementRef[] {
   const out: ElementRef[] = [];
   for (const s of walk(res.statements)) {
-    if (s.kind === 'node' && s.line === line) out.push({ kind: 'node', id: s.id });
+    if (s.kind === 'node' && (s.line === line || (s.rows && (s.endLine === line || s.rows.some((r) => r.line === line))))) out.push({ kind: 'node', id: s.id });
     else if (s.kind === 'group' && (s.line === line || s.endLine === line)) out.push({ kind: 'group', id: s.id });
     else if (s.kind === 'layout') for (const e of s.entries) if (e.line === line) out.push({ kind: 'node', id: e.id });
   }
@@ -75,10 +75,44 @@ export function elementsAtPos(res: ParseResult, line: number, col: number): Elem
     if (col - 1 >= m.index && col - 1 <= m.index + m[0].length) {
       const id = m[0];
       if (res.diagram.nodes.some((n) => n.id === id)) return [{ kind: 'node', id }];
+      // `orders.user_id`: a row of a table selects the table.
+      const dot = id.lastIndexOf('.');
+      const table = dot > 0 ? res.diagram.nodes.find((n) => n.id === id.slice(0, dot)) : undefined;
+      if (table?.rows?.some((r) => r.name === id.slice(dot + 1))) return [{ kind: 'node', id: table.id }];
       if (res.diagram.groups.some((g) => g.id === id)) return [{ kind: 'group', id }];
     }
   }
   return base;
+}
+
+/** The bit of a DOM element hit-testing reads (so it's testable without a DOM). */
+export interface HitElement {
+  closest(selector: string): { getAttribute(name: string): string | null } | null;
+}
+
+/**
+ * The element a pointer event hit in the rendered SVG, as a selection key: the closest `data-fd-kind` element.
+ * A table's row (`data-fd-kind="row"`) is part of its table, so it selects the table node.
+ */
+export function hitKey(target: unknown): string | null {
+  const el = (target as HitElement | null)?.closest?.('[data-fd-kind]');
+  const kind = el?.getAttribute('data-fd-kind');
+  if (!el || !kind) return null;
+  if (kind === 'row') {
+    const table = el.getAttribute('data-fd-table');
+    return table ? `node:${table}` : null;
+  }
+  if (!['node', 'edge', 'group'].includes(kind)) return null;
+  return `${kind}:${el.getAttribute('data-fd-id')}`;
+}
+
+/** The table row a pointer event hit, if any: `{ table, row }` from the row's `data-fd-table` / `data-fd-row`. */
+export function hitRow(target: unknown): { table: string; row: string } | null {
+  const el = (target as HitElement | null)?.closest?.('[data-fd-kind]');
+  if (el?.getAttribute('data-fd-kind') !== 'row') return null;
+  const table = el.getAttribute('data-fd-table');
+  const row = el.getAttribute('data-fd-row');
+  return table && row !== null ? { table, row } : null;
 }
 
 /** Ids of elements that are new or changed between two diagrams (to flash them after an agent's change). */
@@ -129,3 +163,6 @@ export function diagramTitle(source: string): string | undefined {
   const m = /^\s*title\s+(?:"((?:[^"\\]|\\.)*)"|(.+))$/m.exec(source);
   return m ? (m[1] ?? m[2]).trim() : undefined;
 }
+
+/** Whether the code pane is on screen in a layout mode ("code", "split" or "diagram"). */
+export const codeVisible = (mode: string) => mode !== 'diagram';

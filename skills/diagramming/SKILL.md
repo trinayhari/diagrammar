@@ -1,6 +1,6 @@
 ---
 name: diagramming
-description: Draw and edit diagrams (architecture, infrastructure, flowcharts, data flows, org charts) with the Diagrammar MCP server, so they render cleanly and stay editable by people in the Diagrammar editor. Use whenever a task asks for a diagram, a picture of a system, or a visual explanation of how parts connect.
+description: Draw and edit diagrams (architecture, infrastructure, flowcharts, data flows, org charts, database schemas / ER diagrams) with the Diagrammar MCP server, so they render cleanly and stay editable by people in the Diagrammar editor. Use whenever a task asks for a diagram, a picture of a system, or a visual explanation of how parts connect.
 ---
 
 # Diagramming with Diagrammar
@@ -15,14 +15,17 @@ drag, rename and restyle what you made. Write diagrams so a person can keep edit
 | `diagram_syntax` | Read the language (do this once per session before your first diagram). `example: "aws-serverless"` returns a full example. |
 | `search_icons` | Find icon names: the official cloud icons (`aws:lambda`, `azure:functions`, `gcp:bigquery`, `k8s:pod`), product logos (`logos:postgresql`) and generic icons (`lucide:user`). Never guess icon names. |
 | `create_diagram` | Make a new diagram. Returns diagnostics, a summary, the editor link and a PNG to check. |
-| `import_diagram` | Start from what exists: Terraform, Kubernetes manifests, Helm charts, Docker Compose, Mermaid, DOT or draw.io (`source` text or a `path` to a file or folder). Saves and renders it like `create_diagram`, with notes on what was approximated. |
-| `edit_diagram` | Change an existing diagram with operations (`add_node`, `update_node`, `add_edge`, `remove_node`, `add_group`, …). **Prefer this for changes**: it keeps the human's layout, comments and formatting. |
+| `import_diagram` | Start from what exists: Terraform, Kubernetes manifests, Helm charts, Docker Compose, SQL DDL or migrations (an ER diagram), Mermaid, DOT or draw.io (`source` text or a `path` to a file or folder). Saves and renders it like `create_diagram`, with notes on what was approximated. |
+| `edit_diagram` | Change an existing diagram with operations (`add_node`, `update_node`, `add_edge`, `remove_node`, `add_group`, `add_row`/`update_row`/`remove_row` for tables, …). **Prefer this for changes**: it keeps the human's layout, comments and formatting. |
 | `read_diagram` | Read a diagram's current source before editing it — a person may have changed it. |
 | `update_diagram` | Replace the whole source (only for rewrites; pass `baseVersion` from `read_diagram`). |
 | `render_diagram`, `export_diagram` | Look at a diagram, or write SVG/PNG/draw.io/Mermaid/Excalidraw files into the repo. |
 | `list_diagrams`, `diagram_history`, `restore_version`, `delete_diagram` | Find diagrams; see who changed what (`user`, `agent`, `external`) and bring back an earlier version. Deleting keeps history. |
 
 ## Workflow
+0. Pick the kind first: what question does the picture answer? `diagram_syntax` lists the kinds and when each fits
+   ("Choosing a kind"). Things and how they connect is a graph (the default, no kind line); for any other kind,
+   start the source with `kind <name>` and read `diagram_syntax` with `kind: "<name>"` once.
 1. Plan the diagram first: the audience, the 5–25 things that matter, the boundaries (groups), and the
    main flow direction. One idea per diagram; split big systems into an overview plus detail diagrams.
 2. `diagram_syntax` (first time), `search_icons` for any product logos you want.
@@ -39,7 +42,8 @@ another diagram tool, import it instead of retyping it, then edit the result int
 1. `import_diagram` with `from` and `path`, e.g. `{"from": "terraform", "path": "./infra"}`,
    `{"from": "kubernetes", "path": "deploy/k8s"}`, `{"from": "helm", "path": "charts/web", "values": ["charts/web/values-prod.yaml"]}`
    (needs `helm` installed; otherwise run `helm template` yourself and import the YAML as `kubernetes`),
-   `{"from": "compose", "path": "."}`, or `{"from": "mermaid", "source": "flowchart LR ..."}`.
+   `{"from": "compose", "path": "."}`, `{"from": "sql", "path": "db/migrations"}` (CREATE TABLE DDL, or a folder of
+   migrations applied in file-name order → a `kind er` schema), or `{"from": "mermaid", "source": "flowchart LR ..."}`.
    For an overview of a microservices app, add `"foldServices": true` (each Service drawn as its workload).
    `path` must be inside the folder the server runs in or the workspace; for other files, pass their text as `source`.
 2. Read the importer's notes (what it approximated or left out, objects defined twice) and look at the image.
@@ -82,5 +86,9 @@ fn ..> stripe: charge (async)
 - After a person has edited a diagram, always `read_diagram` first and use `edit_diagram`. If a write reports a
   conflict, read the current source and redo your change on top of it; never overwrite the person's version.
 - Leave out `theme` unless the user wants one: the editor then follows their light/dark mode, and exports are light.
+- Database schemas are `kind er`: tables with a `{ … }` body of rows (`id: uuid [pk]`, `team_id: uuid [fk, null]`)
+  and one edge per foreign key from the FK row to the row it references (`users.team_id -> teams.id`); the
+  crow's-foot cardinality follows from the rows (`card: "1:1"` to override). Show keys and the columns that explain
+  the model, not every audit column. Read `diagram_syntax {kind: "er"}` once; add columns with `add_row`.
 - Files are `.dg` (older workspaces may still have `.fd` files, which work the same); diagram names are paths
   without the extension (`payments/checkout`).

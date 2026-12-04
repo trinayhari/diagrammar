@@ -67,7 +67,7 @@ api -> db & cache
     expect(e.map((x) => x.line)).toEqual([2, 3]);
     expect(e[1].message).toContain('Unknown shape');
     expect(e[1].hint).toContain('cylinder');
-    expect(errors('a: A { shape: x }')[0].hint).toContain('square brackets');
+    expect(parse('a: A { shape: x }').diagram.diagnostics[0].hint).toContain('Use square brackets for attributes');
     expect(errors('a: A\na: B')[0].message).toContain('Duplicate');
   });
 
@@ -247,6 +247,13 @@ describe('docs', () => {
     const { readFileSync } = await import('node:fs');
     const { SYNTAX_GUIDE } = await import('../src/guide.js');
     expect(readFileSync(new URL('../../../docs/SYNTAX.md', import.meta.url), 'utf8')).toBe(SYNTAX_GUIDE);
+  });
+
+  it('docs/kinds/<kind>.md matches each kind\'s reference', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { KIND_GUIDES } = await import('../src/guide.js');
+    for (const [kind, { guide }] of Object.entries(KIND_GUIDES))
+      expect(readFileSync(new URL(`../../../docs/kinds/${kind}.md`, import.meta.url), 'utf8'), `docs/kinds/${kind}.md: run pnpm --filter @diagrammar/core gen-docs`).toBe(guide);
   });
 });
 

@@ -3,8 +3,18 @@
 Diagrammar is diagrams as code: a short text file (`.dg`) that renders to a laid-out diagram.
 One statement per line. Lines starting with `#` or `//` are comments; a comment can also end a line after a space (`db: Orders [shape: cylinder]  # primary`). Quote a label or value that would read as one (`a: "# of users"`); `Issue #42`, `C#` and URLs need no quotes.
 
+## Choosing a kind
+Pick what the diagram is before writing it. A graph (no kind line) is the default; for any other kind, put
+`kind <name>` on the first line and call diagram_syntax with `kind: "<name>"` for its statements.
+
+| kind | pick it for |
+|---|---|
+| graph | Architecture, infrastructure and cloud diagrams, data flows, pipelines, flowcharts and decision trees, dependency maps, org charts: things and how they connect. |
+| er | Database schemas and data models: tables, their columns, primary and foreign keys, and how tables reference each other (one-to-many, many-to-many). "Draw our schema", "how do orders relate to users". Import existing SQL DDL or a folder of migrations with import_diagram (from: "sql"), or a Mermaid erDiagram. |
+
 ## Directives (top of file)
 ```
+kind graph             # what the diagram draws (see Choosing a kind); leave it out for a graph
 title "Checkout service"
 direction right        # right (default) | down | left | up
 theme default          # default | dark | mono | sketch (leave it out: the editor follows light/dark mode, exports are light)
@@ -25,7 +35,7 @@ db: "Orders DB [primary]" [shape: cylinder, color: green]
 ### Node attributes `[key: value, ...]`
 | key | values |
 |---|---|
-| shape | rounded (default), rect, circle, ellipse, diamond, cylinder (database), person, cloud, hexagon, document, queue, note, parallelogram, stadium, text, icon |
+| shape | rounded (default), rect, circle, ellipse, diamond, cylinder (database), person, cloud, hexagon, document, queue, note, parallelogram, stadium, text, icon, table (a node with a `{ … }` body of rows is one; see kind er) |
 | icon | an icon name such as `aws:lambda`, `azure:functions`, `gcp:bigquery`, `k8s:pod`, `logos:postgresql`, `lucide:user` (find names with search_icons). With no shape, the node is drawn as a 48 px icon tile with the label below. With a shape, a small icon sits beside the label. |
 | sublabel | a smaller second line under the label: a version, a count, a resource kind (`[sublabel: "ECS Fargate ×4"]`) |
 | color | blue, sky, cyan, teal, green, lime, yellow, amber, orange, red, pink, purple, indigo, gray, slate, black, white, or #hex |
@@ -54,7 +64,7 @@ a ..> b   a .. b             # dashed arrow / dashed line
 a => b    a == b             # thick arrow / thick line
 a -> b: async [style: dotted, color: red, arrow: open]
 ```
-Edge attributes: style (solid | dashed | dotted), color, thickness (px), arrow (end head) and start (start head): arrow | open | diamond | circle | none.
+Edge attributes: style (solid | dashed | dotted), color, thickness (px), arrow (end head) and start (start head): arrow | open | diamond | circle | none, or the crow's-foot ends one | zero-or-one | many | one-or-many | zero-or-many (card sets both; see kind er).
 Edge ids are `from->to` (`from->to#2` for a second edge between the same pair).
 Edges may point at groups too: `users -> backend`.
 

@@ -2572,9 +2572,13 @@ body.resizing .splitter::after {
   font-size: 15px;
   font-weight: 400;
   letter-spacing: -0.01em;
+  /* Long names and ids (payment_methods) wrap rather than clip; at most three lines. */
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .insp-id {
   display: flex;
@@ -3642,12 +3646,14 @@ button.field-hint:hover {
   font-style: italic;
 }
 .drop-foot {
-  height: 40px;
+  min-height: 40px;
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 2px 8px;
+  padding: 4px 10px;
   border-top: 1px dashed var(--input-border);
   background: var(--surface-2);
   font-size: 12px;
@@ -3811,6 +3817,21 @@ button.field-hint:hover {
 }
 .notes-box li span {
   flex: 1;
+}
+/* What an importer skipped on purpose (info, not a warning): neutral. */
+.notes-box.info {
+  border-color: var(--input-border);
+  background: var(--surface-2);
+}
+.notes-box.info .notes-title,
+.notes-box.info code {
+  color: var(--text);
+}
+.notes-box.info .notes-title svg {
+  color: var(--text-icon);
+}
+.notes-box.info li {
+  color: var(--text-muted);
 }
 .import-code {
   flex: none;

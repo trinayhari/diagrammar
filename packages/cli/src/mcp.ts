@@ -5,12 +5,16 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import * as z from 'zod';
 import {
   ARROWS,
+  DIAGRAM_KINDS,
   EXAMPLES,
   EditError,
+  KIND_GUIDES,
   SYNTAX_GUIDE,
   THEMES,
+  applyEdit,
   applyEdits,
   describe,
+  isDiagramKind,
   formatDiagnostics,
   parse,
   type ArrowOp,
@@ -63,12 +67,12 @@ const IMAGE_MAX = 1568;
 export const SERVER_INSTRUCTIONS = `Diagrammar makes diagrams (architecture, cloud infrastructure, flowcharts, data flows) from short text files (.dg) that render to clean auto-laid-out images and that people also edit in a live editor.
 
 How to diagram with Diagrammar:
-1. Call diagram_syntax once to learn the language (it's small); pass example: "aws-serverless" etc. to see full examples.
+1. Call diagram_syntax once to learn the language (it's small) and pick the diagram's kind from its table (graph is the default); pass kind for another kind's statements, example: "aws-serverless" etc. to see full examples.
 2. Use search_icons for icons — the official AWS, Azure, Google Cloud and Kubernetes architecture icons (aws:lambda, azure:functions, gcp:cloud-run, k8s:pod) and product logos (logos:postgresql) — never guess icon names.
 3. create_diagram with a descriptive name ("payments/checkout-flow"). It returns errors with line numbers and hints (fix them and call again), a structure summary, the editor link, and a PNG: look at it and fix what reads badly.
 4. For changes, prefer edit_diagram (structured operations): it keeps a person's layout, comments and formatting. Call read_diagram first when a person may have edited the diagram.
 5. Give the user the editor link; export_diagram writes svg/png/drawio/mermaid/excalidraw files.
-To diagram something that already exists, import it instead of retyping it: import_diagram from: "terraform" path: "./infra" (also kubernetes manifests, helm charts, docker compose, mermaid, dot, drawio), then look at the image and tidy it with edit_diagram (shorter labels, drop noise, regroup).
+To diagram something that already exists, import it instead of retyping it: import_diagram from: "terraform" path: "./infra" (also kubernetes manifests, helm charts, docker compose, sql DDL or migrations for a database schema, mermaid flowcharts and erDiagrams, dot, drawio), then look at the image and tidy it with edit_diagram (shorter labels, drop noise, regroup).
 Never remove the "layout { }" block: it holds positions a person dragged into place.`;
 
 // ---------------------------------------------------------------------------
@@ -321,13 +325,13 @@ export const editOpSchema = z.discriminatedUnion('op', [
   z
     .object({
       op: z.literal('add_edge'),
-      from: z.string(),
-      to: z.string(),
+      from: z.string().describe('Node or group id, or "table.column" for a row of a table'),
+      to: z.string().describe('Node or group id, or "table.column"'),
       label: z.string().optional(),
       arrow: arrowOp.optional().describe('Arrow kind: -> (default), ..> dashed, => thick; <-> <..> <=> both ways; <- <.. reversed; -- .. == no head (solid, dashed, thick)'),
       attrs: attrs.optional(),
     })
-    .describe('Connect two nodes (or groups), e.g. {"op":"add_edge","from":"api","to":"cache","label":"reads","arrow":"..>"}'),
+    .describe('Connect two nodes (or groups), e.g. {"op":"add_edge","from":"api","to":"cache","label":"reads","arrow":"..>"}; in an ER diagram a foreign key: {"op":"add_edge","from":"orders.user_id","to":"users.id"} (attrs.card "1:1" etc. for another cardinality)'),
   z
     .object({
       op: z.literal('update_edge'),
@@ -361,8 +365,39 @@ export const editOpSchema = z.discriminatedUnion('op', [
     .object({ op: z.literal('remove_group'), id: z.string(), keepMembers: z.boolean().optional().describe('true (recommended) keeps its nodes, moving them out; false deletes them too') })
     .describe('Remove a group'),
   z
-    .object({ op: z.literal('set'), key: z.enum(['title', 'direction', 'theme', 'spacing']), value: z.union([z.string(), z.number(), z.null()]) })
+    .object({ op: z.literal('set'), key: z.enum(['kind', 'title', 'direction', 'theme', 'spacing']), value: z.union([z.string(), z.number(), z.null()]) })
     .describe(`Set a directive, e.g. {"op":"set","key":"direction","value":"down"}. theme: ${THEMES.join(' | ')}; null removes it`),
+  z
+    .object({
+      op: z.literal('add_row'),
+      table: z.string().describe('Table (node) id; a node without a body gets one'),
+      name: z.string().describe('Column name, e.g. "user_id"'),
+      type: z.string().optional().describe('Column type as written, e.g. "uuid", "varchar(255)", "timestamptz"'),
+      pk: z.boolean().optional().describe('Primary key'),
+      fk: z.boolean().optional().describe('Foreign key (then add the relationship: add_edge from "table.col" to "other.id")'),
+      unique: z.boolean().optional(),
+      nullable: z.boolean().optional(),
+      note: z.string().optional().describe('Short comment shown under the row'),
+      after: z.string().optional().describe('Insert after this row (default: last)'),
+    })
+    .describe('Add a row (column) to a table, e.g. {"op":"add_row","table":"orders","name":"user_id","type":"uuid","fk":true}'),
+  z
+    .object({
+      op: z.literal('update_row'),
+      table: z.string(),
+      name: z.string().describe('The row to change'),
+      newName: z.string().optional().describe('Rename it; edges at "table.row" follow'),
+      type: z.string().nullable().optional().describe('New type; null removes it'),
+      pk: z.boolean().optional(),
+      fk: z.boolean().optional(),
+      unique: z.boolean().optional(),
+      nullable: z.boolean().optional(),
+      note: z.string().nullable().optional().describe('New note; null removes it'),
+    })
+    .describe('Change a table row; fields left out stay, e.g. {"op":"update_row","table":"users","name":"email","unique":true,"nullable":false}'),
+  z
+    .object({ op: z.literal('remove_row'), table: z.string(), name: z.string() })
+    .describe('Remove a table row and the edges at it'),
   z
     .object({ op: z.literal('move'), id: nodeId, x: z.number(), y: z.number() })
     .describe('Pin a node at x, y (top-left, px) in the layout block. Rarely needed: layout is automatic'),
@@ -532,11 +567,24 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
     {
       title: 'Diagrammar syntax guide',
       description:
-        'Returns the Diagrammar language reference (nodes, edges, groups, shapes, colors, icons, layout) and the list of example diagrams. Call this once before your first diagram. Pass example (e.g. "aws-serverless", "kubernetes", "flowchart") to get that example\'s full source.',
-      inputSchema: { example: z.string().optional().describe(`Example name: ${Object.keys(EXAMPLES).join(', ')}`) },
+        'Returns the Diagrammar language reference (nodes, edges, groups, shapes, colors, icons, layout), the table of diagram kinds to choose from (graph, the default, for architecture and flows; others such as er for database schemas) and the list of example diagrams. Call this once before your first diagram, and pick the kind first. Pass kind (e.g. "er") for that kind\'s statements, or example (e.g. "aws-serverless", "kubernetes", "flowchart") to get that example\'s full source.',
+      inputSchema: {
+        kind: z.string().optional().describe(`Diagram kind whose reference to return: ${DIAGRAM_KINDS.join(', ')}`),
+        example: z.string().optional().describe(`Example name: ${Object.keys(EXAMPLES).join(', ')}`),
+      },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    safe(async ({ example }) => {
+    safe(async ({ kind, example }) => {
+      if (kind && !example) {
+        const k = kind.trim().toLowerCase();
+        if (!isDiagramKind(k)) return fail(`No diagram kind "${kind}". Kinds: ${DIAGRAM_KINDS.join(', ')}.\nHint: pick one from the "Choosing a kind" table (call diagram_syntax without kind), e.g. kind: "er" for a database schema.`);
+        if (k !== 'graph') {
+          const own = KIND_GUIDES[k];
+          const list = own.examples.map((name) => `- ${name}: ${EXAMPLES[name]?.description ?? ''}`).join('\n');
+          const text = `${own.guide}\n## Examples\nCall diagram_syntax with example: "<name>" for the full source.\n${list}\n\nThe rest of the language (comments, quoting, colors, themes, title) is the graph reference: call diagram_syntax without kind.\n`;
+          return { content: [{ type: 'text', text }] };
+        }
+      }
       if (example) {
         const ex = EXAMPLES[example.trim()];
         if (!ex) return fail(`No example named "${example}". Examples: ${Object.keys(EXAMPLES).join(', ')}.`);
@@ -565,13 +613,21 @@ Example: {"name": "shop/checkout", "source": "title \\"Checkout\\"\\ndirection r
       inputSchema: {
         name: z.string().describe('Diagram name: lowercase words with "-", "/" for folders, e.g. "aws/serverless-api". No extension.'),
         source: z.string().describe('Diagrammar source (see diagram_syntax)'),
+        kind: z.string().optional().describe(`What the diagram draws: ${DIAGRAM_KINDS.join(', ')} (default graph). Added as the source's kind line when it has none`),
         overwrite: z.boolean().optional().describe('Replace an existing diagram with this name'),
         force: z.boolean().optional().describe('Save even when there are errors'),
       },
       annotations: { destructiveHint: false, openWorldHint: false },
     },
-    safe(async ({ name, source, overwrite, force }) => {
+    safe(async ({ name, source, kind, overwrite, force }) => {
       name = normalizeName(name);
+      if (kind !== undefined) {
+        const k = kind.trim().toLowerCase();
+        if (!isDiagramKind(k)) return fail(`No diagram kind "${kind}". Kinds: ${DIAGRAM_KINDS.join(', ')}. Nothing was saved.\nHint: leave kind out for a graph, or use one of the kinds above (e.g. "er" for a database schema).`);
+        const own = parse(source).diagram;
+        if (own.kindSet && own.kind !== k) return fail(`kind is "${k}" but the source's kind line says "${own.kind}". Nothing was saved.\nHint: leave kind out, or make them agree.`);
+        if (!own.kindSet && k !== 'graph') source = applyEdit(source, { op: 'set', key: 'kind', value: k });
+      }
       const existing = (await store.exists(name)) ? await store.read(name) : undefined;
       if (existing && !overwrite) {
         return fail(
@@ -606,13 +662,13 @@ Example: {"name": "shop/checkout", "source": "title \\"Checkout\\"\\ndirection r
     'import_diagram',
     {
       title: 'Import a diagram from another format',
-      description: `Turn existing infrastructure or diagrams into a Diagrammar diagram: Terraform (.tf), Kubernetes manifests, Helm charts (rendered with helm template), Docker Compose, Mermaid flowcharts, Graphviz DOT or draw.io files. Saves it (like create_diagram) and returns the importer's notes on what it approximated or skipped, diagnostics, a structure summary, the editor URL and a PNG. Then look at the image and tidy it with edit_diagram.
-Pass source (the text) or path (a file or folder, relative to ${cwd} or absolute). path must be inside ${readRoots.join(' or ')} (hidden files and folders are never read); for files elsewhere, read them yourself and pass source. Folders: kubernetes reads every .yaml/.yml/.json below it, terraform every .tf (modules included); compose finds compose.yaml / docker-compose.yml. helm needs path: a chart folder (with Chart.yaml) or .tgz on disk.
-Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "path": "deploy/k8s", "name": "shop/k8s"} · {"from": "helm", "path": "charts/web", "values": ["charts/web/values-prod.yaml"]} · {"from": "mermaid", "source": "flowchart LR\\n  a --> b"}`,
+      description: `Turn existing infrastructure or diagrams into a Diagrammar diagram: Terraform (.tf), Kubernetes manifests, Helm charts (rendered with helm template), Docker Compose, SQL DDL (CREATE TABLE) or a folder of migrations → an ER diagram, Mermaid flowcharts and erDiagrams, Graphviz DOT or draw.io files. Saves it (like create_diagram) and returns the importer's notes on what it approximated or skipped, diagnostics, a structure summary, the editor URL and a PNG. Then look at the image and tidy it with edit_diagram.
+Pass source (the text) or path (a file or folder, relative to ${cwd} or absolute). path must be inside ${readRoots.join(' or ')} (hidden files and folders are never read); for files elsewhere, read them yourself and pass source. Folders: kubernetes reads every .yaml/.yml/.json below it, terraform every .tf (modules included), sql every .sql (migrations, applied in file-name order; *.down.sql skipped); compose finds compose.yaml / docker-compose.yml. helm needs path: a chart folder (with Chart.yaml) or .tgz on disk.
+Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "path": "deploy/k8s", "name": "shop/k8s"} · {"from": "sql", "path": "db/migrations", "name": "db/schema"} · {"from": "helm", "path": "charts/web", "values": ["charts/web/values-prod.yaml"]} · {"from": "mermaid", "source": "flowchart LR\\n  a --> b"}`,
       inputSchema: {
         from: z.enum(IMPORT_FORMATS as [ImportFormat, ...ImportFormat[]]).describe('Input format'),
         name: z.string().optional().describe('Diagram name to save as, e.g. "infra/aws". Default: from the file, folder or chart name'),
-        source: z.string().optional().describe('The input text (a manifest, HCL, compose YAML, Mermaid, DOT or draw.io XML). Or pass path'),
+        source: z.string().optional().describe('The input text (a manifest, HCL, compose YAML, SQL DDL, Mermaid, DOT or draw.io XML). Or pass path'),
         path: z.string().optional().describe(`File or folder to read, relative to ${cwd} or absolute, inside ${readRoots.join(' or ')}`),
         values: z.array(z.string()).optional().describe('helm: values files (--values), in order'),
         valuesYaml: z.string().optional().describe('helm: inline values YAML applied after the files, e.g. "replicaCount: 3\\ningress:\\n  enabled: true"'),
@@ -787,7 +843,8 @@ Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "pa
       description: `Change a diagram with structured operations — the preferred way to modify an existing diagram. Only the touched lines change: the person's layout block, comments and formatting are preserved. Operations apply in order; if one fails nothing is saved and the error says which and why.
 Returns what changed (a line diff), diagnostics, the structure summary and the rendered PNG.
 Omit baseVersion to apply to the current version (safe: operations refer to ids); pass it to fail if anything changed since you read it.
-Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cache", "label": "Redis", "attrs": {"shape": "cylinder", "color": "red"}}, {"op": "add_edge", "from": "api", "to": "cache", "label": "reads"}, {"op": "update_node", "id": "api", "label": "Checkout API"}, {"op": "remove_edge", "id": "api->legacy"}]}`,
+Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cache", "label": "Redis", "attrs": {"shape": "cylinder", "color": "red"}}, {"op": "add_edge", "from": "api", "to": "cache", "label": "reads"}, {"op": "update_node", "id": "api", "label": "Checkout API"}, {"op": "remove_edge", "id": "api->legacy"}]}
+ER diagrams (tables) have row operations: {"op": "add_row", "table": "orders", "name": "coupon_id", "type": "uuid", "fk": true, "nullable": true}, then {"op": "add_edge", "from": "orders.coupon_id", "to": "coupons.id"}; update_row, remove_row.`,
       inputSchema: {
         name: diagramName,
         operations: z.array(editOpSchema).min(1).describe('Edit operations, applied in order'),
@@ -1081,7 +1138,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
             text: `Draw this as a Diagrammar diagram: ${description}
 
 Work like this:
-1. Call diagram_syntax (once) to learn the language; look at a matching example if one fits.
+1. Call diagram_syntax (once) to learn the language and pick the kind (graph unless another kind fits better); look at a matching example if one fits.
 2. Plan before writing: who it's for, the 5–25 things that matter, the boundaries (groups: cloud account, VPC, cluster, team), and the main direction (right for request flows and pipelines, down for hierarchies and step-by-step flows).
 3. search_icons for every product logo you want, in one call ("lambda, dynamodb, s3"). Use shapes for generic things: cylinder for datastores, queue for queues, person for actors, diamond for decisions.
 4. create_diagram with a descriptive name. Declare nodes inside their groups first, then edges. Short ids (order_db), 1–4 word labels; protocols and verbs go on edge labels. Use few colors, each with a meaning; ..> for async, => for the main path.

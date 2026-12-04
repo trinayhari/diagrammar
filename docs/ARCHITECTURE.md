@@ -19,7 +19,9 @@ apps/web        @diagrammar/web    the editor (Vite + React + CodeMirror 6), ser
   editor's highlighter and completion share it so they agree on where code ends.
 - `applyEdit(source, op)` / `applyEdits(source, ops)` — structured, comment- and format-preserving edits
   (`add_node`, `update_node`, `remove_node`, `rename_node`, `add_edge`, `update_edge`, `remove_edge`,
-  `add_group`, `update_group`, `remove_group`, `set`, `move`, `unpin`). Throw `EditError(message, hint)`.
+  `add_group`, `update_group`, `remove_group`, `add_row`, `update_row`, `remove_row`, `set`, `move`, `unpin`). Throw
+  `EditError(message, hint)`. Row ops edit a table's body in place (a one-line body stays one line while short);
+  `rename_node`/`remove_node`/`update_row {newName}` carry `table.row` edge ends along.
 - `setNodePositions(source, {id: {x, y}})` — pins positions in the `layout { }` block (used on drag). Ids that
   aren't nodes (say one an agent just removed) are skipped, never thrown on.
 - `layoutDiagram(diagram)` (async, ELK layered; ELK is loaded with a dynamic `import()` on first use, so bundles that
@@ -27,7 +29,21 @@ apps/web        @diagrammar/web    the editor (Vite + React + CodeMirror 6), ser
   polyline routes for edges; pinned nodes override ELK and their edges are re-routed. `width`/`height` cover what
   is drawn, pins included (`applyPinned` updates them); take the origin from `layoutBounds(layout)`.
 - `renderSvg(diagram, layout, {icons, theme})` → SVG string. Every node/edge/group is a `<g>` with
-  `data-fd-kind` (`node` | `edge` | `group`) and `data-fd-id`; hit areas carry `data-fd-hit`.
+  `data-fd-kind` (`node` | `edge` | `group`) and `data-fd-id`; hit areas carry `data-fd-hit`. A table's node also
+  has `data-fd-shape="table"`, and each of its rows is a `<g data-fd-kind="row" data-fd-id="table.row"
+  data-fd-table data-fd-row>` inside it.
+- Diagram kinds (`diagramKinds.ts`): `DIAGRAM_KIND_INFO` (`{name, title, when}`) lists what a file can draw, chosen
+  with `kind <name>` on its first line (`Diagram.kind`, default `graph`; `kindSet` when written). `KIND_GUIDES[kind]`
+  (`guide.ts`) is each other kind's reference (`kindGuide(kind)`; written to `docs/kinds/<kind>.md` by gen-docs).
+  - `er` (database schemas): every node is a table. Tables (`table.ts`) are nodes with a `{ … }` body of rows
+    (`shape: 'table'`, `DiagramNode.rows: TableRow[]` `{name, type?, pk?, fk?, unique?, nullable?, note?, line}`), in
+    any kind. An edge end `table.row` resolves to that row (an exact node id wins) and sets `DiagramEdge.fromRow` /
+    `toRow`; edge ids keep the ends as written (`orders.user_id->users.id`). `ArrowHead` includes the crow's-foot
+    ends `one`, `zero-or-one`, `many`, `one-or-many`, `zero-or-many`; the edge attribute `card: "0..n:1"` sets both
+    (`parseCardinality`/`printCardinality`), and in `kind er` they default from the rows (FK → many-to-one, nullable
+    → zero-or-one, unique → one-to-one). `tableGeometry(node)` sizes a table and places its rows (layout, render and
+    exporters share it). Layout gives a table one ELK port per row on each side (and one at the header for edges to
+    the table itself), so edges attach at their rows; ends at tables are not snapped or straightened.
 - `render(source, opts)` does all three; `describe(diagram)` gives an agent-friendly summary.
 - `SYNTAX_GUIDE` and `EXAMPLES` are the language docs agents read (also served over MCP).
 - Icons are resolved through an `IconResolver` (`name => {body, width, height}`) so core has no icon data. Nodes and
@@ -53,14 +69,20 @@ apps/web        @diagrammar/web    the editor (Vite + React + CodeMirror 6), ser
 ### Interop (`packages/core/src/interop/`, isomorphic)
 - Exports take a parsed `Diagram` (+ its `Layout` where positions matter) and return a string:
   `exportDrawio(diagram, layout, {icons?})` (`.drawio` XML; groups are containers, icons embedded as SVG
-  data URIs when a resolver is given), `exportMermaid(diagram, {legacyShapes?, icons?})` (`flowchart` text),
+  data URIs when a resolver is given; tables are draw.io's ER table shape with a cell per row, and row edges attach
+  to the row cells with draw.io's ER ends), `exportMermaid(diagram, {legacyShapes?, icons?})` (`flowchart` text;
+  per-kind exporters in `MERMAID_KIND_EXPORTERS`: `er` (and any diagram of only tables) as `erDiagram`, in
+  `mermaid-er.ts`),
   `exportExcalidraw(diagram, layout, {icons?, frames?})` (`.excalidraw` JSON; with a resolver, icon nodes become images and
-  shaped nodes get a small icon beside their label, grouped with the shape).
+  shaped nodes get a small icon beside their label, grouped with the shape; a table is one group of outline, header,
+  title and row texts).
 - Imports return `{ source, warnings }` — formatted Diagrammar source (directives, top-level nodes, groups with
   members, edges, `layout`) plus notes on what was approximated or skipped. Never throw on bad input.
-  `importMermaid(text)`, `importDot(text)`, `await importDrawio(xml, {page?, positions?})` (async: compressed
+  `importMermaid(text)` (`flowchart`/`graph`; other types by header via `MERMAID_KIND_IMPORTERS`: `erDiagram` → `kind er`), `importDot(text)`, `await importDrawio(xml, {page?, positions?})` (async: compressed
   pages use `DecompressionStream`; draw.io positions become a `layout` block),
-  `importKubernetes(files | yaml)`, `importTerraform(files | hcl)`, `importDockerCompose(yaml)`, where
+  `importKubernetes(files | yaml)`, `importTerraform(files | hcl)`, `importDockerCompose(yaml)`,
+  `importSql(files | ddl, {title?, direction?})` (`sql.ts`: CREATE/ALTER/DROP TABLE in Postgres, MySQL and SQLite
+  dialects, a folder of migrations applied in file-name order, `*.down.sql` skipped → a `kind er` source), where
   `files` is `{ path, content }[]`. Helm charts: feed `helm template` output to `importKubernetes`.
 - Importers emit the official icons for cloud services (`aws:*`, `azure:*`, `gcp:*`, `k8s:*`: Terraform types,
   Kubernetes kinds, draw.io aws4/Kubernetes/Azure/GCP shapes) and `logos:*` for
@@ -163,7 +185,7 @@ route, so the editor should encode names with `encodeURIComponent`.
 | `GET /api/diagrams/:name/history` | | `{ entries: [{ id, at, author, summary }] }` |
 | `GET /api/diagrams/:name/history/:id` | | `{ source }` |
 | `GET /api/diagrams/:name/export.(svg\|png\|drawio\|mermaid\|excalidraw)` | `?theme=` `?scale=` `?download=0` | file download (`download=0` drops `Content-Disposition`, for `<img>`); files are named `<name>.svg`, `.png`, `.drawio`, `.mmd`, `.excalidraw` |
-| `POST /api/import` | `{ from, source, name?, title?, direction?, overwrite?, author?, rbac?, foldServices?, keepGlue? }` | 201 `{ name, version, updatedAt, warnings, errors }` — converts `source` (text) with core's importer and creates the diagram (author default `user`). `from`: `mermaid`, `dot`, `drawio`, `kubernetes` (`k8s`), `terraform` (`tf`), `compose`; `helm` is refused (send `helm template` output as `kubernetes`). No name: `imported-<from>`, `-2`…; 409 if it exists unless `overwrite`; 400 `empty_import` (with `warnings`) when nothing could be drawn; `source` ≤ 5 MB. `warnings` are the importer's notes, `errors` counts parse errors in the result (normally 0). `rbac` and `foldServices` (kubernetes) and `keepGlue` (terraform) are booleans that work as in `import_diagram`; given for another format, 400 |
+| `POST /api/import` | `{ from, source, name?, title?, direction?, overwrite?, author?, rbac?, foldServices?, keepGlue? }` | 201 `{ name, version, updatedAt, warnings, errors }` — converts `source` (text) with core's importer and creates the diagram (author default `user`). `from`: `mermaid`, `dot`, `drawio`, `kubernetes` (`k8s`), `terraform` (`tf`), `compose`, `sql` (`ddl`, `postgres`, `mysql`, `sqlite`, `migrations`); `helm` is refused (send `helm template` output as `kubernetes`). No name: `imported-<from>`, `-2`…; 409 if it exists unless `overwrite`; 400 `empty_import` (with `warnings`) when nothing could be drawn; `source` ≤ 5 MB. `warnings` are the importer's notes, `errors` counts parse errors in the result (normally 0). `rbac` and `foldServices` (kubernetes) and `keepGlue` (terraform) are booleans that work as in `import_diagram`; given for another format, 400 |
 | `POST /api/render.(svg\|png)` | `{ source, theme?, scale? }` | image (for previews of unsaved source); `X-Diagrammar-Errors` header counts errors; `X-Diagrammar-Notice` (URI-encoded) when icons were drawn as placeholders |
 | `GET /api/icons/search?q=&limit=` | | `{ icons: [{ name, set, title? }] }`, `name` being the full `prefix:name` (`aws:lambda`), `set` its prefix, `title` what an official icon shows (`AWS Lambda`); an official alias is listed once, as its icon |
 | `GET /api/icons/sets` | | `{ sets: [{ prefix, name, total, license, description, version?, official?, status? }] }`; `status` (official sets) is `ready`, `missing`, `downloading` or `failed` (AWS and Google Cloud before their first-use download) |

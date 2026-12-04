@@ -37,6 +37,8 @@ export interface CodePaneHandle {
   clearAgentLines(): void;
   setDiagnostics(d: Diagnostic[]): void;
   goTo(line: number, col?: number): void;
+  /** Show a line without taking focus: scrolled into view, the cursor and the synced-line mark on it. */
+  show(line: number): void;
   focus(): void;
   hasFocus(): boolean;
 }
@@ -176,6 +178,13 @@ export const CodePane = forwardRef<CodePaneHandle, CodePaneProps>(function CodeP
         const pos = Math.min(l.to, l.from + col - 1);
         v.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
         v.focus();
+      },
+      show(line) {
+        const v = viewRef.current;
+        if (!v) return;
+        const l = v.state.doc.line(Math.min(Math.max(1, line), v.state.doc.lines));
+        // Not a user event and no focus change: the selection (the row's table) stays as it is.
+        v.dispatch({ selection: { anchor: l.from }, effects: [setSyncedLines.of([l.number]), EditorView.scrollIntoView(l.from, { y: 'center' })] });
       },
       focus() {
         viewRef.current?.focus();

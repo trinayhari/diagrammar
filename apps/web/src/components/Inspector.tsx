@@ -1,4 +1,4 @@
-import { PALETTE, SHAPES, type Diagram, type DiagramGroup, type EditOp } from '@diagrammar/core';
+import { ARROW_HEADS, PALETTE, SHAPES, type Diagram, type DiagramEdge, type DiagramGroup, type EditOp } from '@diagrammar/core';
 import {
   ArrowDownLeft,
   ArrowRight,
@@ -28,7 +28,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { addGroupOps, attrOps, edgeLookOp, groupMembershipOp } from '../lib/canvasOps';
+import { CARD_PRESETS, CROWS_FOOT, addGroupOps, attrOps, edgeLookOp, groupMembershipOp } from '../lib/canvasOps';
 import type { IconCache } from '../lib/engine';
 import { parseRefKey, type Selection } from '../lib/model';
 import { IconPicker } from './IconPicker';
@@ -46,8 +46,10 @@ export interface InspectorProps {
   onRenameId: (id: string, newId: string) => void;
   /** Select something else (a connection's edge). */
   onSelect: (sel: Selection) => void;
-  /** Put the code cursor on a source line. */
+  /** Put the code cursor on a source line (opening the code pane if it's hidden). */
   onReveal: (line: number) => void;
+  /** Show a source line in the code pane if it's open, changing nothing else (a table's row in the Rows list). */
+  onPeek: (line: number) => void;
 }
 
 function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
@@ -63,9 +65,11 @@ function Field({ label, hint, children }: { label: string; hint?: ReactNode; chi
 }
 
 /** Text input that applies as you type (one coalesced undo step) and on Enter. */
-function LiveInput(props: { value: string; onChange: (v: string) => void; placeholder?: string; mono?: boolean; commitOnly?: boolean; ariaLabel: string; bare?: boolean }) {
+function LiveInput(props: { value: string; onChange: (v: string) => void; placeholder?: string; mono?: boolean; commitOnly?: boolean; ariaLabel: string; bare?: boolean; title?: string }) {
   const [v, setV] = useState(props.value);
   const [focused, setFocused] = useState(false);
+  /** The value Enter just applied: the blur that follows mustn't apply it again (a rename would run twice and fail). */
+  const committed = useRef<string | null>(null);
   useEffect(() => {
     if (!focused) setV(props.value);
   }, [props.value, focused]);
@@ -74,12 +78,17 @@ function LiveInput(props: { value: string; onChange: (v: string) => void; placeh
       className={props.bare ? undefined : cx('input', props.mono && 'mono')}
       value={v}
       aria-label={props.ariaLabel}
+      title={props.title}
       placeholder={props.placeholder}
       spellCheck={false}
-      onFocus={() => setFocused(true)}
+      onFocus={() => {
+        committed.current = null;
+        setFocused(true);
+      }}
       onBlur={() => {
         setFocused(false);
-        if (v !== props.value) props.onChange(v);
+        if (v !== props.value && v !== committed.current) props.onChange(v);
+        committed.current = null;
       }}
       onChange={(e) => {
         setV(e.target.value);
@@ -88,7 +97,10 @@ function LiveInput(props: { value: string; onChange: (v: string) => void; placeh
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.key === 'Enter') {
-          if (v !== props.value) props.onChange(v);
+          if (v !== props.value) {
+            props.onChange(v);
+            committed.current = v;
+          }
           (e.target as HTMLInputElement).blur();
         } else if (e.key === 'Escape') {
           setV(props.value);
@@ -177,7 +189,27 @@ function GroupSelect(props: { diagram: Diagram; value: string | null; exclude?: 
   );
 }
 
-const HEADS = ['none', 'arrow', 'open', 'diamond', 'circle'];
+/** Arrow heads: the plain ones, then the crow's feet (ER relationships), from core's list. */
+const HEADS = ARROW_HEADS.filter((h) => !CROWS_FOOT.includes(h));
+const CROW_HEADS = ARROW_HEADS.filter((h) => CROWS_FOOT.includes(h));
+
+function HeadOptions() {
+  return (
+    <>
+      {HEADS.map((h) => (
+        <option key={h}>{h}</option>
+      ))}
+      <optgroup label="Crow's foot">
+        {CROW_HEADS.map((h) => (
+          <option key={h}>{h}</option>
+        ))}
+      </optgroup>
+    </>
+  );
+}
+
+/** An edge end as written: `orders.user_id` for a row, else the table or node id. */
+const endName = (id: string, row?: string) => (row !== undefined ? `${id}.${row}` : id);
 
 /** The shape grid, 6 × 2, in the design's order; the others are in the hint's menu. */
 const GRID: string[] = ['icon', 'rounded', 'rect', 'circle', 'cylinder', 'person', 'diamond', 'hexagon', 'cloud', 'document', 'note', 'text'];
@@ -233,12 +265,43 @@ function ShapePicker(props: { value?: string; onPick: (s: string) => void }) {
   );
 }
 
+/** An ER relationship's cardinality (its crow's-foot heads), as presets: many to one, one to one, … */
+function CardinalityField(props: { edge: DiagramEdge; onPick: (start: string, end: string) => void }) {
+  const e = props.edge;
+  const preset = CARD_PRESETS.find((p) => p.start === e.arrowStart && p.end === e.arrowEnd);
+  return (
+    <Field label="Cardinality" hint={preset?.card}>
+      <div className="select-box no-icon">
+        <select
+          aria-label="Cardinality"
+          value={preset?.card ?? ''}
+          onChange={(ev) => {
+            const p = CARD_PRESETS.find((x) => x.card === ev.target.value);
+            if (p) props.onPick(p.start, p.end);
+          }}
+        >
+          {!preset && <option value="">Custom ({e.arrowStart} → {e.arrowEnd})</option>}
+          {CARD_PRESETS.map((p) => (
+            <option key={p.card} value={p.card}>
+              {p.label} ({p.card})
+            </option>
+          ))}
+        </select>
+        <ChevronsUpDown size={14} className="select-chev" />
+      </div>
+    </Field>
+  );
+}
+
 function Header(props: { tile: ReactNode; tileIsIcon?: boolean; title: ReactNode; sub: ReactNode; menu?: (close: () => void) => ReactNode; onClose: () => void }) {
   return (
     <div className="insp-head">
       <span className={cx('insp-tile', props.tileIsIcon && 'has-icon')}>{props.tile}</span>
       <div className="insp-title">
-        <div className="insp-name">{props.title}</div>
+        {/* Long names wrap (payment_methods, not "payment_met…"); the full text is in the tooltip too. */}
+        <div className="insp-name" title={typeof props.title === 'string' ? props.title : undefined}>
+          {props.title}
+        </div>
         <div className="insp-id">{props.sub}</div>
       </div>
       {props.menu && (
@@ -332,6 +395,8 @@ export function Inspector(props: InspectorProps) {
     const upd = (attrs: Record<string, string | null>, coalesce?: string) => apply([{ op: 'update_node', id: n.id, attrs }], { coalesce });
     const iconSvg = iconMarkup(n.icon ? props.icons.resolver(n.icon) : undefined);
     const conns = d.edges.filter((e) => e.from === n.id || e.to === n.id);
+    const isTable = n.shape === 'table';
+    const rows = n.rows ?? [];
     return (
       <div className="inspector canvas-ui" data-testid="inspector" role="region" aria-label="Inspector">
         <Header
@@ -341,9 +406,9 @@ export function Inspector(props: InspectorProps) {
           sub={
             <>
               <span ref={idInput} style={{ display: 'contents' }}>
-                <LiveInput bare value={n.id} ariaLabel="Node id" commitOnly onChange={(v) => v && v !== n.id && props.onRenameId(n.id, v)} />
+                <LiveInput bare value={n.id} title={n.id} ariaLabel="Node id" commitOnly onChange={(v) => v && v !== n.id && props.onRenameId(n.id, v)} />
               </span>
-              <span className="insp-id-kind">&nbsp;·&nbsp;node</span>
+              <span className="insp-id-kind">&nbsp;·&nbsp;{isTable ? 'table' : 'node'}</span>
             </>
           }
           menu={(close) => (
@@ -410,7 +475,27 @@ export function Inspector(props: InspectorProps) {
               />
             )}
           </Field>
-          <ShapePicker value={n.shape} onPick={(s) => upd({ shape: shapeValue(s, !!n.icon) })} />
+          {/* A table with rows is a table because of its body: no shape to pick. */}
+          {isTable && rows.length > 0 ? (
+            <Field label="Rows" hint={rows.length}>
+              <div className="conn-list" data-testid="table-rows">
+                {rows.map((row) => {
+                  const flags = [row.pk && 'pk', row.fk && 'fk', row.unique && 'unique', row.nullable && 'null'].filter(Boolean).join(' ');
+                  const detail = [row.type, flags].filter(Boolean).join(' · ');
+                  return (
+                    <button type="button" key={row.name} className="conn-row" onClick={() => props.onPeek(row.line)} title={row.note ?? `Line ${row.line}`} aria-label={`Row ${row.name}${row.type ? `, ${row.type}` : ''}${flags ? `, ${flags}` : ''}`}>
+                      <span className="conn-peer" style={row.pk ? { fontWeight: 600 } : undefined}>
+                        {row.name}
+                      </span>
+                      {detail && <span className="conn-label mono">{detail}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+          ) : (
+            <ShapePicker value={n.shape} onPick={(s) => upd({ shape: shapeValue(s, !!n.icon) })} />
+          )}
           <Field label="Color" hint={n.color ?? 'auto'}>
             <Swatches value={n.color} onChange={(c) => upd({ color: c })} />
           </Field>
@@ -422,7 +507,7 @@ export function Inspector(props: InspectorProps) {
               <div className="conn-list">
                 {conns.map((e) => {
                   const out = e.from === n.id;
-                  const peer = out ? e.to : e.from;
+                  const peer = out ? endName(e.to, e.toRow) : endName(e.from, e.fromRow);
                   const look = [e.label, e.style !== 'solid' ? e.style : ''].filter(Boolean).join(' · ');
                   return (
                     <button type="button" key={e.id} className="conn-row" onClick={() => props.onSelect([`edge:${e.id}`])} title={`${e.from} → ${e.to}`} aria-label={`${out ? 'To' : 'From'} ${peer}${look ? `, ${look}` : ''}`}>
@@ -452,17 +537,25 @@ export function Inspector(props: InspectorProps) {
   if (r.kind === 'edge') {
     const e = d.edges.find((x) => x.id === r.id);
     if (!e) return null;
-    const look = (p: Parameters<typeof edgeLookOp>[1]) => apply([edgeLookOp(e, p)]);
-    const label = (id: string) => d.nodes.find((n) => n.id === id)?.label ?? d.groups.find((g) => g.id === id)?.label ?? id;
+    const look = (p: Parameters<typeof edgeLookOp>[1]) => apply([edgeLookOp(e, p, { er: d.kind === 'er' })]);
+    const label = (id: string, row?: string) => {
+      const name = d.nodes.find((n) => n.id === id)?.label ?? d.groups.find((g) => g.id === id)?.label ?? id;
+      return row !== undefined ? `${name}.${row}` : name;
+    };
+    const tables = d.kind === 'er' || [e.from, e.to].some((id) => d.nodes.find((n) => n.id === id)?.shape === 'table');
     return (
       <div className="inspector canvas-ui" data-testid="inspector" role="region" aria-label="Inspector">
         <Header
           tile={<Spline size={15} />}
           title={
             <span className="edge-title">
-              <span className="ellipsis">{label(e.from)}</span>
+              <span className="ellipsis" title={label(e.from, e.fromRow)}>
+                {label(e.from, e.fromRow)}
+              </span>
               <ArrowRight size={12} />
-              <span className="ellipsis">{label(e.to)}</span>
+              <span className="ellipsis" title={label(e.to, e.toRow)}>
+                {label(e.to, e.toRow)}
+              </span>
             </span>
           }
           sub={<span className="ellipsis">{e.id} · edge</span>}
@@ -496,23 +589,20 @@ export function Inspector(props: InspectorProps) {
             <div className="arrow-row">
               <div className="select-box no-icon" style={{ flex: 1 }}>
                 <select aria-label="Start head" value={e.arrowStart} onChange={(ev) => look({ arrowStart: ev.target.value })}>
-                  {HEADS.map((h) => (
-                    <option key={h}>{h}</option>
-                  ))}
+                  <HeadOptions />
                 </select>
                 <ChevronsUpDown size={14} className="select-chev" />
               </div>
               <ArrowRight size={14} />
               <div className="select-box no-icon" style={{ flex: 1 }}>
                 <select aria-label="End head" value={e.arrowEnd} onChange={(ev) => look({ arrowEnd: ev.target.value })}>
-                  {HEADS.map((h) => (
-                    <option key={h}>{h}</option>
-                  ))}
+                  <HeadOptions />
                 </select>
                 <ChevronsUpDown size={14} className="select-chev" />
               </div>
             </div>
           </Field>
+          {tables && <CardinalityField edge={e} onPick={(start, end) => look({ arrowStart: start, arrowEnd: end })} />}
           <Field label="Color" hint={e.color ?? 'auto'}>
             <Swatches value={e.color} onChange={(c) => apply([{ op: 'update_edge', id: e.id, attrs: { color: c } }])} />
           </Field>
@@ -530,7 +620,7 @@ export function Inspector(props: InspectorProps) {
       <Header
         tile={<GroupKindIcon group={g} size={15} />}
         title={g.label || g.id}
-        sub={<span className="ellipsis">{g.id} · group</span>}
+        sub={<span className="ellipsis" title={g.id}>{g.id} · group</span>}
         menu={(close) => (
           <>
             <MenuItem

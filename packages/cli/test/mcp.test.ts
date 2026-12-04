@@ -517,3 +517,36 @@ describe('helpers', () => {
     expect(lineDiff('a', 'a')).toBe('(no line changes)');
   });
 });
+
+describe('diagram kinds over MCP', () => {
+  it('lists the kinds in diagram_syntax and returns the graph reference for kind graph', async () => {
+    const r = await call('diagram_syntax');
+    expect(r.text).toContain('## Choosing a kind');
+    expect(r.text).toContain('| graph |');
+    const g = await call('diagram_syntax', { kind: 'graph' });
+    expect(g.isError).toBe(false);
+    expect(g.text).toContain('## Choosing a kind');
+    const bad = await call('diagram_syntax', { kind: 'nope' });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toMatch(/No diagram kind "nope". Kinds: graph/);
+  });
+
+  it('create_diagram checks kind against the source', async () => {
+    const bad = await call('create_diagram', { name: 'kinds/bad', source: 'a -> b', kind: 'nope' });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toMatch(/No diagram kind "nope"/);
+    const ok = await call('create_diagram', { name: 'kinds/ok', source: 'kind graph\na -> b', kind: 'graph' });
+    expect(ok.isError).toBe(false);
+    expect((await store.read('kinds/ok')).source).toBe('kind graph\na -> b');
+    const plain = await call('create_diagram', { name: 'kinds/plain', source: 'a -> b', kind: 'graph' });
+    expect(plain.isError).toBe(false);
+    expect((await store.read('kinds/plain')).source).toBe('a -> b');
+  });
+
+  it('edit_diagram sets the kind line', async () => {
+    await call('create_diagram', { name: 'kinds/set', source: 'title "T"\na -> b' });
+    const r = await call('edit_diagram', { name: 'kinds/set', operations: [{ op: 'set', key: 'kind', value: 'graph' }] });
+    expect(r.isError).toBe(false);
+    expect((await store.read('kinds/set')).source).toBe('kind graph\ntitle "T"\na -> b\n');
+  });
+});
