@@ -33,7 +33,7 @@
   "scripts": {
     "build": "tsup && node scripts/copy-web.mjs && node scripts/copy-icons.mjs",
     "prepack": "node scripts/prepack.mjs",
-    "postpack": "node scripts/postpack.mjs",
+    "postpack": "node scripts/restore.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

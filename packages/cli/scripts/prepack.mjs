@@ -1,8 +1,10 @@
 // Runs before `npm pack` / `npm publish` (and pnpm's): build from scratch, so the package always ships dist/ (cli.js,
 // the editor, the icon sets it may ship), then write the manifest npm publishes: package.json without its
 // devDependencies, whose "workspace:*" ranges only mean something in the monorepo (core and @diagrammar/icons are
-// bundled into dist, so the published package depends on nothing under @diagrammar). postpack.mjs puts the monorepo's
-// package.json back. Set DIAGRAMMAR_SKIP_PREPACK_BUILD=1 when dist was just built (the release workflow).
+// bundled into dist, so the published package depends on nothing under @diagrammar). restore.mjs puts the monorepo's
+// package.json back: after `npm pack` (postpack), or after `npm publish` uploaded (postpublish), since npm reads
+// package.json again after packing for what it sends the registry. Set DIAGRAMMAR_SKIP_PREPACK_BUILD=1 when dist was
+// just built (the release workflow).
 import { execSync } from 'node:child_process';
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -28,8 +30,8 @@ for (const f of ['dist/cli.js', 'dist/index.js', 'dist/index.d.ts', 'dist/web/in
 const json = JSON.parse(readFileSync(manifest, 'utf8'));
 copyFileSync(manifest, backup);
 delete json.devDependencies;
-for (const k of ['prepack', 'postpack']) delete json.scripts?.[k];
-if (json.scripts && !Object.keys(json.scripts).length) delete json.scripts;
+// No scripts for people who install it; `npm publish` runs the published manifest's postpublish, which restores.
+json.scripts = process.env.npm_command === 'publish' ? { postpublish: 'node scripts/restore.mjs' } : undefined;
 const leftover = JSON.stringify(json).match(/"(@diagrammar\/[^"]+|workspace:[^"]*)"/);
 if (leftover) {
   copyFileSync(backup, manifest);
