@@ -13,12 +13,14 @@ const QUICK: Shape[] = ['rounded', 'cylinder', 'person', 'diamond'];
 const MORE: Shape[] = SHAPES.filter((s) => !QUICK.includes(s) && s !== 'icon' && s !== 'text');
 /**
  * Kinds whose diagrams have shapes of their own offer only those (and notes): a class diagram's boxes are classes,
- * a state machine's are states and pseudo-states. Start and final states come from `[*]` transitions, so neither
+ * a state machine's are states and pseudo-states, a mind map's are topics. Start and final states come from `[*]` transitions, so neither
  * is offered anywhere; the other graph kinds offer every generic shape.
  */
 const KIND_SHAPES: Record<string, { quick: Shape[]; more: Shape[] }> = {
   class: { quick: ['rounded'], more: ['class', 'note'] },
   state: { quick: ['rounded'], more: ['choice', 'bar', 'history', 'deep-history', 'note'] },
+  // A mind map's topics: a plain topic, or one of the shapes Mermaid mind maps draw.
+  mindmap: { quick: ['rounded'], more: ['rect', 'circle', 'hexagon', 'cloud'] },
 };
 const OWN_SHAPES = new Set<Shape>(['class', 'start', 'final', 'choice', 'bar', 'history', 'deep-history']);
 /** The toolbar's own buttons for a diagram kind ("Add node" first). */

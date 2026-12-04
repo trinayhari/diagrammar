@@ -8,10 +8,13 @@ import {
   SUB_SIZE,
   EDGE_LABEL_SIZE,
   edgeLabelSize,
+  edgeLabelText,
   layoutBounds,
   nodeGeometry,
 } from './layout.js';
 import { renderSequenceBody } from './sequence/render.js';
+import { renderC4Node } from './c4/render.js';
+import { renderMindmapEdge, renderMindmapTopic } from './mindmap/render.js';
 import { textWidth } from './measure.js';
 import { ACTIVITY_LINE, ACTIVITY_SIZE, activityHeight, choiceGeometry } from './layout.js';
 import { CLASS_NAME_SIZE, CLASS_PAD_X, CLASS_STEREO_SIZE, MEMBER_NOTE_LINE, MEMBER_NOTE_SIZE, MEMBER_SIZE, VIS_W, classGeometry, memberText } from './class.js';
@@ -109,6 +112,7 @@ export function renderSvg(d: Diagram, layout: Layout, opts: RenderOptions = {}):
   }
   out.push('</g>');
 
+  const mindmap = d.kind === 'mindmap';
   out.push('<g class="fd-edges">');
   // Crow's feet narrow where lines end close together (several at one row), so they don't run into each other.
   const tips: Point[] = [];
@@ -123,14 +127,32 @@ export function renderSvg(d: Diagram, layout: Layout, opts: RenderOptions = {}):
   };
   for (const e of d.edges) {
     const route = layout.edges[e.id];
-    if (route && route.points.length >= 2) out.push(renderEdge(e, route.points, route.label, theme, room(route.points[0]), room(route.points[route.points.length - 1])));
+    if (route && route.points.length >= 2) out.push(mindmap ? renderMindmapEdge(d, e, route.points, theme) : renderEdge(e, route.points, route.label, theme, room(route.points[0]), room(route.points[route.points.length - 1])));
   }
   out.push('</g>');
 
   out.push('<g class="fd-nodes">');
+  const topicDrawing = mindmap
+    ? {
+        icon: (name: string, x: number, y: number, size: number, color: string, id = '') => iconSvg(name, x, y, size, opts, id, color, theme),
+        shaped: (n: DiagramNode, box: Box) => renderNode(n, box, theme, opts),
+      }
+    : undefined;
+  const parents = new Set(mindmap ? d.edges.map((e) => e.from) : []);
+  const rootBox = mindmap ? layout.nodes[d.nodes.find((n) => n.topic?.parent === null)?.id ?? ''] : undefined;
   for (const n of d.nodes) {
     const box = layout.nodes[n.id];
-    if (box) out.push(renderNode(n, box, theme, opts));
+    if (!box) continue;
+    if (topicDrawing && n.topic)
+      out.push(
+        renderMindmapTopic(d, n, box, theme, {
+          ...topicDrawing,
+          icon: (name, x, y, size, color) => topicDrawing.icon(name, x, y, size, color, n.id),
+          hasKids: parents.has(n.id),
+          outward: rootBox && box.x + box.w / 2 < rootBox.x + rootBox.w / 2 ? 'left' : 'right',
+        }),
+      );
+    else out.push(renderNode(n, box, theme, opts));
   }
   out.push('</g>');
   out.push('</svg>');
@@ -328,7 +350,9 @@ function renderEdge(e: DiagramEdge, pts: Point[], label: Box | undefined, t: The
   s += arrowHead(e.arrowStart, pts[0], pts[1], color, t.background, e.thickness, startSpread, uml);
   if (e.fromLabel) s += endLabel(e.fromLabel, pts[0], pts[1], arrowLength(e.arrowStart, e.thickness, uml), t, pts[2]);
   if (e.toLabel) s += endLabel(e.toLabel, pts[pts.length - 1], pts[pts.length - 2], arrowLength(e.arrowEnd, e.thickness, uml), t, pts[pts.length - 3]);
-  if (e.label && label) s += pill(e.label, label, t);
+  const text = edgeLabelText(e);
+  // A C4 relationship's technology line is drawn lighter than its description.
+  if (text && label) s += pill(text, label, t, e.tech ? (e.label ? edgeLabelSize(e.label).lines.length : 0) : Infinity);
   return s + '</g>';
 }
 
@@ -365,15 +389,16 @@ function endLabel(text: string, tip: Point, next: Point, head: number, t: Theme,
   return `<text x="${r(x)}" y="${r(y)}" font-size="${END_LABEL_SIZE}" font-weight="500" fill="${t.edgeLabelText}" stroke="${t.background}" stroke-width="3" paint-order="stroke" stroke-linejoin="round" text-anchor="${anchor}" dominant-baseline="central" data-fd-kind="end-label">${esc(text)}</text>`;
 }
 
-/** An edge label: a pill (20 tall, radius 10, 1 px border) with 11/500 text, centered on the label box. */
-function pill(text: string, label: Box, t: Theme): string {
+/** An edge label: a pill (20 tall, radius 10, 1 px border) with 11/500 text, centered on the label box. Lines from `plainFrom` on are 400 in the muted color. */
+function pill(text: string, label: Box, t: Theme, plainFrom = Infinity): string {
   const ls = edgeLabelSize(text);
   const cx = label.x + label.w / 2;
   const cy = label.y + label.h / 2;
   let s = `<rect x="${r(cx - ls.w / 2 + 0.5)}" y="${r(cy - ls.h / 2 + 0.5)}" width="${r(ls.w - 1)}" height="${r(ls.h - 1)}" rx="${r(Math.min(10, (ls.h - 1) / 2))}" fill="${t.edgeLabelBg}" stroke="${t.edgeLabelBorder}" stroke-width="1" data-fd-kind="edge-label"/>`;
   const y0 = cy - ((ls.lines.length - 1) * 14) / 2;
   ls.lines.forEach((line, i) => {
-    s += `<text x="${r(cx)}" y="${r(y0 + i * 14)}" font-size="${EDGE_LABEL_SIZE}" font-weight="500" fill="${t.edgeLabelText}" text-anchor="middle" dominant-baseline="central">${esc(line)}</text>`;
+    const plain = i >= plainFrom;
+    s += `<text x="${r(cx)}" y="${r(y0 + i * 14)}" font-size="${EDGE_LABEL_SIZE}" font-weight="${plain ? 400 : 500}" fill="${plain ? t.mutedText : t.edgeLabelText}" text-anchor="middle" dominant-baseline="central">${esc(line)}</text>`;
   });
   return s;
 }
@@ -713,6 +738,7 @@ export function renderNode(n: DiagramNode, box: Box, t: Theme, opts: RenderOptio
   if (n.shape === 'table') return renderTable(n, box, t, opts);
   if (n.shape === 'class') return renderClass(n, box, t, opts);
   if (n.shape === 'start' || n.shape === 'final' || n.shape === 'bar' || n.shape === 'history' || n.shape === 'deep-history') return renderPseudo(n, box, t);
+  if (n.c4) return renderC4Node(n, n.c4, box, t);
   const geo = nodeGeometry(n);
   const { lines, sub, fontSize, lineHeight } = geo;
   const { w, h } = box;

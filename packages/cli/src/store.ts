@@ -553,8 +553,18 @@ export function summarizeChange(prev: string | undefined, next: string): string 
     if (added.length) parts.push(`added ${kind}${added.length > 1 ? 's' : ''} ${list(added)}`);
     if (removed.length) parts.push(`removed ${kind}${removed.length > 1 ? 's' : ''} ${list(removed)}`);
   };
-  diff('node', a.nodes.map((n) => n.id), b.nodes.map((n) => n.id));
-  diff('edge', a.edges.map((e) => e.id), b.edges.map((e) => e.id));
+  if (b.kind === 'mindmap' && a.kind === 'mindmap') {
+    // A mind map's edges are its outline: say which topics came, went and moved.
+    diff('topic', a.nodes.map((n) => n.id), b.nodes.map((n) => n.id));
+    const moved = b.nodes.filter((n) => {
+      const o = a.nodes.find((x) => x.id === n.id);
+      return o && o.topic?.parent !== n.topic?.parent;
+    });
+    if (moved.length) parts.push(`moved ${list(moved.map((n) => `${n.id} under ${n.topic?.parent}`))}`);
+  } else {
+    diff('node', a.nodes.map((n) => n.id), b.nodes.map((n) => n.id));
+    diff('edge', a.edges.map((e) => e.id), b.edges.map((e) => e.id));
+  }
   diff('group', a.groups.map((g) => g.id), b.groups.map((g) => g.id));
   // Table rows ("added row orders.user_id", "changed row users.email"), for tables in both versions.
   const rows = (d: typeof a) => new Map(d.nodes.flatMap((n) => (n.rows ?? []).map((r) => [`${n.id}.${r.name}`, JSON.stringify({ ...r, line: 0 })] as const)));

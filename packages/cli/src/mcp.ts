@@ -114,6 +114,7 @@ function plural(n: number, word: string) {
 
 function stats(d: Diagram) {
   if (d.kind === 'sequence') return `${plural(d.nodes.length, 'participant')}, ${plural(d.edges.length, 'message')}${d.groups.length ? `, ${d.groups.length} box${d.groups.length === 1 ? '' : 'es'}` : ''}`;
+  if (d.kind === 'mindmap') return plural(d.nodes.length, 'topic');
   return `${plural(d.nodes.length, 'node')}, ${plural(d.edges.length, 'edge')}, ${plural(d.groups.length, 'group')}`;
 }
 
@@ -321,8 +322,11 @@ export const editOpSchema = z.discriminatedUnion('op', [
       label: z.string().optional().describe('Display text (defaults to the id); \\n breaks the line'),
       group: z.string().nullable().optional().describe('Id of the group to put it in; omit for top level'),
       attrs: attrs.optional(),
+      parent: z.string().nullable().optional().describe('Mind maps only: the topic to add it under (omit for a branch of the central topic)'),
     })
-    .describe('Add a node, e.g. {"op":"add_node","id":"cache","label":"Redis","group":"data","attrs":{"shape":"cylinder","color":"red"}}'),
+    .describe(
+      'Add a node, e.g. {"op":"add_node","id":"cache","label":"Redis","group":"data","attrs":{"shape":"cylinder","color":"red"}}. C4: attrs {"c4":"container","tech":"Go","description":"..."}. Mind map: {"op":"add_node","id":"press","label":"Press kit","parent":"marketing"} adds a topic line under its parent',
+    ),
   z
     .object({
       op: z.literal('update_node'),
@@ -330,9 +334,10 @@ export const editOpSchema = z.discriminatedUnion('op', [
       label: z.string().optional(),
       attrs: attrPatch.optional(),
       group: z.string().nullable().optional().describe('Move into this group (null = top level)'),
+      parent: z.string().nullable().optional().describe('Mind maps only: move the topic, with its subtopics, under this topic'),
     })
-    .describe('Change a node\'s label, attributes or group, e.g. {"op":"update_node","id":"api","label":"API v2","attrs":{"color":"blue"}}'),
-  z.object({ op: z.literal('remove_node'), id: nodeId }).describe('Remove a node and the edges touching it'),
+    .describe('Change a node\'s label, attributes or group, e.g. {"op":"update_node","id":"api","label":"API v2","attrs":{"color":"blue"}}; in a mind map, parent moves a topic'),
+  z.object({ op: z.literal('remove_node'), id: nodeId }).describe('Remove a node and the edges touching it (in a mind map: the topic and everything under it)'),
   z
     .object({ op: z.literal('rename_node'), id: nodeId, newId: z.string() })
     .describe('Change a node\'s id everywhere (edges, layout) — the label is separate, use update_node for that'),
@@ -367,7 +372,7 @@ export const editOpSchema = z.discriminatedUnion('op', [
       op: z.literal('add_group'),
       id: z.string(),
       label: z.string().optional(),
-      parent: z.string().nullable().optional().describe('Id of the enclosing group, for nesting'),
+      parent: z.string().nullable().optional().describe('Id of the enclosing group, for nesting (default: the group its members are all in; null for top level)'),
       attrs: attrs.optional(),
       members: z.array(z.string()).optional().describe('Ids of existing nodes to move into the new group'),
     })
@@ -606,7 +611,7 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
       overlapNote(result.diagram, result.layout),
       kindNudge(result.diagram),
       `\nStructure:\n${summary(result.diagram)}`,
-      `\nThe rendered diagram (${Math.round(width)}×${Math.round(height)} px${shrink < 1 ? `, shown at ${Math.round(shrink * 100)}% so small text may be hard to read` : ''}) is attached. ${result.diagram.kind === 'sequence' ? 'Check that labels are readable, messages come in the right order between the right participants, and frames cover the right messages;' : 'Check that labels are readable, edges go where you meant and the flow reads in one direction;'} fix problems with edit_diagram (baseVersion "${version}").` +
+      `\nThe rendered diagram (${Math.round(width)}×${Math.round(height)} px${shrink < 1 ? `, shown at ${Math.round(shrink * 100)}% so small text may be hard to read` : ''}) is attached. ${result.diagram.kind === 'mindmap' ? 'Check that topics are short and sit under the right branches;' : result.diagram.kind === 'sequence' ? 'Check that labels are readable, messages come in the right order between the right participants, and frames cover the right messages;' : 'Check that labels are readable, edges go where you meant and the flow reads in one direction;'} fix problems with edit_diagram (baseVersion "${version}").` +
         (errors.length ? ` Fix the ${plural(errors.length, 'error')} above first.` : ''),
     ]
       .filter(Boolean)
@@ -754,7 +759,7 @@ Example: {"name": "shop/checkout", "source": "title \\"Checkout\\"\\ndirection r
     'import_diagram',
     {
       title: 'Import a diagram from another format',
-      description: `Turn existing infrastructure or diagrams into a Diagrammar diagram: Terraform (.tf), Kubernetes manifests, Helm charts (rendered with helm template), Docker Compose, SQL DDL (CREATE TABLE) or a folder of migrations → an ER diagram, AWS Step Functions (an Amazon States Language definition, .asl.json, or a SAM / CloudFormation template defining AWS::StepFunctions::StateMachine or AWS::Serverless::StateMachine) → a state machine, Mermaid flowcharts, erDiagrams, sequence diagrams (as kind sequence), classDiagrams (as kind class) and stateDiagrams (as kind state), Graphviz DOT or draw.io files. Saves it (like create_diagram) and returns the importer's notes on what it approximated or skipped, diagnostics, a structure summary, the editor URL and a PNG. Then look at the image and tidy it with edit_diagram.
+      description: `Turn existing infrastructure or diagrams into a Diagrammar diagram: Terraform (.tf), Kubernetes manifests, Helm charts (rendered with helm template), Docker Compose, SQL DDL (CREATE TABLE) or a folder of migrations → an ER diagram, AWS Step Functions (an Amazon States Language definition, .asl.json, or a SAM / CloudFormation template defining AWS::StepFunctions::StateMachine or AWS::Serverless::StateMachine) → a state machine, Mermaid flowcharts, erDiagrams, sequence diagrams (as kind sequence), classDiagrams (as kind class), stateDiagrams (as kind state), C4 diagrams (kind c4) and mindmaps (kind mindmap), Graphviz DOT or draw.io files. Saves it (like create_diagram) and returns the importer's notes on what it approximated or skipped, diagnostics, a structure summary, the editor URL and a PNG. Then look at the image and tidy it with edit_diagram.
 Pass source (the text) or path (a file or folder, relative to ${cwd} or absolute). path must be inside ${readRoots.join(' or ')} (hidden files and folders are never read); for files elsewhere, read them yourself and pass source. Folders: kubernetes reads every .yaml/.yml/.json below it, terraform every .tf (modules included), sql every .sql (migrations, applied in file-name order; *.down.sql skipped); compose finds compose.yaml / docker-compose.yml. helm needs path: a chart folder (with Chart.yaml) or .tgz on disk.
 Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "path": "deploy/k8s", "name": "shop/k8s"} · {"from": "sql", "path": "db/migrations", "name": "db/schema"} · {"from": "stepfunctions", "path": "statemachine/order.asl.json"} · {"from": "helm", "path": "charts/web", "values": ["charts/web/values-prod.yaml"]} · {"from": "mermaid", "source": "flowchart LR\\n  a --> b"}`,
       inputSchema: {
@@ -847,7 +852,9 @@ Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "pa
       const extra = [
         shown.length ? `\nImporter notes (what was approximated or left out):\n${shown.join('\n')}` : '\nImporter notes: none.',
         ...(existing ? rewriteWarnings(existing.source, result.source) : []),
-        parsed.kind === 'sequence'
+        parsed.kind === 'mindmap'
+          ? `\nNext: look at the image, then tidy it with edit_diagram — shorter topics (update_node), drop what doesn't matter (remove_node), move topics under better parents (update_node with parent); the structure below lists every id.`
+          : parsed.kind === 'sequence'
           ? `\nNext: look at the image, then tidy it with edit_diagram — shorter labels (update_node, update_edge), drop noise (remove_edge), and use the sequence ops (move_edge, add_frame, add_note) for the flow; the structure below lists every id.`
           : `\nNext: look at the image, then tidy it for the reader with edit_diagram — shorter labels (update_node), drop what doesn't matter (remove_node), regroup (add_group with members), label the important edges. Ids come from the input${sampleId ? ` (e.g. "${sampleId}")` : ''}; the structure below lists them all.${big ? ` With ${parsed.nodes.length} nodes this is a big picture: consider removing detail (volumes, config objects) or importing a smaller part (a sub-folder or one file) for each diagram.` : ''}`,
       ];

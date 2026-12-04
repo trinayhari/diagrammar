@@ -1,6 +1,7 @@
 // Outlines of what the renderer draws for each node shape, as polygons (curves flattened), so edge ends can be
 // moved from a node's bounding box onto the drawn shape. Must match shapePath/renderNode in render.ts.
 import type { DiagramNode, Point } from './types.js';
+import { C4_BODY_TOP, C4_HEAD_R } from './c4/model.js';
 
 /** Size of the tile of an icon node, and the box of a person node's figure. */
 export const ICON_FIGURE = 48;
@@ -95,6 +96,8 @@ export function nodeOutline(n: DiagramNode, w: number, h: number, labelWidth: nu
     return [[{ x: w / 2 - half, y: top }, { x: w / 2 + half, y: top }, { x: w / 2 + half, y: h }, { x: w / 2 - half, y: h }]];
   };
   const P = Math.PI;
+  // A C4 person: a head over a body that starts below the head's middle.
+  if (n.c4?.type === 'person') return [arc(w / 2, C4_HEAD_R, C4_HEAD_R, C4_HEAD_R, 0, 2 * P, 36), roundedRect(0, C4_BODY_TOP, w, h - C4_BODY_TOP, 10)];
   switch (n.shape) {
     case 'rect':
       return [roundedRect(0, 0, w, h, 2)];

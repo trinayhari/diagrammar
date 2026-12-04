@@ -1,0 +1,25 @@
+kind c4
+title "Internet banking — containers"
+
+customer: Personal Banking Customer [c4: person, description: "A customer of the bank, with personal bank accounts"]
+group ibs "Internet Banking System" [kind: system-boundary] {
+  web: Web Application [c4: container, tech: "Java, Spring MVC", description: "Serves the static content and the single-page app"]
+  spa: Single-Page App [c4: container, tech: "TypeScript, React", description: "All of the banking functionality in the browser"]
+  mobile: Mobile App [c4: container, tech: "Kotlin, Swift", description: "A subset of the banking functionality"]
+  api: API Application [c4: container, tech: "Java, Spring", description: "Banking functionality over a JSON/HTTPS API"]
+  db: Database [c4: container-db, tech: PostgreSQL, description: "Users, hashed credentials, access logs"]
+  events: Audit events [c4: container-queue, tech: Kafka]
+}
+mainframe: Mainframe Banking System [c4: system, external: true, description: "Core banking: customers, accounts, transactions"]
+email: E-mail System [c4: system, external: true, description: "Microsoft Exchange"]
+
+customer -> web: Visits bigbank.com [tech: HTTPS]
+customer -> spa: Views balances, makes payments
+customer -> mobile: Views balances, makes payments
+web -> spa: Delivers to the browser
+spa -> api: Makes API calls to [tech: JSON/HTTPS]
+mobile -> api: Makes API calls to [tech: JSON/HTTPS]
+api -> db: Reads from and writes to [tech: JDBC]
+api -> events: Publishes audit events to [tech: Kafka]
+api -> mainframe: Uses [tech: XML/HTTPS]
+api -> email: Sends e-mail using [tech: SMTP]

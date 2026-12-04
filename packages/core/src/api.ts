@@ -52,10 +52,11 @@ export function describe(d: Diagram): string {
   // One line per item: multi-line labels are shown with \n, as they're written in the source.
   const q = (s: string) => s.replace(/\n/g, '\\n');
   if (d.title) lines.push(`Title: ${d.title}`);
-  lines.push(`${d.kind !== 'graph' ? `Kind: ${d.kind}, direction` : 'Direction'}: ${d.direction}, theme: ${d.theme}`);
+  if (d.kind === 'mindmap') lines.push(`Kind: mindmap, theme: ${d.theme}`);
+  else lines.push(`${d.kind !== 'graph' ? `Kind: ${d.kind}, direction` : 'Direction'}: ${d.direction}, theme: ${d.theme}`);
   const inGroup = (parent: string | null, depth: number) => {
     for (const g of d.groups.filter((x) => x.parent === parent)) {
-      lines.push(`${'  '.repeat(depth)}group ${g.id} "${q(g.label)}"`);
+      lines.push(`${'  '.repeat(depth)}group ${g.id} "${q(g.label)}"${g.kind && d.kind === 'c4' ? ` (${g.kind})` : ''}`);
       inGroup(g.id, depth + 1);
     }
     for (const n of d.nodes.filter((x) => x.parent === parent)) {
@@ -86,10 +87,26 @@ export function describe(d: Diagram): string {
         for (const r of n.rows) lines.push(`${'  '.repeat(depth + 1)}${q(printBodyRow(r, d.kind))}`);
         continue;
       }
-      const extra = [n.shape !== 'rounded' ? n.shape : '', n.icon ? `icon ${n.icon}` : '', d.positions[n.id] ? 'pinned' : ''].filter(Boolean).join(', ');
+      const c4 = n.c4 ? [`c4 ${n.c4.type}${n.c4.external ? ' (external)' : ''}`, n.c4.tech ? `tech "${q(n.c4.tech)}"` : '', n.c4.description ? `description "${q(n.c4.description)}"` : ''] : [];
+      const extra = [...c4, !n.c4 && n.shape !== 'rounded' ? n.shape : '', n.icon ? `icon ${n.icon}` : '', d.positions[n.id] ? 'pinned' : ''].filter(Boolean).join(', ');
       lines.push(`${'  '.repeat(depth)}node ${n.id} "${q(n.label)}"${extra ? ` (${extra})` : ''}`);
     }
   };
+  if (d.kind === 'mindmap') {
+    // A mind map is its outline: one topic per line, indented under its parent, with its id.
+    const kids = new Map<string | null, typeof d.nodes>();
+    for (const n of d.nodes) if (n.topic) kids.set(n.topic.parent, [...(kids.get(n.topic.parent) ?? []), n]);
+    lines.push(`Topics (${d.nodes.length}), as the outline (id "text"):`);
+    const visit = (parent: string | null, depth: number) => {
+      for (const n of kids.get(parent) ?? []) {
+        const extra = [n.attrs.shape ? n.shape : '', n.color ? `color ${n.color}` : '', n.icon ? `icon ${n.icon}` : ''].filter(Boolean).join(', ');
+        lines.push(`${'  '.repeat(depth + 1)}${n.id} "${q(n.label)}"${extra ? ` (${extra})` : ''}`);
+        if (depth < 64) visit(n.id, depth + 1);
+      }
+    };
+    visit(null, 0);
+    return lines.join('\n');
+  }
   lines.push(`Nodes (${d.nodes.length}) and groups (${d.groups.length}):`);
   inGroup(null, 1);
   lines.push(`Edges (${d.edges.length}):`);
@@ -97,7 +114,7 @@ export function describe(d: Diagram): string {
     const card = printCardinality(e.arrowStart, e.arrowEnd);
     const ends = [e.fromLabel ? `from "${q(e.fromLabel)}"` : '', e.toLabel ? `to "${q(e.toLabel)}"` : ''];
     const notes = [e.rel ?? '', e.style !== 'solid' && !e.rel ? e.style : '', card ? `card ${card}` : '', ...ends].filter(Boolean).join(', ');
-    lines.push(`  ${e.id}${e.label ? ` "${q(e.label)}"` : ''}${notes ? ` (${notes})` : ''}`);
+    lines.push(`  ${e.id}${e.label ? ` "${q(e.label)}"` : ''}${e.tech ? ` [${q(e.tech)}]` : ''}${notes ? ` (${notes})` : ''}`);
   }
   return lines.join('\n');
 }

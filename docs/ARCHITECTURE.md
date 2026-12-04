@@ -24,7 +24,9 @@ apps/web        @diagrammar/web    the editor (Vite + React + CodeMirror 6), ser
   `remove_branch`, `add_note`, `update_note`, `remove_note`, and `add_edge`'s place: `after`/`before` a message, frame
   or note id, `index`, or `in` a frame with an optional `section`). In class diagrams `add_row`/`update_row` also take a member's
   `visibility`, `params` (a method), `static` and `abstract` (add_row's `name` may be a whole member,
-  `+area(): number`); in state diagrams `add_edge` takes `group` to write a `[*]` transition inside a composite. Throw `EditError(message, hint)`. Row ops edit a
+  `+area(): number`); in state diagrams `add_edge` takes `group` to write a `[*]` transition inside a composite. Throw `EditError(message, hint)`. Mind maps take `parent` on
+  `add_node`/`update_node`; `add_group` with members that share a group nests the new group there unless `parent` is
+  given. Row ops edit a
   table's body in place (a one-line body stays one line while short); `rename_node`/`remove_node`/`update_row
   {newName}` carry `table.row` edge ends along.
 - `setNodePositions(source, {id: {x, y}})` — pins positions in the `layout { }` block (used on drag). Ids that
@@ -109,6 +111,34 @@ what they are (so selection, rename, delete and the exporters keep working) and 
   boundary (line, fill, corner, header icon or chip, title color; `KIND_STYLES`). A kind implies its official icon
   unless `icon` overrides it, and a group with only an AWS group icon (`[icon: aws:group-vpc]`) is drawn as that kind.
   Group SVGs carry `data-fd-group-kind`; edge label pills `data-fd-kind="edge-label"`.
+  C4 boundaries are kinds too: `system-boundary`, `container-boundary`, `enterprise-boundary` (dashed grey).
+
+### Diagram kinds
+`Diagram.kind` comes from the `kind` line (`DIAGRAM_KIND_INFO` in `diagramKinds.ts`; `KIND_GUIDES` in `guide.ts` is
+each kind's reference, written to `docs/kinds/<kind>.md` by gen-docs).
+- `c4` (`src/c4/`): the parser reads `c4`, `tech`, `description`, `external` on nodes into `DiagramNode.c4`
+  (`C4Element {type, external, tech?, description?}`, `c4Element(attrs)`; types in `C4_TYPES`) and `tech` on edges
+  into `DiagramEdge.tech`, only in a c4 diagram; the default direction is down. Layout is ELK: `nodeGeometry` sizes an
+  element from `c4Geometry` (name, "[Container: tech]" line, wrapped description), and `edgeLabelText(edge)` (label
+  plus "[tech]") is what edges' pills hold everywhere. `renderC4Node` draws the element (`data-fd-c4="<type>[ external]"`).
+- `mindmap` (`src/mindmap/`): after `kind mindmap`, `parseStatements` reads every later line (but directives above the
+  central topic, comments and a layout block) as a topic of an indented outline: `NodeStmt.topic = {parent,
+  implicitId, width}`; ids not written come from the text (`topicSlug`, `_2` for repeats). `DiagramNode.topic =
+  {parent, depth, branch}`, and the parser adds an edge `parent->child` per topic (arrowless; not selectable in the
+  SVG, which draws them as `data-fd-kind="branch"` paths). `layoutDiagram` uses `layoutMindmap` (no ELK: a two-sided
+  tidy tree, routes are sampled cubic curves) and ignores pins; `setNodePositions` returns the source unchanged.
+  Edits: `add_node {parent?}` inserts a line under the parent's subtree, `update_node {parent}` moves a topic with
+  its subtopics (re-indented), `update_node {label}` keeps the id (written out when the new text would give
+  another), `remove_node` removes the subtree (the central topic only once it has no branches); edge, group and
+  `move` ops throw `EditError`. Topics render as a central pill, boxed first-level branches and underlined subtopics,
+  in `BRANCH_COLORS` (`mindmap/style.ts`); a topic with `shape` is drawn as that graph shape.
+- Mermaid: `importMermaid` routes `mindmap` and `C4Context|C4Container|C4Component|C4Dynamic|C4Deployment` to
+  `interop/mermaid-mindmap.ts` / `interop/mermaid-c4.ts`; `exportMermaid` writes a `mindmap` or a
+  `C4Context|C4Container|C4Component` (by the deepest level present) for those kinds. draw.io and Excalidraw exports
+  draw C4 elements in their colors with name, type line and description, and mind map topics and curved branches.
+- Editor: the code pane highlights outline lines as topic text and completes c4 attributes; on the canvas, dragging a
+  topic onto another moves it under that topic (anywhere else it snaps back), the connect handle adds a subtopic,
+  and Format re-indents an outline by depth.
 
 ### Interop (`packages/core/src/interop/`, isomorphic)
 - Exports take a parsed `Diagram` (+ its `Layout` where positions matter) and return a string:

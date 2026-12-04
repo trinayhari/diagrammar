@@ -3,7 +3,7 @@ import { autocompletion, type Completion, type CompletionResult, type Completion
 import { setDiagnostics, type Diagnostic as CMDiagnostic } from '@codemirror/lint';
 import { RangeSet, RangeSetBuilder, StateEffect, StateField, type EditorState, type StateEffectType, type Text } from '@codemirror/state';
 import { Decoration, EditorView, GutterMarker, ViewPlugin, WidgetType, gutterLineClass, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import { ARROW_HEADS, DIAGRAM_KINDS, DIAGRAM_KIND_INFO, GROUP_KINDS, GROUP_KIND_INFO, PALETTE, PALETTE_NAMES, SHAPES, THEMES, cssColor, isColor, type Diagnostic, type Diagram } from '@diagrammar/core';
+import { ARROW_HEADS, C4_TYPES, C4_TYPE_INFO, DIAGRAM_KINDS, DIAGRAM_KIND_INFO, GROUP_KINDS, GROUP_KIND_INFO, PALETTE, PALETTE_NAMES, SHAPES, THEMES, cssColor, isColor, type Diagnostic, type Diagram } from '@diagrammar/core';
 import { completionContext, tableAt } from './context';
 import { parseCached } from '../engine';
 
@@ -146,6 +146,14 @@ const SEQUENCE_STARTS: Array<[string, string, string]> = [
   ['activate', 'activate id', 'activate '],
   ['deactivate', 'deactivate id', 'deactivate '],
 ];
+/** What `kind c4` adds to nodes and edges. */
+const C4_NODE_KEYS: Array<[string, string]> = [
+  ['c4', 'person, system, container, container-db, component…'],
+  ['tech', 'technology, e.g. "Java, Spring"'],
+  ['description', 'what it does, in one line'],
+  ['external', 'true: outside the system (grey)'],
+];
+const C4_EDGE_KEYS: Array<[string, string]> = [['tech', 'protocol, e.g. JSON/HTTPS']];
 
 function isInLayout(doc: Text, lineNo: number): boolean {
   for (let l = lineNo - 1; l >= 1; l--) {
@@ -217,8 +225,9 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
           validFor: /^[\w-]*$/,
         };
       case 'attrKey': {
-        const keys = c.target === 'edge' ? EDGE_KEYS : c.target === 'group' ? GROUP_KEYS : NODE_KEYS;
         const kind = kindNow();
+        const c4 = kind === 'c4';
+        const keys = c.target === 'edge' ? [...(c4 ? C4_EDGE_KEYS : []), ...EDGE_KEYS] : c.target === 'group' ? GROUP_KEYS : [...(c4 ? C4_NODE_KEYS : []), ...NODE_KEYS];
         const flags = c.target === 'edge' && kind === 'sequence' ? FLAG_KEYS : c.target === 'node' ? (KIND_NODE_FLAGS[kind] ?? []) : [];
         const own: Array<[string, string]> = c.target === 'node' && kind === 'class' ? [['stereotype', 'any other stereotype, e.g. entity']] : [];
         return {
@@ -246,6 +255,8 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
         else if (c.key === 'arrow' || c.key === 'start') values = HEADS.map((s) => ({ label: s, type: 'enum', detail: HEAD_INFO[s] }));
         else if (c.key === 'card')
           return { from, options: CARDINALITIES.map(([v, info], i) => ({ label: v, type: 'enum', detail: info, boost: -i, apply: quotedApply(v) })), validFor: /^"?[\w.:*-]*"?$/ };
+        else if (c.key === 'c4') values = C4_TYPES.map((t, i) => ({ label: t, type: 'enum', detail: C4_TYPE_INFO[t], boost: -i }));
+        else if (c.key === 'external') values = ['true', 'false'].map((v) => ({ label: v, type: 'enum' }));
         else if (c.key === 'icon') {
           const q = c.prefix.trim();
           if (q.length < 2) return null;
@@ -288,6 +299,9 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
         return { from, options: ids().filter((o) => o.type === 'variable'), validFor: /^[\w.-]*$/ };
       case 'lineStart': {
         if (!c.prefix && !ctx.explicit) return null;
+        // A mind map's lines are free text (topics), so only the directives above the central topic complete.
+        if (parseCached(ctx.state.doc.toString()).diagram.kind === 'mindmap')
+          return c.indented ? null : { from, options: ['title', 'theme', 'spacing'].map((k) => ({ label: k, type: 'keyword', apply: `${k} ` })), validFor: /^\w*$/ };
         const rows = rowRef(c.prefix);
         if (rows) return rows;
         const kw: Completion[] = [

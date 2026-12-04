@@ -1,0 +1,32 @@
+title "Shop — production deployment"
+direction right
+
+users: Shoppers [shape: person]
+cdn: CloudFront CDN [icon: aws:cloudfront, sublabel: edge caches]
+
+group aws "AWS · eu-west-1" [kind: aws-cloud] {
+  group eks "EKS cluster prod-eu" [kind: k8s-cluster] {
+    group web_pool "Node pool web · m7g.large ×3" {
+      ingress: ingress-nginx [icon: k8s:pod, sublabel: "Pod ×2"]
+      storefront: storefront [icon: k8s:pod, sublabel: "Pod ×3 · Next.js"]
+    }
+    group app_pool "Node pool app · c7g.xlarge ×4" {
+      orders: orders-api [icon: k8s:pod, sublabel: "Pod ×4 · Go"]
+      worker: fulfilment-worker [icon: k8s:pod, sublabel: "Pod ×2"]
+    }
+  }
+  group data "Managed services" {
+    rds: Orders DB [icon: aws:rds, sublabel: "RDS PostgreSQL 16 · Multi-AZ"]
+    cache: Sessions [icon: aws:elasticache, sublabel: Redis 7]
+    queue: Jobs [icon: aws:sqs, sublabel: SQS]
+  }
+}
+
+users -> cdn: HTTPS
+cdn -> ingress: origin
+ingress -> storefront
+storefront -> orders: REST
+orders -> rds: SQL
+storefront -> cache
+orders ..> queue: enqueue
+queue -> worker

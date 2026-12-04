@@ -14,6 +14,8 @@ Pick what the diagram is before writing it. A graph (no kind line) is the defaul
 | sequence | How parts interact over time: a request's path through services, API call chains, login/OAuth/payment handshakes, retries and timeouts, who calls whom in what order. Messages are drawn top to bottom in line order, with alt/loop/par frames, notes and activations; from code, logs or traces of one flow, or a Mermaid sequenceDiagram. |
 | class | Object-oriented and domain models: classes, interfaces and enums with their fields and methods, and how they relate: inheritance (extends), implementation, composition and aggregation, dependencies and associations with multiplicities ("1", "0..*"). "Draw the domain model", "how do these classes fit together", design patterns. Import a Mermaid classDiagram with import_diagram. For database tables and foreign keys pick er instead. |
 | state | Lifecycles and state machines: the statuses something moves through (an order, a job, a subscription, a ticket) and the events, guards and actions that move it, UI and protocol states, retries and failure paths. "What states can an order be in", "draw the job lifecycle". Import AWS Step Functions (Amazon States Language JSON, or a SAM/CloudFormation template) with import_diagram (from: "stepfunctions"), or a Mermaid stateDiagram. For a process of steps and decisions without states, a graph flowchart is simpler. |
+| c4 | Software architecture for stakeholders at one zoom level, C4 model style: a system context (people and software systems), the containers inside one system (apps, databases, queues), or the components inside one container; each element with its technology and a one-line responsibility. Also from Mermaid C4Context/C4Container/C4Component. |
+| mindmap | Brainstorms, topic breakdowns, outlines, study notes and hierarchies of ideas around one central topic, written as an indented outline (not systems, flows or anything with arrows). Also from Mermaid mindmap. |
 
 ## Directives (top of file)
 ```
@@ -129,3 +131,6 @@ layout {
 - Use groups for boundaries (VPC, cluster, team, region), with a `kind` for cloud ones, and colors for meaning, not decoration.
 - direction right for pipelines/request flows, down for hierarchies and org charts.
 - Use [shape: cylinder] for datastores, [shape: queue] for queues/streams, [shape: person] for actors, [shape: diamond] for decisions.
+- "Where does each piece run?" (a deployment view): nest groups as the environments nest (cloud › cluster › node
+  pool), put each app or pod in the group it runs in, managed services in their own group, and say the instance
+  type or replica count in a sublabel. See example: "deployment".

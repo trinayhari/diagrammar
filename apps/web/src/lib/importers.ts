@@ -19,7 +19,7 @@ import { baseName, normalizeDiagramName } from './util';
 export type ImportFormat = 'mermaid' | 'dot' | 'drawio' | 'kubernetes' | 'compose' | 'terraform' | 'sql' | 'stepfunctions' | 'diagrammar';
 
 export const FORMATS: Array<{ id: ImportFormat; label: string; ext: string }> = [
-  { id: 'mermaid', label: 'Mermaid (flowchart, erDiagram, sequenceDiagram, classDiagram, stateDiagram)', ext: '.mmd' },
+  { id: 'mermaid', label: 'Mermaid (flowchart, erDiagram, sequenceDiagram, classDiagram, stateDiagram, C4, mind map)', ext: '.mmd' },
   { id: 'drawio', label: 'draw.io', ext: '.drawio' },
   { id: 'dot', label: 'Graphviz DOT', ext: '.dot' },
   { id: 'kubernetes', label: 'Kubernetes YAML', ext: '.yaml' },

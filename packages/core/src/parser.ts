@@ -22,6 +22,8 @@ import type { TableRow } from './types.js';
 import { buildSequence, FRAME_OPS, SEQ_EDGE_FLAGS } from './sequence/model.js';
 import { CLASS_FLAGS, REL_HINT, parseMember, relHeads, relOf, stereotypeOf } from './class.js';
 import { STATE_FLAGS, STATE_FLAG_SHAPES, START, parseActivity, pseudoId } from './state.js';
+import { C4_EDGE_ATTRS, C4_NODE_ATTRS, c4Element } from './c4/model.js';
+import { indentWidth, uniqueTopicId } from './mindmap/outline.js';
 
 /** A short "Did you mean" hint for a likely typo, or the fallback (usually the list of valid values). */
 function suggestOr(word: string, candidates: Iterable<string>, fallback: string): string {
@@ -65,6 +67,11 @@ export interface NodeStmt extends BaseStmt {
   rows?: RowStmt[];
   /** Line of the body's closing brace (same as line for a one-line body); only with rows. */
   endLine?: number;
+  /**
+   * A mind map topic (a line of the outline after `kind mindmap`): the topic it's indented under (null for the
+   * central topic), whether its id came from its label (the line names none), and its indent's width.
+   */
+  topic?: { parent: string | null; implicitId: boolean; width: number };
 }
 
 export interface RowStmt extends TableRow {
@@ -374,6 +381,8 @@ export function parseStatements(source: string): { statements: Statement[]; diag
   let table: NodeStmt | null = null;
   /** After `kind sequence`: frames, notes, activations, autonumber and flag attributes are read. */
   let seq = false;
+  /** After `kind mindmap`: the lines that follow are an indented outline of topics. */
+  let outline: Outline | null = null;
 
   const err = (line: number, col: number, message: string, hint?: string) =>
     diagnostics.push({ severity: 'error', line, col, message, hint });
@@ -448,6 +457,11 @@ export function parseStatements(source: string): { statements: Statement[]; diag
       continue;
     }
 
+    if (outline && text === '}') {
+      err(lineNo, indent.length + 1, 'Unexpected "}"', 'Mind maps have no groups or blocks: each line is a topic. Quote it ("}") to make it a topic, or remove it.');
+      continue;
+    }
+
     if (text === '}') {
       const g = stack.pop();
       if (!g) err(lineNo, indent.length + 1, 'Unexpected "}"', seq ? 'There is no open group or frame to close here.' : 'There is no open group to close here.');
@@ -456,6 +470,16 @@ export function parseStatements(source: string): { statements: Statement[]; diag
     }
 
     const c = new Cursor(text, indent.length, flags);
+    // A mind map's outline: every line is a topic, except directives above the central topic.
+    if (outline && !(!outline.topics.length && !indent && /^(title|theme|direction|spacing|kind)(\s+|$)/.test(text) && !/^\w+\s*:/.test(text)) && !/^layout\s*\{\s*\}?$/.test(text)) {
+      try {
+        outlineLine(outline, c, text, { line: lineNo, indent, scope: null }, root, diagnostics);
+      } catch (e) {
+        if (e instanceof ParseError) err(lineNo, e.col, e.message, commentCol ? ((e.hint ?? '') + commentHint).trim() : e.hint);
+        else throw e;
+      }
+      continue;
+    }
     try {
       if (seq && sequenceLine(text, c, base, stack, current, lineNo)) continue;
 
@@ -480,6 +504,7 @@ export function parseStatements(source: string): { statements: Statement[]; diag
           throw new ParseError(`"${name}" must be at the top level`, 1, `Move the ${name} line to the top of the file, outside every group${seq ? ' and frame' : ''}.`);
         if (name === 'kind' && value.toLowerCase() === 'sequence') seq = true;
         current().push({ ...base, kind: 'directive', name, value });
+        if (name === 'kind' && value.trim().toLowerCase() === 'mindmap' && !outline) outline = { topics: [], stack: [], firstChild: new Map() };
         continue;
       }
 
@@ -675,6 +700,7 @@ export function parseStatements(source: string): { statements: Statement[]; diag
     if (g.kind === 'frame') err(g.line, g.indent.length + 1, `"${g.op}" frame is never closed`, 'Add a line with "}" after its messages.');
     else err(g.line, g.indent.length + 1, `Group "${g.id}" is never closed`, 'Add a line with "}" after its members.');
   if (layout) err(layout.line, 1, 'The layout block is never closed', 'Add a line with "}" after the layout entries.');
+  if (outline) finishOutline(outline);
   return { statements: root, diagnostics, lines };
 }
 
@@ -715,6 +741,109 @@ function classHint(text: string): string | undefined {
 
 /** What a node with a `{ … }` body is called in diagnostics. */
 const bodyWord = (kind: string) => (kind === 'class' ? 'Class' : kind === 'state' ? 'State' : 'Table');
+
+// ---------------------------------------------------------------------------
+// Mind map outlines
+// ---------------------------------------------------------------------------
+
+interface OutlineTopic {
+  stmt: NodeStmt;
+  width: number;
+  parent: OutlineTopic | null;
+  explicitId: string | null;
+}
+
+interface Outline {
+  topics: OutlineTopic[];
+  /** The open topics, outermost first: a line goes under the last one indented less than it. */
+  stack: OutlineTopic[];
+  /** Each topic's first child, whose indent its other children should match. */
+  firstChild: Map<OutlineTopic, OutlineTopic>;
+}
+
+/**
+ * A topic's own id before its text: lowercase, as ids are written (`mkt: Marketing`). A capitalized word before a
+ * colon is part of the text (`Cost: $5`, `Q1: plan`), which notes are full of.
+ */
+const TOPIC_ID = /^([a-z_][a-z0-9_]*(?:[-.][a-z0-9_]+)*)[ \t]*:(?=[ \t]|$)/;
+
+/** One line of a mind map: `[id:] Topic text [attrs]`, placed in the tree by its indent. */
+function outlineLine(o: Outline, c: Cursor, text: string, base: { line: number; indent: string; scope: null }, root: Statement[], diagnostics: Diagnostic[]) {
+  let explicitId: string | null = null;
+  const idm = TOPIC_ID.exec(text);
+  if (idm) {
+    explicitId = idm[1];
+    c.pos = idm[0].length;
+  }
+  c.ws();
+  let label = c.peek('[') ? '' : c.label('[');
+  let attrs: Attrs = {};
+  c.ws();
+  const quoteHint = 'Quote topic text that contains "[" or "]", e.g. "Budget [draft]" [color: red]; attributes look like [color: red].';
+  if (c.peek('[')) {
+    try {
+      attrs = c.attrs();
+    } catch (e) {
+      if (e instanceof ParseError) throw new ParseError(e.message, e.col, quoteHint);
+      throw e;
+    }
+  }
+  if (!c.eol()) throw new ParseError(`Unexpected "${c.rest()}"`, c.col, c.peek('"') ? 'Quote the whole topic text, e.g. "Budget: Q1 \\"draft\\"", or leave the quotes out.' : quoteHint);
+  if (!label) {
+    if (!explicitId) throw new ParseError('A topic needs text', c.offset + 1, 'Write the topic before its attributes, e.g. Marketing [color: purple].');
+    label = explicitId;
+  }
+  const width = indentWidth(base.indent);
+  while (o.stack.length && o.stack[o.stack.length - 1].width >= width) o.stack.pop();
+  let parent: OutlineTopic | null = o.stack.length ? o.stack[o.stack.length - 1] : null;
+  let forced = false;
+  const rootTopic = o.topics[0];
+  if (!parent && rootTopic) {
+    const r = rootTopic.stmt;
+    diagnostics.push({
+      severity: 'error',
+      line: base.line,
+      col: base.indent.length + 1,
+      message: 'A mind map has one central topic',
+      hint: `The least indented line is the central topic ("${(r.label ?? r.id).replace(/\n/g, ' ')}" on line ${r.line}); indent this line further than it, under the topic it belongs to.`,
+    });
+    parent = rootTopic;
+    forced = true;
+  }
+  const stmt: NodeStmt = { ...base, kind: 'node', id: explicitId ?? '', label, attrs, topic: { parent: null, implicitId: !explicitId, width } };
+  const t: OutlineTopic = { stmt, width, parent, explicitId };
+  if (parent) {
+    const first = o.firstChild.get(parent);
+    if (!first) o.firstChild.set(parent, t);
+    else if (first.width !== width && !forced)
+      diagnostics.push({
+        severity: 'warning',
+        line: base.line,
+        col: base.indent.length + 1,
+        message: `"${label.replace(/\n/g, ' ')}" is indented differently from the topics beside it`,
+        hint: `It goes under "${(parent.stmt.label ?? '').replace(/\n/g, ' ')}" (line ${parent.stmt.line}); indent it like "${(first.stmt.label ?? '').replace(/\n/g, ' ')}" on line ${first.stmt.line} (${first.width} spaces), or further to put it under another topic.`,
+      });
+  }
+  if (/^[A-Za-z_][\w.-]*\s*(->|<-|<->|--|\.\.>|=>)\s*[A-Za-z_]/.test(label))
+    diagnostics.push({
+      severity: 'warning',
+      line: base.line,
+      col: base.indent.length + 1,
+      message: 'Mind maps have no arrows: this line is a topic',
+      hint: 'A topic hangs off the topic above it that is indented less; to show a flow or links between things, use a graph (leave the kind line out).',
+    });
+  o.topics.push(t);
+  o.stack.push(t);
+  root.push(stmt);
+}
+
+/** Give topics without an id one from their label (unique, explicit ids first), and record each one's parent. */
+function finishOutline(o: Outline) {
+  const taken = new Set<string>();
+  for (const t of o.topics) if (t.explicitId) taken.add(t.explicitId);
+  for (const t of o.topics) if (!t.explicitId) t.stmt.id = uniqueTopicId(t.stmt.label ?? 'topic', taken);
+  for (const t of o.topics) t.stmt.topic!.parent = t.parent ? t.parent.stmt.id : null;
+}
 
 function directiveHint(name: string) {
   switch (name) {
@@ -861,6 +990,8 @@ function sequenceLine(
 // ---------------------------------------------------------------------------
 
 const NODE_ATTRS = ['shape', 'icon', 'sublabel', 'color', 'fill', 'stroke', 'text', 'width', 'height', 'link', 'note'];
+/** What a mind map topic takes (no sublabel: a topic is one line of the outline). */
+const TOPIC_ATTRS = NODE_ATTRS.filter((k) => k !== 'sublabel');
 const EDGE_ATTRS = ['style', 'color', 'thickness', 'arrow', 'start', 'card', 'from', 'to'];
 const GROUP_ATTRS = ['kind', 'icon', 'color', 'fill', 'stroke'];
 export const ARROW_HEADS: ArrowHead[] = ['none', 'arrow', 'open', 'diamond', 'circle', 'triangle', 'hollow-diamond', ...CROWS_FOOT];
@@ -912,12 +1043,26 @@ export function parse(source: string): ParseResult {
   const firstKind = statements.find((s): s is DirectiveStmt => s.kind === 'directive' && s.name === 'kind');
   const kindName = firstKind && isDiagramKind(firstKind.value.trim().toLowerCase()) ? firstKind.value.trim().toLowerCase() : 'graph';
   const er = kindName === 'er';
-  const nodeAttrs = kindName === 'class' ? [...NODE_ATTRS, 'stereotype', ...CLASS_FLAGS] : kindName === 'state' ? [...NODE_ATTRS, ...STATE_FLAGS] : NODE_ATTRS;
+  // The kind decides which attributes nodes and edges take.
+  const kind = kindName;
+  const kindLine = firstKind && isDiagramKind(firstKind.value.trim().toLowerCase()) ? firstKind : undefined;
+  const nodeAttrs =
+    kindName === 'class'
+      ? [...NODE_ATTRS, 'stereotype', ...CLASS_FLAGS]
+      : kindName === 'state'
+        ? [...NODE_ATTRS, ...STATE_FLAGS]
+        : kindName === 'c4'
+          ? [...NODE_ATTRS, ...C4_NODE_ATTRS]
+          : NODE_ATTRS;
+  const edgeAttrs = kindName === 'c4' ? [...EDGE_ATTRS, ...C4_EDGE_ATTRS] : EDGE_ATTRS;
   let directionSet = false;
+  let outOfOutline = false;
 
   const checkAttrs = (line: number, attrs: Attrs, allowed: string[], what: string) => {
     for (const k of Object.keys(attrs)) {
-      if (!allowed.includes(k)) warn(line, `Unknown ${what} attribute "${k}"`, suggestOr(k, allowed, `Known ${what} attributes: ${allowed.join(', ')}.`));
+      if (allowed.includes(k)) continue;
+      const c4Key = kind !== 'c4' && (what === 'edge' ? C4_EDGE_ATTRS : what === 'node' ? C4_NODE_ATTRS : []).includes(k);
+      warn(line, `Unknown ${what} attribute "${k}"`, c4Key ? `"${k}" is a C4 attribute: put "kind c4" on the first line to draw a C4 diagram, or remove it.` : suggestOr(k, allowed, `Known ${what} attributes: ${allowed.join(', ')}.`));
     }
     for (const k of ['color', 'fill', 'stroke', 'text']) {
       if (attrs[k] && allowed.includes(k) && !isColor(attrs[k]))
@@ -925,10 +1070,15 @@ export function parse(source: string): ParseResult {
     }
   };
 
+
   // Pass 1: declarations
   let seenLayout = false;
   const seqDirectives: DirectiveStmt[] = [];
   for (const s of walk(statements)) {
+    if (kind === 'mindmap' && (s.kind === 'group' || s.kind === 'edge' || (s.kind === 'node' && !s.topic)) && !outOfOutline) {
+      outOfOutline = true;
+      err(s.line, 'Mind map topics go after the kind line', 'Put "kind mindmap" on the first line, then the central topic, then its branches indented under it, one topic per line.');
+    }
     if (s.kind === 'directive') {
       const v = s.value.trim();
       if (s.name === 'title') diagram.title = v;
@@ -941,6 +1091,7 @@ export function parse(source: string): ParseResult {
         } else err(s.line, `Unknown diagram kind "${v}"`, suggestOr(k, DIAGRAM_KINDS, `Use one of: ${DIAGRAM_KINDS.join(', ')}; or leave the kind line out for a graph.`));
       } else if (s.name === 'direction') {
         const d = DIRECTION_ALIASES[v.toLowerCase()];
+        if (kind === 'mindmap') warn(s.line, 'Mind maps are drawn two-sided: direction is ignored', 'Remove the direction line; branches go to the right and the left of the central topic.');
         if (d) {
           diagram.direction = d;
           directionSet = true;
@@ -989,7 +1140,11 @@ export function parse(source: string): ParseResult {
         err(s.line, `Duplicate id "${s.id}"`, `"${s.id}" is already declared on line ${(nodes.get(s.id) ?? groups.get(s.id))!.line}. Add attributes to that line instead.`);
         continue;
       }
-      checkAttrs(s.line, s.attrs, nodeAttrs, 'node');
+      checkAttrs(s.line, s.attrs, kind === 'mindmap' && s.topic ? TOPIC_ATTRS : nodeAttrs, kind === 'mindmap' && s.topic ? 'topic' : 'node');
+      if (kind === 'c4' && s.attrs.c4 !== undefined)
+        for (const k of ['icon', 'shape', 'sublabel'])
+          if (s.attrs[k] !== undefined)
+            warn(s.line, `A C4 element doesn't draw "${k}"`, `Remove ${k}; a C4 element is drawn from its c4 type, name, tech and description. For a ${k === 'sublabel' ? 'second line' : k}, drop c4 and draw a plain node.`);
       const rows = s.rows?.map(({ indent: _, ...r }) => r);
       if (rows && s.attrs.shape && kindName === 'state') {
         // A state's body is its activities, drawn in any shape that has room for them.
@@ -1017,7 +1172,13 @@ export function parse(source: string): ParseResult {
         if (seen.has(r.name)) warn(r.line, `Duplicate row "${r.name}" in table "${s.id}"`, `"${r.name}" is already on line ${seen.get(r.name)}; give each column of a table its own name.`);
         else seen.set(r.name, r.line);
       }
-      nodes.set(s.id, makeNode(s.id, s.label, s.attrs, s.scope, s.line, true, (m, h) => err(s.line, m, h), rows, kindName));
+      const node = makeNode(s.id, s.label, s.attrs, s.scope, s.line, true, (m, h) => err(s.line, m, h), rows, kindName);
+      if (kind === 'c4') {
+        const el = c4Element(s.attrs, (m, h) => warn(s.line, m, h), (m, h) => err(s.line, m, h));
+        if (el) node.c4 = el;
+      }
+      if (kind === 'mindmap' && s.topic) node.topic = { parent: s.topic.parent, depth: 0, branch: -1 };
+      nodes.set(s.id, node);
     } else if (s.kind === 'layout') {
       if (seenLayout) warn(s.line, 'More than one layout block', 'Merge them into one; later entries win.');
       seenLayout = true;
@@ -1049,7 +1210,7 @@ export function parse(source: string): ParseResult {
   };
   for (const s of walk(statements)) {
     if (s.kind !== 'edge') continue;
-    checkAttrs(s.line, s.attrs, sequence ? [...EDGE_ATTRS, ...SEQ_EDGE_FLAGS] : kindName === 'class' ? [...EDGE_ATTRS, 'rel'] : EDGE_ATTRS, sequence ? 'message' : 'edge');
+    checkAttrs(s.line, s.attrs, sequence ? [...edgeAttrs, ...SEQ_EDGE_FLAGS] : kindName === 'class' ? [...edgeAttrs, 'rel'] : edgeAttrs, sequence ? 'message' : 'edge');
     for (const ref of s.refs)
       for (const id of ref) {
         if (id === START) continue;
@@ -1119,10 +1280,19 @@ export function parse(source: string): ParseResult {
           applyEdgeAttrs(edge, s.attrs, (m, h) => err(s.line, m, h));
           applyCardinality(edge, s.attrs, er, op, nodes, (m, h) => err(s.line, m, h));
           applyRel(edge, s.attrs, kindName, (m, h) => err(s.line, m, h));
+          if (kind === 'c4' && s.attrs.tech) edge.tech = s.attrs.tech;
           diagram.edges.push(edge);
         }
     }
   }
+
+  if (kind === 'mindmap') {
+    mindmapTree(nodes, diagram.edges);
+    if (kindLine && !nodes.size)
+      warn(kindLine.line, 'The mind map has no topics yet', 'Write the central topic on the line after the kind line, then its branches indented under it, one per line.');
+  }
+  // C4 diagrams read top-down (people above the systems they use), unless a direction line says otherwise.
+  if (kind === 'c4' && !directionSet) diagram.direction = 'down';
 
   // Pass 3: layout
   for (const s of statements) {
@@ -1134,6 +1304,10 @@ export function parse(source: string): ParseResult {
         'Participants go left to right in the order they are declared and messages top to bottom in line order: reorder those lines (or use the reorder_node and move_edge edits) and remove the layout block.',
       );
       break;
+    }
+    if (kind === 'mindmap') {
+      warn(s.line, 'Mind maps are laid out automatically: the layout block is ignored', 'Remove the layout block; to move a topic, indent it under another topic.');
+      continue;
     }
     for (const e of s.entries) {
       if (!nodes.has(e.id)) {
@@ -1339,4 +1513,35 @@ function applyCardinality(edge: DiagramEdge, attrs: Attrs, er: boolean, op: Arro
   if (!heads) return;
   if (!attrs.start) edge.arrowStart = heads.start;
   if (!attrs.arrow) edge.arrowEnd = heads.end;
+}
+
+/** A mind map's branches: an edge from each topic to each of its subtopics, and each topic's depth and branch. */
+function mindmapTree(nodes: Map<string, DiagramNode>, edges: DiagramEdge[]) {
+  const topics = [...nodes.values()].filter((n) => n.topic);
+  const root = topics.find((n) => n.topic!.parent === null);
+  const branches = root ? topics.filter((x) => x.topic!.parent === root.id) : [];
+  for (const n of topics) {
+    const t = n.topic!;
+    if (t.parent === null) continue;
+    let depth = 1;
+    let first = n;
+    for (let p = nodes.get(t.parent); p?.topic?.parent; p = nodes.get(p.topic.parent)) {
+      depth++;
+      first = p;
+      if (depth > topics.length) break;
+    }
+    t.depth = depth;
+    t.branch = branches.indexOf(first);
+    edges.push({
+      id: `${t.parent}->${n.id}`,
+      from: t.parent,
+      to: n.id,
+      style: 'solid',
+      arrowStart: 'none',
+      arrowEnd: 'none',
+      thickness: 1.5,
+      line: n.line,
+      attrs: {},
+    });
+  }
 }

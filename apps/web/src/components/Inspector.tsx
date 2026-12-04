@@ -1,4 +1,4 @@
-import { ARROW_HEADS, PALETTE, SHAPES, sequenceFlag, type Diagram, type DiagramEdge, type DiagramGroup, type EditOp } from '@diagrammar/core';
+import { ARROW_HEADS, C4_TYPES, PALETTE, SHAPES, sequenceFlag, type Diagram, type DiagramEdge, type DiagramGroup, type DiagramNode, type EditOp } from '@diagrammar/core';
 import {
   ArrowDownLeft,
   ArrowRight,
@@ -233,6 +233,32 @@ const SEQUENCE_FLAGS: Array<[string, string, string]> = [
   ['async', 'Async', 'Asynchronous: open arrow head'],
 ];
 
+/** A plain native select in the inspector's select box. */
+function SimpleSelect(props: { value: string; options: Array<[string, string]>; label: string; onChange: (v: string) => void }) {
+  return (
+    <div className="select-box">
+      <select value={props.value} aria-label={props.label} onChange={(e) => props.onChange(e.target.value)}>
+        {props.options.map(([v, l]) => (
+          <option key={v} value={v}>
+            {l}
+          </option>
+        ))}
+      </select>
+      <ChevronsUpDown size={14} className="select-chev" />
+    </div>
+  );
+}
+
+/** Topics a mind map topic can move under: every topic outside its own branch, indented by depth. */
+function topicChoices(d: Diagram, n: DiagramNode): Array<[string, string]> {
+  const byId = new Map(d.nodes.map((x) => [x.id, x]));
+  const inBranch = (id: string) => {
+    for (let p: string | null | undefined = id, i = 0; p && i < 10000; p = byId.get(p)?.topic?.parent, i++) if (p === n.id) return true;
+    return false;
+  };
+  return d.nodes.filter((x) => x.topic && !inBranch(x.id)).map((x) => [x.id, `${'\u2003'.repeat(x.topic!.depth)}${x.label.replace(/\n/g, ' ')}`]);
+}
+
 /** The shape grid, 6 × 2, in the design's order; the others are in the hint's menu. */
 const GRID: string[] = ['icon', 'rounded', 'rect', 'circle', 'cylinder', 'person', 'diamond', 'hexagon', 'cloud', 'document', 'note', 'text'];
 
@@ -449,7 +475,7 @@ export function Inspector(props: InspectorProps) {
                 </span>
               )}
               <span className="insp-id-kind">
-                &nbsp;·&nbsp;{isTable ? 'table' : isClass ? 'class' : pseudo ? (n.shape === 'start' ? 'start' : 'final state') : d.kind === 'state' ? 'state' : 'node'}
+                &nbsp;·&nbsp;{isTable ? 'table' : isClass ? 'class' : pseudo ? (n.shape === 'start' ? 'start' : 'final state') : n.topic ? 'topic' : n.c4 ? `c4 ${n.c4.type}` : d.kind === 'state' ? 'state' : 'node'}
               </span>
             </>
           }
@@ -521,6 +547,7 @@ export function Inspector(props: InspectorProps) {
               </div>
             </Field>
           )}
+          {!n.c4 && (
           <Field label="Icon">
             <div className="field-box icon-field">
               {n.icon ? <IconPreview svg={iconSvg} size={18} /> : null}
@@ -542,6 +569,32 @@ export function Inspector(props: InspectorProps) {
               />
             )}
           </Field>
+          )}
+          {d.kind === 'c4' && (
+            <>
+              <Field label="C4 type">
+                <SimpleSelect
+                  label="C4 type"
+                  value={n.c4?.type ?? ''}
+                  options={[['', 'None (plain node)'], ...C4_TYPES.map((t): [string, string] => [t, t])]}
+                  onChange={(v) => upd(v ? { c4: v } : { c4: null, tech: null, description: null, external: null })}
+                />
+              </Field>
+              {n.c4 && (
+                <>
+                  <Field label="Technology">
+                    <LiveInput value={n.c4.tech ?? ''} placeholder="e.g. Java, Spring" ariaLabel="Technology" onChange={(v) => upd({ tech: v || null }, `tech:${n.id}`)} />
+                  </Field>
+                  <Field label="Description">
+                    <LiveInput value={n.c4.description ?? ''} placeholder="What it does, in one line" ariaLabel="Description" onChange={(v) => upd({ description: v || null }, `description:${n.id}`)} />
+                  </Field>
+                  <Field label="External">
+                    <SimpleSelect label="External" value={n.c4.external ? 'true' : ''} options={[['', 'No: part of the system'], ['true', 'Yes: outside it (grey)']]} onChange={(v) => upd({ external: v || null })} />
+                  </Field>
+                </>
+              )}
+            </>
+          )}
           {/* A class's members (fields, then methods); a state's activity lines. */}
           {isClass ? (
             <Field label="Members" hint={rows.length}>
@@ -590,12 +643,20 @@ export function Inspector(props: InspectorProps) {
                 })}
               </div>
             </Field>
-          ) : (
-            <ShapePicker value={n.shape} onPick={(s) => upd({ shape: shapeValue(s, !!n.icon) })} />
-          )}
+          ) : !n.c4 ? (
+            // A topic without a shape is drawn in the mind map's own look: no shape is selected.
+            <ShapePicker value={n.topic && !n.attrs.shape ? undefined : n.shape} onPick={(s) => upd({ shape: n.topic && s === 'rounded' ? 'rounded' : shapeValue(s, !!n.icon) })} />
+          ) : null}
           <Field label="Color" hint={n.color ?? 'auto'}>
             <Swatches value={n.color} onChange={(c) => upd({ color: c })} />
           </Field>
+          {n.topic && n.topic.parent !== null && (
+            <Field label="Under">
+              <SimpleSelect label="Under topic" value={n.topic.parent} options={topicChoices(d, n)} onChange={(v) => v && apply([{ op: 'update_node', id: n.id, parent: v }])} />
+            </Field>
+          )}
+          {!n.topic && (
+          <>
           <Field label="Group">
             <GroupSelect diagram={d} value={n.parent} label="Group" onChange={(g) => apply([groupMembershipOp('node', n.id, g)])} />
           </Field>
@@ -621,6 +682,8 @@ export function Inspector(props: InspectorProps) {
               <div className="conn-empty">None yet: drag from a port to connect.</div>
             )}
           </Field>
+          </>
+          )}
         </div>
         <Footer line={n.line} onReveal={props.onReveal}>
           {pinned && (

@@ -41,6 +41,16 @@ export const DIAGRAM_KIND_INFO: DiagramKindInfo[] = [
     title: 'State machine',
     when: 'Lifecycles and state machines: the statuses something moves through (an order, a job, a subscription, a ticket) and the events, guards and actions that move it, UI and protocol states, retries and failure paths. "What states can an order be in", "draw the job lifecycle". Import AWS Step Functions (Amazon States Language JSON, or a SAM/CloudFormation template) with import_diagram (from: "stepfunctions"), or a Mermaid stateDiagram. For a process of steps and decisions without states, a graph flowchart is simpler.',
   },
+  {
+    name: 'c4',
+    title: 'C4 model (software architecture at one zoom level)',
+    when: 'Software architecture for stakeholders at one zoom level, C4 model style: a system context (people and software systems), the containers inside one system (apps, databases, queues), or the components inside one container; each element with its technology and a one-line responsibility. Also from Mermaid C4Context/C4Container/C4Component.',
+  },
+  {
+    name: 'mindmap',
+    title: 'Mind map',
+    when: 'Brainstorms, topic breakdowns, outlines, study notes and hierarchies of ideas around one central topic, written as an indented outline (not systems, flows or anything with arrows). Also from Mermaid mindmap.',
+  },
 ];
 
 export const DIAGRAM_KINDS: string[] = DIAGRAM_KIND_INFO.map((k) => k.name);

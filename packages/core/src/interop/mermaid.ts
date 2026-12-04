@@ -7,6 +7,8 @@ import { exportMermaidEr, importMermaidEr } from './mermaid-er.js';
 import { exportMermaidClass, importMermaidClass } from './mermaid-class.js';
 import { exportMermaidState, importMermaidState } from './mermaid-state.js';
 import { exportMermaidSequence, importMermaidSequence } from './mermaid-sequence.js';
+import { importMermaidC4, exportMermaidC4 } from './mermaid-c4.js';
+import { importMermaidMindmap, exportMermaidMindmap } from './mermaid-mindmap.js';
 import { SourceBuilder, codePoint, hasOwn, safely, colorAttrs, edgeOperator, orient, paletteName, groupColors, groupDepth, nodeColors, normalizeColor, opaque, cssOr, decodeEntities, type ImportResult } from './common.js';
 
 // ---------------------------------------------------------------------------
@@ -165,14 +167,32 @@ const DIRS: Record<string, Direction> = { TB: 'down', TD: 'down', BT: 'up', RL: 
  * (header line included) and the front matter's title, and returns source for the matching Diagrammar kind.
  */
 export type MermaidKindImporter = (text: string, ctx: { title?: string }) => ImportResult;
-const MERMAID_KIND_IMPORTERS: Record<string, MermaidKindImporter> = { erDiagram: importMermaidEr, sequenceDiagram: importMermaidSequence, classDiagram: importMermaidClass, stateDiagram: importMermaidState };
+const MERMAID_KIND_IMPORTERS: Record<string, MermaidKindImporter> = {
+  erDiagram: importMermaidEr,
+  sequenceDiagram: importMermaidSequence,
+  classDiagram: importMermaidClass,
+  stateDiagram: importMermaidState,
+  mindmap: importMermaidMindmap,
+  C4Context: importMermaidC4,
+  C4Container: importMermaidC4,
+  C4Component: importMermaidC4,
+  C4Dynamic: importMermaidC4,
+  C4Deployment: importMermaidC4,
+};
 
 /**
  * Exporters for kinds other than graph, by Diagrammar kind ("er" → an erDiagram). A kind without one is exported
  * as a flowchart of its nodes and edges.
  */
 export type MermaidKindExporter = (diagram: Diagram, opts: MermaidExportOptions) => string;
-const MERMAID_KIND_EXPORTERS: Record<string, MermaidKindExporter> = { er: exportMermaidEr, sequence: exportMermaidSequence, class: exportMermaidClass, state: exportMermaidState };
+const MERMAID_KIND_EXPORTERS: Record<string, MermaidKindExporter> = {
+  er: exportMermaidEr,
+  sequence: exportMermaidSequence,
+  class: exportMermaidClass,
+  state: exportMermaidState,
+  mindmap: exportMermaidMindmap,
+  c4: exportMermaidC4,
+};
 
 interface MNode {
   mid: string;

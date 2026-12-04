@@ -1,0 +1,17 @@
+kind c4
+title "Internet banking — system context"
+
+customer: Personal Banking Customer [c4: person, description: "A customer of the bank, with personal bank accounts"]
+staff: Customer Service Staff [c4: person, description: "Answers customers' questions"]
+group bank "Big Bank plc" [kind: enterprise-boundary] {
+  ibs: Internet Banking System [c4: system, description: "Lets customers see their accounts and make payments"]
+  mainframe: Mainframe Banking System [c4: system, external: true, description: "Core banking: customers, accounts, transactions"]
+  email: E-mail System [c4: system, external: true, description: "The internal Microsoft Exchange system"]
+}
+
+customer -> ibs: Views account balances, makes payments
+ibs -> mainframe: Gets account details from, makes payments using
+ibs -> email: Sends e-mail using
+email -> customer: Sends e-mails to
+customer -> staff: Asks questions to [tech: Telephone]
+staff -> mainframe: Uses

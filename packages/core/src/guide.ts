@@ -1,4 +1,5 @@
 import { DIAGRAM_KIND_INFO } from './diagramKinds.js';
+import { C4_TYPES, C4_TYPE_INFO } from './c4/model.js';
 
 function kindTable(): string {
   return ['| kind | pick it for |', '|---|---|', ...DIAGRAM_KIND_INFO.map((k) => `| ${k.name} | ${k.when} |`)].join('\n');
@@ -129,6 +130,9 @@ layout {
 - Use groups for boundaries (VPC, cluster, team, region), with a \`kind\` for cloud ones, and colors for meaning, not decoration.
 - direction right for pipelines/request flows, down for hierarchies and org charts.
 - Use [shape: cylinder] for datastores, [shape: queue] for queues/streams, [shape: person] for actors, [shape: diamond] for decisions.
+- "Where does each piece run?" (a deployment view): nest groups as the environments nest (cloud › cluster › node
+  pool), put each app or pod in the group it runs in, managed services in their own group, and say the instance
+  type or replica count in a sublabel. See example: "deployment".
 `;
 
 export const EXAMPLES: Record<string, { description: string; source: string }> = {
@@ -684,6 +688,149 @@ payments.method_id -> payment_methods.id
 payment_methods.org_id -> organizations.id
 `,
   },
+  deployment: {
+    description: 'Deployment view (where each piece runs): a CDN in front of a Kubernetes cluster with node pools and pods, and a managed database, as nested groups',
+    source: `title "Shop — production deployment"
+direction right
+
+users: Shoppers [shape: person]
+cdn: CloudFront CDN [icon: aws:cloudfront, sublabel: edge caches]
+
+group aws "AWS · eu-west-1" [kind: aws-cloud] {
+  group eks "EKS cluster prod-eu" [kind: k8s-cluster] {
+    group web_pool "Node pool web · m7g.large ×3" {
+      ingress: ingress-nginx [icon: k8s:pod, sublabel: "Pod ×2"]
+      storefront: storefront [icon: k8s:pod, sublabel: "Pod ×3 · Next.js"]
+    }
+    group app_pool "Node pool app · c7g.xlarge ×4" {
+      orders: orders-api [icon: k8s:pod, sublabel: "Pod ×4 · Go"]
+      worker: fulfilment-worker [icon: k8s:pod, sublabel: "Pod ×2"]
+    }
+  }
+  group data "Managed services" {
+    rds: Orders DB [icon: aws:rds, sublabel: "RDS PostgreSQL 16 · Multi-AZ"]
+    cache: Sessions [icon: aws:elasticache, sublabel: Redis 7]
+    queue: Jobs [icon: aws:sqs, sublabel: SQS]
+  }
+}
+
+users -> cdn: HTTPS
+cdn -> ingress: origin
+ingress -> storefront
+storefront -> orders: REST
+orders -> rds: SQL
+storefront -> cache
+orders ..> queue: enqueue
+queue -> worker
+`,
+  },
+  'c4-context': {
+    description: 'C4 system context: an internet banking system, the people who use it and the systems around it (kind c4)',
+    source: `kind c4
+title "Internet banking — system context"
+
+customer: Personal Banking Customer [c4: person, description: "A customer of the bank, with personal bank accounts"]
+staff: Customer Service Staff [c4: person, description: "Answers customers' questions"]
+group bank "Big Bank plc" [kind: enterprise-boundary] {
+  ibs: Internet Banking System [c4: system, description: "Lets customers see their accounts and make payments"]
+  mainframe: Mainframe Banking System [c4: system, external: true, description: "Core banking: customers, accounts, transactions"]
+  email: E-mail System [c4: system, external: true, description: "The internal Microsoft Exchange system"]
+}
+
+customer -> ibs: Views account balances, makes payments
+ibs -> mainframe: Gets account details from, makes payments using
+ibs -> email: Sends e-mail using
+email -> customer: Sends e-mails to
+customer -> staff: Asks questions to [tech: Telephone]
+staff -> mainframe: Uses
+`,
+  },
+  'c4-containers': {
+    description: 'C4 container diagram: the apps, API, database and queue inside the internet banking system (kind c4)',
+    source: `kind c4
+title "Internet banking — containers"
+
+customer: Personal Banking Customer [c4: person, description: "A customer of the bank, with personal bank accounts"]
+group ibs "Internet Banking System" [kind: system-boundary] {
+  web: Web Application [c4: container, tech: "Java, Spring MVC", description: "Serves the static content and the single-page app"]
+  spa: Single-Page App [c4: container, tech: "TypeScript, React", description: "All of the banking functionality in the browser"]
+  mobile: Mobile App [c4: container, tech: "Kotlin, Swift", description: "A subset of the banking functionality"]
+  api: API Application [c4: container, tech: "Java, Spring", description: "Banking functionality over a JSON/HTTPS API"]
+  db: Database [c4: container-db, tech: PostgreSQL, description: "Users, hashed credentials, access logs"]
+  events: Audit events [c4: container-queue, tech: Kafka]
+}
+mainframe: Mainframe Banking System [c4: system, external: true, description: "Core banking: customers, accounts, transactions"]
+email: E-mail System [c4: system, external: true, description: "Microsoft Exchange"]
+
+customer -> web: Visits bigbank.com [tech: HTTPS]
+customer -> spa: Views balances, makes payments
+customer -> mobile: Views balances, makes payments
+web -> spa: Delivers to the browser
+spa -> api: Makes API calls to [tech: JSON/HTTPS]
+mobile -> api: Makes API calls to [tech: JSON/HTTPS]
+api -> db: Reads from and writes to [tech: JDBC]
+api -> events: Publishes audit events to [tech: Kafka]
+api -> mainframe: Uses [tech: XML/HTTPS]
+api -> email: Sends e-mail using [tech: SMTP]
+`,
+  },
+  'mindmap-launch': {
+    description: 'Mind map: a product launch plan broken down by team (kind mindmap)',
+    source: `kind mindmap
+title "Product launch plan"
+
+Launch v2.0
+  Marketing
+    Blog post
+    Launch video
+    Press kit [icon: lucide:newspaper]
+  Engineering
+    Feature freeze
+    Load test
+      10k rps target
+      Overnight soak
+    Rollback plan
+  Sales
+    Pricing page
+    Partner briefings
+  Support
+    Help center articles
+    On-call rota
+  Legal
+    Terms update
+    Privacy review
+`,
+  },
+  'mindmap-study': {
+    description: 'Mind map: study notes on the cell, an outline for revision (kind mindmap)',
+    source: `kind mindmap
+title "Biology revision — the cell"
+
+The cell
+  Organelles
+    Nucleus
+      DNA and chromosomes
+      Nucleolus
+    Mitochondria
+      Respiration
+    Ribosomes
+      Protein synthesis
+  Membrane
+    Phospholipid bilayer
+    Transport
+      Diffusion
+      Osmosis
+      Active transport
+  Cell types
+    Prokaryotic
+    Eukaryotic
+      Plant [color: green]
+      Animal
+  Division
+    Mitosis
+    Meiosis
+`,
+  },
 };
 
 /**
@@ -1103,6 +1250,135 @@ published -> archived: archive
 archived -> [*]
 \`\`\`
 `,
+  },
+  c4: {
+    guide: `# C4 diagrams (\`kind c4\`)
+
+Software architecture as the C4 model draws it, at one zoom level per diagram: a **system context** (the people
+and software systems around one system), the **containers** inside one system (apps, services, databases, queues),
+or the **components** inside one container. Every element says what it is, its technology, and in one line what it
+does. Everything else (groups, edges, comments, title, themes) is the graph language.
+
+\`\`\`
+kind c4
+title "Internet banking — containers"
+
+customer: Personal Banking Customer [c4: person, description: "A customer of the bank"]
+group ibs "Internet Banking System" [kind: system-boundary] {
+  spa: Single-Page App [c4: container, tech: "TypeScript, React", description: "Banking UI in the browser"]
+  api: API Application [c4: container, tech: "Java, Spring", description: "Banking over a JSON/HTTPS API"]
+  db: Database [c4: container-db, tech: PostgreSQL, description: "Accounts, access logs"]
+}
+mainframe: Mainframe Banking System [c4: system, external: true, description: "Core banking records"]
+
+customer -> spa: Views balances, makes payments
+spa -> api: Makes API calls to [tech: JSON/HTTPS]
+api -> db: Reads from and writes to [tech: JDBC]
+api -> mainframe: Uses [tech: XML/HTTPS]
+\`\`\`
+
+## Elements: \`id: Name [c4: <type>, tech: ..., description: ...]\`
+| c4 | draws |
+|---|---|
+${C4_TYPES.map((t) => `| ${t} | ${C4_TYPE_INFO[t]} |`).join('\n')}
+
+- \`tech\`: the technology ("Java, Spring", PostgreSQL, Kafka), drawn as "[Container: Java, Spring]" under the name.
+- \`description\`: what it does, in one line; it wraps under the type line (keep it under ~15 words).
+- \`external: true\` (or a type ending in \`-ext\`, e.g. \`c4: system-ext\`): outside the system you describe, drawn grey.
+- A node without \`c4\` is a plain graph node (shapes, colors and icons work), for notes or legends.
+- \`color\`, \`fill\`, \`stroke\` and \`text\` override the C4 colors; \`icon\`, \`shape\` and \`sublabel\` don't apply to a C4 element.
+
+## Boundaries: groups with a C4 kind
+\`\`\`
+group ibs "Internet Banking System" [kind: system-boundary] {     # the containers of one system
+group api_c "API Application" [kind: container-boundary] {       # the components of one container
+group bank "Big Bank plc" [kind: enterprise-boundary] {           # the systems one organization owns
+\`\`\`
+Boundaries are dashed grey boxes with a bold title. Nest them as the real thing nests.
+
+## Relationships
+\`a -> b: Verb phrase [tech: Protocol]\`: the label says what happens ("Reads from and writes to", "Sends e-mail
+using"), \`tech\` the protocol or technology, drawn as "[JDBC]" under it. \`<->\` for both ways, \`..>\` for asynchronous
+(events, messages). Edge ids are \`from->to\`, as in graphs.
+
+## Layout
+Top-down by default (people at the top, the systems they use below, datastores at the bottom); \`direction right\`
+for wide diagrams. Element sizes follow their text.
+
+## Edits
+The graph edit operations work: add_node / update_node with \`attrs: {c4: "container", tech: "Go", description: "..."}\`,
+add_edge with \`attrs: {tech: "gRPC"}\`, add_group with \`attrs: {kind: "system-boundary"}\`.
+
+## Tips
+- One zoom level per diagram: don't mix components into a context diagram. Make a context diagram first, then a
+  container diagram per system worth opening up.
+- 5–20 elements. Every element gets a \`c4\` type and a description; containers and components get a \`tech\`.
+- Name the people by role ("Customer", "Back-office staff"), systems by what they are called in the organization.
+- Label every relationship with a verb phrase in the direction of the arrow.
+- Mermaid C4Context / C4Container / C4Component diagrams import with import_diagram (from: mermaid) and export with
+  export_diagram (format: mermaid).
+`,
+    examples: ['c4-context', 'c4-containers'],
+  },
+  mindmap: {
+    guide: `# Mind maps (\`kind mindmap\`)
+
+Ideas around one central topic, written as an indented outline: one topic per line, each indented under the topic
+it belongs to. The first (least indented) line is the central topic. It's drawn as a classic two-sided mind map:
+the central topic in the middle, its branches shared out to the right and the left, each branch in its own color.
+
+\`\`\`
+kind mindmap
+title "Product launch"
+Launch plan
+  Marketing [color: purple]
+    Blog post
+    Launch video
+  Engineering
+    Feature freeze
+    Load test
+  Sales
+\`\`\`
+
+## Topics
+- One topic per line after the kind line (and any title, theme or spacing lines above the central topic).
+- Indent with spaces (or tabs); a line goes under the nearest line above it that is indented less. Siblings should
+  be indented alike. There is exactly one central topic.
+- Optional id, lowercase: \`mkt: Marketing\`. Without one, a topic's id comes from its text: \`Blog post\` → \`blog_post\`
+  (\`_2\`, \`_3\` for repeats). Edits and the editor refer to topics by id. A capitalized word before a colon is
+  text (\`Cost: $5\`, \`Q1: plan\`); quote lowercase text with a colon (\`"todo: write tests"\`) or it names an id.
+- Quote text that contains \`[\` or \`]\`. \`\\n\` breaks a line.
+
+### Topic attributes \`[key: value, ...]\`
+| key | values |
+|---|---|
+| color | a palette name or #hex: the topic's branch color, for it and everything under it |
+| icon | an icon drawn before the text, e.g. \`lucide:rocket\`, \`mdi:calendar\` (find names with search_icons) |
+| shape | draws the topic as a graph shape instead (rect, rounded, circle, hexagon, cloud, …), as Mermaid's [ ] ( ) (( )) {{ }} do |
+| fill, stroke, text | colors for a boxed topic's fill and border, and its text |
+| note, link | tooltip text, a URL |
+
+## Layout
+Automatic and two-sided; branches go clockwise from the top right. \`spacing\` spreads it out. There are no edges,
+groups or layout block: a topic's place comes from the outline.
+
+## Edits (edit_diagram)
+- \`{"op":"add_node","id":"press","label":"Press kit","parent":"marketing"}\` adds a line under the parent topic (at the
+  end of its subtopics); without parent it becomes a branch of the central topic.
+- \`{"op":"update_node","id":"press","parent":"sales"}\` moves the topic and its subtopics under another topic; label
+  and attrs change its text and look (its id is kept, written out when the new text would give another one).
+- \`{"op":"remove_node","id":"marketing"}\` removes the topic and everything under it (the central topic can only be
+  removed once it has no branches).
+- rename_node changes an id (topic ids are lowercase). Edits never change other topics' ids: topics that share
+  text get their ids written out when an edit would renumber them. Edges, groups and move don't apply to mind maps.
+
+## Tips
+- 3–7 branches, 2–5 subtopics each, 1–4 words per topic; go a level deeper rather than writing sentences.
+- Mind maps are for ideas, not processes: for steps, flows or systems use a graph.
+- Color a branch only to make it stand out; every branch gets its own color anyway.
+- Mermaid \`mindmap\` diagrams import with import_diagram (from: mermaid) and export with export_diagram (format: mermaid).
+`,
+    examples: ['mindmap-launch', 'mindmap-study'],
   },
 };
 
