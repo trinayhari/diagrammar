@@ -64,7 +64,7 @@ async function fetchZip(z: ZipSource, opts: DownloadOptions, progress: (n: numbe
       throw new IconDownloadError(`${new URL(z.url).host} unreachable: ${cause?.code ?? cause?.message ?? (e as Error).message}`);
     }
     if (!res.ok) throw new IconDownloadError(`GET ${z.url}: HTTP ${res.status}`);
-    buf = await readBody(res, progress);
+    buf = await readBody(res, progress, z.bytes);
   }
   const got = sha256(buf);
   if (got !== z.sha256)
@@ -74,8 +74,15 @@ async function fetchZip(z: ZipSource, opts: DownloadOptions, progress: (n: numbe
   return buf;
 }
 
-async function readBody(res: Response, progress: (n: number) => void): Promise<Uint8Array> {
-  if (!res.body) return new Uint8Array(await res.arrayBuffer());
+/** The body, stopping once it's longer than the pinned file (a proxy's or captive portal's endless page). */
+async function readBody(res: Response, progress: (n: number) => void, expected: number): Promise<Uint8Array> {
+  const tooLong = () =>
+    new IconDownloadError(`${new URL(res.url || 'https://unknown').host || 'the server'} sent more than the pinned release's ${expected} bytes, so it isn't that file`);
+  if (!res.body) {
+    const all = new Uint8Array(await res.arrayBuffer());
+    if (all.length > expected) throw tooLong();
+    return all;
+  }
   const chunks: Uint8Array[] = [];
   let n = 0;
   const reader = res.body.getReader();
@@ -84,6 +91,10 @@ async function readBody(res: Response, progress: (n: number) => void): Promise<U
     if (done) break;
     chunks.push(value);
     n += value.length;
+    if (n > expected) {
+      await reader.cancel().catch(() => {});
+      throw tooLong();
+    }
     progress(n);
   }
   const out = new Uint8Array(n);

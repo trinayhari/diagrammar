@@ -149,22 +149,22 @@ Offline, the notice says to run `diagrammar icons install` or set `DIAGRAMMAR_IC
 
 ## Publishing
 
-One step, from a checkout after `pnpm install`:
+From a checkout after `pnpm install` (options after it go to `npm publish`, e.g. `--dry-run` or `--otp 123456`):
 
 ```bash
-cd packages/cli && npm publish
+pnpm --filter diagrammar release
 ```
 
 Only this package is published: `@diagrammar/core` and the icon converter are bundled into `dist/` (tsup
-`noExternal`), so its dependencies are all on npm and nothing under `@diagrammar/` is published. `prepack` builds
-from scratch (core, the editor into `dist/web`, the icon sets it may ship into `dist/icons`) and writes the
-manifest npm publishes, without the monorepo's `workspace:*` devDependencies; the monorepo's `package.json` comes
-back after `npm pack` (postpack) or once `npm publish` has uploaded (postpublish; if a publish fails half way, run
-`node scripts/restore.mjs`, or any later pack restores it). `test/pack.test.ts` packs the package and checks that
-no AWS or Google Cloud artwork is in it.
+`noExternal`), so its dependencies are all on npm and nothing under `@diagrammar/` is published. The release script
+runs `npm pack`, whose `prepack` builds from scratch (core, the editor into `dist/web`, the icon sets it may ship into
+`dist/icons`) and writes the manifest npm publishes, without the monorepo's `workspace:*` devDependencies or any
+scripts; `postpack` puts the monorepo's `package.json` back. Only then does it publish the tarball, so a publish that
+fails can't leave `package.json` changed. Plain `npm publish` in this folder is refused for that reason.
+`test/pack.test.ts` packs the package and checks that no AWS or Google Cloud artwork is in it.
 
-Or push a `v*` tag matching `package.json`'s version (or run the Release workflow by hand), which builds, tests and
-runs `npm publish --provenance --access public` with the `NPM_TOKEN` secret.
+Or push a `v*` tag matching `package.json`'s version on `main` (or run the Release workflow on `main` by hand), which
+builds, tests and publishes with `--provenance --access public` and the `NPM_TOKEN` secret.
 
 ## License
 

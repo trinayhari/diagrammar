@@ -263,9 +263,8 @@ export class IconRegistry {
     if (!spec) return undefined;
     let data: IconifyJSON | undefined;
     if (spec.official) {
-      const at = this.official.locate(prefix);
-      if (at) data = JSON.parse(readFileSync(at.path, 'utf8')) as IconifyJSON;
-      else data = this.stubOf(prefix);
+      // A damaged download is deleted by readSet (undefined): its names draw as placeholders and it's downloaded again.
+      data = (this.official.readSet(prefix)?.data as IconifyJSON | undefined) ?? this.stubOf(prefix);
       if (!data) return undefined;
     } else data = JSON.parse(readFileSync(this.require.resolve(`${spec.pkg}/${spec.file ?? 'icons.json'}`), 'utf8')) as IconifyJSON;
     if (cached?.stub && !data.stub) this.forget(prefix);

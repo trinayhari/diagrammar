@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -142,6 +142,76 @@ describe('AWS and Google Cloud icons, downloaded on first use', () => {
     await expect(store.ensure('aws')).rejects.toThrow(/isn't the pinned release/);
     expect(store.locate('aws')).toBeUndefined();
     expect(store.notice('aws')).toMatch(/couldn't be downloaded/);
+  });
+
+  it('stops reading a download that is longer than the pinned file', async () => {
+    const endless = (async (url: string | URL) => {
+      calls.push(String(url));
+      let sent = 0;
+      return new Response(
+        new ReadableStream({
+          pull(c) {
+            sent += 64 * 1024;
+            if (sent > 64 * 1024 * 1024) c.close(); // would be 64 MB
+            else c.enqueue(new Uint8Array(64 * 1024));
+          },
+        }),
+      );
+    }) as typeof fetch;
+    const { store } = setup({ fetch: endless });
+    await expect(store.ensure('aws')).rejects.toThrow(/more than the pinned release's \d+ bytes/);
+    expect(store.locate('aws')).toBeUndefined();
+  });
+
+  it('downloads again when the cached set is damaged, instead of failing every render', async () => {
+    const warnings: string[] = [];
+    const { store } = setup({ warn: (m) => warnings.push(m) });
+    await store.ensure('aws');
+    const cached = store.locate('aws')!.path;
+    const good = readFileSync(cached, 'utf8');
+    for (const damaged of [good.slice(0, 200), '', '{"prefix":"aws","icons":{}}', '{"prefix":"gcp","icons":{"x":{"body":""}}}']) {
+      writeFileSync(cached, damaged);
+      // A new process: placeholders (no crash), the file deleted, a notice; the render downloads it again.
+      const again = setup({ warn: (m) => warnings.push(m) });
+      expect(placeholderName(again.icons.resolve('aws:lambda'))).toBe('aws:lambda');
+      expect(existsSync(cached)).toBe(false);
+      const result = await renderDiagram(SOURCE, { icons: again.icons, iconWait: Infinity });
+      expect(result.svg).not.toContain('data-fd-placeholder');
+      expect(readFileSync(cached, 'utf8')).toBe(good);
+    }
+    const damagedNotes = warnings.filter((w) => w.includes('damaged'));
+    expect(damagedNotes).toHaveLength(4);
+    expect(damagedNotes[0]).toMatch(/was damaged .* deleted; it's downloaded again/);
+    // `icons install` doesn't take a damaged cache for "already here".
+    writeFileSync(cached, 'not json');
+    expect(store.verify('aws')).toBeUndefined();
+    calls = [];
+    await store.ensure('aws');
+    expect(calls).toEqual([URL_]);
+    expect(readFileSync(cached, 'utf8')).toBe(good);
+  });
+
+  it('says how to fix a damaged set in DIAGRAMMAR_ICONS_DIR rather than deleting it', () => {
+    const own = join(dir, 'own');
+    mkdirSync(own);
+    writeFileSync(join(own, 'aws.json'), '{"prefix":');
+    const { store, icons } = setup({ iconsDir: own });
+    expect(() => icons.resolve('aws:lambda')).toThrow(/isn't a valid AWS Architecture Icons set/);
+    try {
+      store.readSet('aws');
+    } catch (e) {
+      expect((e as { hint: string }).hint).toMatch(/DIAGRAMMAR_ICONS_DIR/);
+    }
+    expect(existsSync(join(own, 'aws.json'))).toBe(true);
+  });
+
+  it("leaves no temporary file when the cache can't be written", async () => {
+    const { store } = setup({ cacheDir: join(dir, 'cache') });
+    mkdirSync(join(dir, 'cache'));
+    // The set's own path is a folder: the rename fails.
+    mkdirSync(store.cachePath('aws'));
+    await expect(store.ensure('aws')).rejects.toThrow();
+    expect(readdirSync(join(dir, 'cache'))).toEqual([`aws-${AWS_MANIFEST.version}.json`]);
   });
 
   it('reads the vendor zip or a converted set from DIAGRAMMAR_ICONS_DIR instead of the network', async () => {

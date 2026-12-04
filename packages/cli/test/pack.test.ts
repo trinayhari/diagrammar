@@ -114,7 +114,7 @@ describe('npm pack', () => {
     const published = JSON.parse(readFileSync(join(unpacked, 'package', 'package.json'), 'utf8'));
     expect(published.name).toBe('diagrammar');
     expect(published.devDependencies).toBeUndefined();
-    expect(published.scripts?.prepack).toBeUndefined();
+    expect(published.scripts).toBeUndefined();
     expect(JSON.stringify(published)).not.toMatch(/workspace:|@diagrammar\//);
     expect(published.bin).toEqual({ diagrammar: 'dist/cli.js' });
     for (const dep of ['@modelcontextprotocol/sdk', 'hono', '@resvg/resvg-js', 'elkjs', 'yaml', 'svgo', 'fflate']) expect(published.dependencies[dep], dep).toBeTruthy();

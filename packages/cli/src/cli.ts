@@ -474,7 +474,7 @@ async function cmdIcons(argv: string[]) {
       const stop = reportIconDownloads(store, { failures: true });
       let failed = 0;
       for (const p of todo) {
-        const here = store.locate(p);
+        const here = values.force ? undefined : store.verify(p); // a damaged download doesn't count
         if (here && !values.force) {
           console.log(`${store.manifest(p)!.name} ${store.manifest(p)!.version}: already here (${here.path})`);
           continue;

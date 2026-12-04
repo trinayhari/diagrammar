@@ -21,6 +21,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { OFFICIAL_ICON_SETS, type OfficialIconSet, type OfficialIconSetMeta } from '@diagrammar/icons';
+import { DiagrammarError } from './errors.js';
 import { env } from './names.js';
 import { launchCommand, packageRoot, shellLine } from './paths.js';
 
@@ -205,6 +206,46 @@ export class OfficialIconStore {
     return undefined;
   }
 
+  /**
+   * Reads a set's Iconify JSON from where locate() finds it. A downloaded set in the cache that doesn't read as the set
+   * (cut short by a full disk, edited, another tool's file) is deleted, so its icons draw as placeholders and the next
+   * use downloads it again: undefined then. A damaged file elsewhere (DIAGRAMMAR_ICONS_DIR, the package) is an error.
+   */
+  readSet(prefix: string): { location: OfficialSetLocation; data: OfficialSetJson } | undefined {
+    const at = this.locate(prefix);
+    if (!at) return undefined;
+    let data: unknown;
+    let problem: string | undefined;
+    try {
+      data = JSON.parse(readFileSync(at.path, 'utf8'));
+      problem = setProblem(data, prefix);
+    } catch (e) {
+      problem = (e as Error).message;
+    }
+    if (!problem) return { location: at, data: data as OfficialSetJson };
+    const name = this.manifest(prefix)?.name ?? prefix;
+    if (at.source === 'cache') {
+      rmSync(at.path, { force: true });
+      this.warn(`${name}: the downloaded set ${at.path} was damaged (${problem}), so it was deleted; it's downloaded again on next use.`);
+      return undefined;
+    }
+    throw new DiagrammarError(
+      `${at.path} isn't a valid ${name} set (${problem})`,
+      at.source === 'dir'
+        ? `Replace it with a copy of ~/.cache/diagrammar/icons/${prefix}-*.json or the vendor's zip, or unset DIAGRAMMAR_ICONS_DIR`
+        : `Reinstall Diagrammar (npm install -g diagrammar, or clear the npx cache with npx clear-npx-cache)`,
+      500,
+      'icon_set_damaged',
+    );
+  }
+
+  /** Like locate(), but a damaged download in the cache doesn't count (it's deleted): for deciding to download. */
+  verify(prefix: string): OfficialSetLocation | undefined {
+    const at = this.locate(prefix);
+    if (at?.source !== 'cache') return at;
+    return this.readSet(prefix)?.location;
+  }
+
   /** Per-icon titles, categories and keywords (no artwork, so shipped for every set). */
   readMeta(prefix: string): OfficialIconSetMeta | null {
     for (const dir of [this.bundledDir, this.checkoutSets(), this.iconsDir]) {
@@ -265,7 +306,7 @@ export class OfficialIconStore {
 
   /** The set's location, downloading it first if it isn't here (once at a time). `force` downloads again. */
   ensure(prefix: string, opts: { force?: boolean } = {}): Promise<OfficialSetLocation> {
-    const here = !opts.force && this.locate(prefix);
+    const here = !opts.force && this.verify(prefix);
     if (here) return Promise.resolve(here);
     const running = this.jobs.get(prefix);
     if (running) return running;
@@ -289,9 +330,17 @@ export class OfficialIconStore {
       }
       mkdirSync(this.cacheDir, { recursive: true });
       const path = this.cachePath(prefix);
+      // Written whole, then renamed into place: another process reading the cache sees the old file or the new one,
+      // never half of one, and processes downloading at once each rename a complete copy.
       const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-      writeFileSync(tmp, out.json);
-      renameSync(tmp, path);
+      try {
+        writeFileSync(tmp, out.json);
+        renameSync(tmp, path);
+      } catch (e) {
+        rmSync(tmp, { force: true });
+        // Windows can refuse to replace a file another process has open: that process just cached the same set.
+        if (!isFile(path)) throw e;
+      }
       return { source: 'cache' as const, path };
     })();
     this.jobs.set(prefix, job);
@@ -366,6 +415,23 @@ export class OfficialIconStore {
     }
     return removed;
   }
+}
+
+/** A set's Iconify JSON, as the registry reads it. */
+export interface OfficialSetJson {
+  prefix: string;
+  icons: Record<string, { body: string; width?: number; height?: number }>;
+  [key: string]: unknown;
+}
+
+/** Why parsed JSON isn't an Iconify set of this prefix, or undefined when it is. */
+function setProblem(data: unknown, prefix: string): string | undefined {
+  if (!data || typeof data !== 'object') return 'not an object';
+  const d = data as Partial<OfficialSetJson>;
+  if (d.prefix !== prefix) return `its prefix is ${JSON.stringify(d.prefix)}`;
+  if (!d.icons || typeof d.icons !== 'object' || !Object.keys(d.icons).length) return 'it has no icons';
+  if ((d as { stub?: unknown }).stub) return 'it holds names only';
+  return undefined;
 }
 
 function isFile(p: string): boolean {
