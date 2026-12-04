@@ -1,18 +1,24 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { requireOfficialSetPath } from '@diagrammar/icons/locate';
 import { ApiIconSource, OfficialIconSource } from '../src/lib/backend/icons';
 import { OFFICIAL_SET_URLS, SERVER_ONLY_SETS } from '../src/lib/backend/officialSets';
 import { IconCache, LayoutEngine, svgFor, viewDiagnostics } from '../src/lib/engine';
 import type { IconSource } from '../src/lib/backend/types';
 
-const dir = new URL('../node_modules/@diagrammar/icons/sets/', import.meta.url);
+// Azure and Kubernetes from packages/icons/sets; AWS and Google Cloud, which aren't committed, from the download
+// `pnpm icons:fetch` caches.
+const setFile = (file: string) => {
+  const m = /^(\w+)(\.meta)?\.json$/.exec(file)!;
+  return m[2] ? new URL(`../node_modules/@diagrammar/icons/sets/${file}`, import.meta.url) : requireOfficialSetPath(m[1]);
+};
 const urls = Object.fromEntries(['aws', 'azure', 'gcp', 'k8s'].map((p) => [p, { set: `/${p}.json`, meta: `/${p}.meta.json` }]));
 
 function setup() {
   const fetched: string[] = [];
   const fetchFn = (async (url: string) => {
     fetched.push(url);
-    return new Response(readFileSync(new URL(url.slice(1), dir)), { status: 200 });
+    return new Response(readFileSync(setFile(url.slice(1))), { status: 200 });
   }) as typeof fetch;
   const asked: string[] = [];
   const fallback: IconSource = {

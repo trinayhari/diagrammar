@@ -90,7 +90,8 @@ apps/web        @diagrammar/web    the editor (Vite + React + CodeMirror 6), ser
 `<prefix>-<version>.json`), the package's `dist/icons`, a source checkout's `packages/icons/sets` (resolved through
 the workspace link; `DIAGRAMMAR_ICONS_CHECKOUT=0` skips it), then the cache, `<cache>/<prefix>-<version>.json` with
 `<cache>` = `$DIAGRAMMAR_ICON_CACHE`, else `$XDG_CACHE_HOME/diagrammar/icons`, else `~/.cache/diagrammar/icons`.
-In the published package AWS and Google Cloud are found only in the cache (or the folder) until downloaded:
+In the published package, and in a checkout (where their artwork isn't committed; `pnpm icons:fetch` fills the cache
+the same way), AWS and Google Cloud are found only in the cache (or the folder) until downloaded:
 - `IconRegistry` loads such a set as a stub of its names (`dist/icons/<prefix>.names.json`), so search, "did you
   mean" and describe work, and its icons resolve to core's `placeholderIcon(name, notice)`: a neutral 48 px tile
   with the vendor and the name, carrying a one-line notice (`placeholderName`/`placeholderNotice` read them back).

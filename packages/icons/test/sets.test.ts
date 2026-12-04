@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { OFFICIAL_ICON_SETS, OFFICIAL_PREFIXES } from '../index.js';
+import { requireOfficialSetPath } from '../locate.js';
 import { AWS, GCP } from '../src/sources.ts';
 
 interface Set {
@@ -11,6 +12,9 @@ interface Set {
   aliases: Record<string, { parent: string }>;
 }
 const read = <T>(path: string): T => JSON.parse(readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'));
+/** A set's Iconify JSON: sets/ for Azure and Kubernetes, the cached download (`pnpm icons:fetch`) for AWS and Google Cloud. */
+const setFile = (prefix: string) => readFileSync(requireOfficialSetPath(prefix));
+const readSet = (prefix: string): Set => JSON.parse(setFile(prefix).toString('utf8'));
 
 describe('official icon sets', () => {
   it('lists the four sets in the manifest with their sources', () => {
@@ -19,9 +23,9 @@ describe('official icon sets', () => {
       expect(s.source).toMatch(/^https:\/\//);
       expect(s.licenseUrl).toMatch(/^https:\/\//);
       expect(s.version).toBeTruthy();
-      expect(readFileSync(new URL(`../${s.file}`, import.meta.url)).length).toBe(s.bytes);
-      // What a conversion of the pinned downloads (the build, or the CLI's first-run download) reproduces.
-      expect(createHash('sha256').update(readFileSync(new URL(`../${s.file}`, import.meta.url))).digest('hex')).toBe(s.sha256);
+      expect(setFile(s.prefix).length).toBe(s.bytes);
+      // What a conversion of the pinned downloads (the build, the CLI's first-run download, `pnpm icons:fetch`) reproduces.
+      expect(createHash('sha256').update(setFile(s.prefix)).digest('hex')).toBe(s.sha256);
     }
   });
 
@@ -31,9 +35,22 @@ describe('official icon sets', () => {
     expect(OFFICIAL_ICON_SETS.find((s) => s.prefix === 'gcp')!.downloadBytes).toBe(GCP.core.bytes + GCP.categories.bytes);
   });
 
+  it('commits names only for AWS and Google Cloud, matching their sets', () => {
+    for (const s of OFFICIAL_ICON_SETS.filter((m) => !m.redistributable)) {
+      const names = read<{ prefix: string; version: string; icons: string[]; aliases: Record<string, string> }>(`sets/${s.prefix}.names.json`);
+      const set = readSet(s.prefix);
+      expect(names).toEqual({
+        prefix: s.prefix,
+        version: s.version,
+        icons: Object.keys(set.icons),
+        aliases: Object.fromEntries(Object.entries(set.aliases).map(([a, v]) => [a, v.parent])),
+      });
+    }
+  });
+
   for (const manifest of OFFICIAL_ICON_SETS) {
     describe(manifest.prefix, () => {
-      const set = read<Set>(manifest.file);
+      const set = readSet(manifest.prefix);
       const meta = read<{ icons: Record<string, { title: string; category: string; kind: string }> }>(manifest.meta);
 
       it('is Iconify JSON with sane icons', () => {
@@ -69,7 +86,7 @@ describe('official icon sets', () => {
   it('has the names diagrams use', () => {
     const has = (full: string) => {
       const [p, n] = full.split(':');
-      const set = read<Set>(`sets/${p}.json`);
+      const set = readSet(p);
       return !!(set.icons[n] || set.aliases[n]);
     };
     for (const n of [

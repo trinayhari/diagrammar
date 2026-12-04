@@ -5,14 +5,16 @@
   "description": "Diagrammar's landing site: a static page built with Vite",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "dev": "node scripts/vendor-icons.mjs && vite",
+    "build": "node scripts/vendor-icons.mjs && vite build",
     "preview": "vite preview",
     "assets": "node scripts/make-assets.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "node scripts/vendor-icons.mjs && vitest run",
+    "vendor-icons": "node scripts/vendor-icons.mjs"
   },
   "devDependencies": {
+    "@diagrammar/icons": "workspace:*",
     "@fontsource/geist": "^5.3.0",
     "@fontsource/geist-mono": "^5.3.0",
     "@fontsource/geist-pixel": "^5.3.0",

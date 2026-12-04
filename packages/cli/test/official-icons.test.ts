@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { strToU8, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { placeholderName } from '@diagrammar/core';
 import { OFFICIAL_ICON_SETS } from '@diagrammar/icons';
+import { cachedSetPath, iconCacheDir as sharedCacheDir, officialSetPath } from '@diagrammar/icons/locate';
 import { createApp } from '../src/http.js';
 import { DEFAULT_ICON_SETS, IconRegistry } from '../src/icons.js';
 import { createMcpServer } from '../src/mcp.js';
@@ -245,7 +246,9 @@ describe('AWS and Google Cloud icons, downloaded on first use', () => {
   });
 
   it('keeps its cache in DIAGRAMMAR_ICON_CACHE, else XDG_CACHE_HOME, else ~/.cache', () => {
-    const saved = { ...process.env };
+    const keys = ['DIAGRAMMAR_ICON_CACHE', 'FLOWDRAFT_ICON_CACHE', 'XDG_CACHE_HOME'] as const;
+    const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+    delete process.env.FLOWDRAFT_ICON_CACHE;
     try {
       delete process.env.DIAGRAMMAR_ICON_CACHE;
       delete process.env.FLOWDRAFT_ICON_CACHE;
@@ -256,14 +259,31 @@ describe('AWS and Google Cloud icons, downloaded on first use', () => {
       process.env.DIAGRAMMAR_ICON_CACHE = join(dir, 'own');
       expect(iconCacheDir()).toBe(join(dir, 'own'));
     } finally {
-      process.env = saved;
+      for (const k of keys) saved[k] === undefined ? delete process.env[k] : (process.env[k] = saved[k]);
     }
   });
 
-  it('in the monorepo, reads the locally built sets (no network)', () => {
+  it('in the monorepo, reads Azure and Kubernetes from packages/icons and AWS and Google Cloud from `pnpm icons:fetch` (no network)', () => {
     const store = new OfficialIconStore({ cacheDir: join(dir, 'cache'), iconsDir: null, bundledDir: null, fetch: offlineFetch });
-    for (const p of ['aws', 'azure', 'gcp', 'k8s']) expect(store.locate(p)?.source).toBe('checkout');
+    for (const p of ['azure', 'k8s']) expect(store.locate(p)?.source).toBe('checkout');
     expect(existsSync(join(dir, 'cache'))).toBe(false);
+    // AWS's and Google's artwork isn't in the repository; `pnpm icons:fetch` puts it in the cache this store reads.
+    const shared = new OfficialIconStore({ cacheDir: dirname(cachedSetPath('aws')), iconsDir: null, bundledDir: null, fetch: offlineFetch });
+    for (const p of ['aws', 'gcp']) expect(shared.locate(p)?.path).toBe(officialSetPath(p));
+  });
+
+  it('agrees with @diagrammar/icons/locate on where the cache is', () => {
+    const keys = ['DIAGRAMMAR_ICON_CACHE', 'FLOWDRAFT_ICON_CACHE', 'XDG_CACHE_HOME'] as const;
+    const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+    delete process.env.FLOWDRAFT_ICON_CACHE;
+    try {
+      for (const v of [{ DIAGRAMMAR_ICON_CACHE: join(dir, 'own') }, { DIAGRAMMAR_ICON_CACHE: undefined, XDG_CACHE_HOME: join(dir, 'xdg') }, { DIAGRAMMAR_ICON_CACHE: undefined, XDG_CACHE_HOME: undefined }]) {
+        for (const [k, val] of Object.entries(v)) val === undefined ? delete process.env[k] : (process.env[k] = val);
+        expect(iconCacheDir()).toBe(sharedCacheDir());
+      }
+    } finally {
+      for (const k of keys) saved[k] === undefined ? delete process.env[k] : (process.env[k] = saved[k]);
+    }
   });
 });
 

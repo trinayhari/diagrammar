@@ -16,6 +16,7 @@ Thanks for helping. Diagrammar is a pnpm monorepo:
 git clone https://github.com/trinayhari/diagrammar
 cd diagrammar
 pnpm install
+pnpm icons:fetch    # the AWS and Google Cloud icons, which aren't committed (see packages/icons/NOTICE)
 pnpm -r build
 node packages/cli/dist/cli.js serve --dir ./diagrams   # editor at http://127.0.0.1:5178
 ```
@@ -25,7 +26,7 @@ Run `pnpm --filter @diagrammar/web dev` for the editor with hot reload (it proxi
 ## Before you open a pull request
 
 ```bash
-pnpm -r typecheck && pnpm -r test && pnpm -r build
+pnpm -r typecheck && pnpm test && pnpm -r build
 pnpm --filter @diagrammar/web e2e   # needs Chrome (Playwright)
 ```
 
@@ -34,6 +35,8 @@ pnpm --filter @diagrammar/web e2e   # needs Chrome (Playwright)
 - Every error a user or agent can hit carries a `hint` saying how to fix it.
 - Changing the language? Update `SYNTAX_GUIDE` in `packages/core/src/guide.ts` and run `pnpm --filter @diagrammar/core gen-docs`.
 - Visual changes: attach before/after screenshots or rendered PNGs.
+- Never commit AWS or Google Cloud icon artwork (`packages/icons/sets/aws.json`, `gcp.json`, the site's `aws-*`/`gcp-*`
+  icons): their vendors don't allow redistributing it, so it's git-ignored and downloaded. Rendered diagrams are fine.
 
 Read [AGENTS.md](AGENTS.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for conventions and the contracts between packages.
 

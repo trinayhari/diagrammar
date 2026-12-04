@@ -22,11 +22,17 @@
     "./convert": "./src/convert.ts",
     "./sources": "./src/sources.ts",
     "./sets/*": "./sets/*",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./locate": {
+      "types": "./locate.d.ts",
+      "import": "./locate.js"
+    }
   },
   "files": [
     "index.js",
     "index.d.ts",
+    "locate.js",
+    "locate.d.ts",
     "src",
     "sets",
     "NOTICE",
@@ -36,7 +42,8 @@
     "build:icons": "tsx scripts/build.mts",
     "check-sources": "tsx scripts/build.mts --check",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "vendor:fetch": "tsx scripts/fetch.mts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

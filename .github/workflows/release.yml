@@ -47,6 +47,8 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
+      # The tests need the AWS and Google Cloud icons, which aren't in the repository (see ci.yml). Never cached here.
+      - run: pnpm icons:fetch
 
       - name: The tag matches the package version
         if: startsWith(github.ref, 'refs/tags/')

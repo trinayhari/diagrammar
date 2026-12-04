@@ -17,8 +17,10 @@ distributing its icons for diagrams; Kubernetes' are Apache-2.0) but not AWS's o
 redistribution right: it bundles this package's converter (`src/convert.ts`) and, the first time a diagram uses an
 `aws:` or `gcp:` icon, downloads the pinned zips from the vendors, checks their SHA-256, converts them (the same
 JSON as `sets/`, byte for byte; the manifest's `sha256` says so) and caches the result. Each manifest entry says
-which (`redistributable`) and how big the download is (`downloadBytes`). A source checkout reads `sets/` directly,
-so nothing is downloaded there.
+which (`redistributable`) and how big the download is (`downloadBytes`). The repository doesn't hold AWS's or Google's artwork either
+(`sets/aws.json` and `sets/gcp.json` are git-ignored; only their names are committed, `sets/<prefix>.names.json`):
+`pnpm icons:fetch` at the root does the same download and conversion into the CLI's cache, and
+`@diagrammar/icons/locate` (`officialSetPath(prefix)`) finds a set in `sets/` or that cache.
 
 Checked when built (2026-12-02): the AWS page links the 07312026 package as its latest (the `aws-icons` npm package,
 v3.3.0 of March 2026, predates it, so the official package is used directly); the Azure page links V25; Google's two
@@ -67,7 +69,8 @@ boundary color AWS uses (`aws:group-vpc` → `#8C4FFF`).
 ```js
 import { OFFICIAL_ICON_SETS } from '@diagrammar/icons';
 // [{ prefix: 'aws', name: 'AWS Architecture Icons', version: '2026.07.31', file: 'sets/aws.json', … }, …]
-const aws = JSON.parse(readFileSync(require.resolve('@diagrammar/icons/sets/aws.json'), 'utf8'));
+import { requireOfficialSetPath } from '@diagrammar/icons/locate';
+const aws = JSON.parse(readFileSync(requireOfficialSetPath('aws'), 'utf8')); // after `pnpm icons:fetch`
 ```
 
 `index.js` has no data, only the manifest, so it's safe to import anywhere; load a set's file when you need it.
@@ -75,13 +78,14 @@ const aws = JSON.parse(readFileSync(require.resolve('@diagrammar/icons/sets/aws.
 ## Building
 
 ```sh
+pnpm icons:fetch                                             # from the root: just AWS and Google Cloud, into the cache
 pnpm --filter @diagrammar/icons build:icons                  # download (cached in .cache/), convert, write sets/ and index.js
 pnpm --filter @diagrammar/icons check-sources                # is a newer release out?
 pnpm --filter @diagrammar/icons build:icons --update-hashes  # accept a changed download at a pinned URL
 ```
 
-`src/sources.ts` pins every download (URL and SHA-256, or a git commit), so a build reproduces the committed
-JSON byte for byte; builds of the rest of the repo never need the network. The conversion lives in `src/convert.ts` (shared with the CLI's first-run download); it unzips the vendor packages,
+`src/sources.ts` pins every download (URL and SHA-256, or a git commit), so a build reproduces the
+JSON byte for byte (the manifest's `sha256`); builds of the rest of the repo never need the network. The conversion lives in `src/convert.ts` (shared with the CLI's first-run download); it unzips the vendor packages,
 picks the files (AWS: the 48 px service icons, 48 px resource icons, 32 px group icons with their `_Dark` variants,
 48 px category icons; Azure: every service icon; Google: the core and category icons; Kubernetes: the resource and
 infrastructure icons, unlabeled and labeled, and the labeled control-plane components), and runs each SVG through SVGO: metadata, titles and comments are dropped, `<style>` rules are inlined as

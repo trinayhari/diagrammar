@@ -9,6 +9,8 @@
   typechecks `src` with neither Node nor DOM types; `src/platform.d.ts` declares the few web APIs both have that core
   uses. Tests and scripts typecheck with Node types through `tsconfig.test.json`.
 - Every user-visible error carries a `hint` that tells an agent how to fix it.
-- Before a PR: `pnpm -r typecheck && pnpm -r test && pnpm -r build`.
+- AWS and Google Cloud icon artwork is never committed (vendors forbid redistribution): `pnpm icons:fetch` downloads it
+  into the CLI's cache, where the server, tests and site read it (`@diagrammar/icons/locate`).
+- Before a PR: `pnpm -r typecheck && pnpm test && pnpm -r build`.
 - Keep commits focused; one feature per PR, with tests.
 - Never use `git stash`: stashes are shared by every worktree of the repo, and agents work in parallel worktrees.

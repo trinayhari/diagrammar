@@ -1,6 +1,8 @@
 name: Site
-# Builds apps/site and deploys it to GitHub Pages (https://trinayhari.github.io/diagrammar/).
-# Runs only by hand: Actions › Site › Run workflow. Pages must be set to "GitHub Actions" in Settings › Pages first.
+# Builds apps/site and deploys it to GitHub Pages. Runs only by hand: Actions › Site › Run workflow. Pages must be set
+# to "GitHub Actions" in Settings › Pages first. The site's address (canonical and Open Graph URLs) and base path are
+# where Pages says it serves this repository, so a custom domain set in Settings › Pages (the repository's or the
+# account's) is followed without a change here; the repository variable SITE_URL overrides the address.
 on:
   workflow_dispatch:
 
@@ -25,14 +27,16 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --filter @diagrammar/site
+      # The site and what it builds from (@diagrammar/icons, which downloads the AWS and Google Cloud icons it shows).
+      - run: pnpm install --frozen-lockfile --filter @diagrammar/site...
+      # Left without its enablement input, so it never turns Pages on: it fails until Pages is set to "GitHub Actions" by hand.
+      - id: pages
+        uses: actions/configure-pages@v5
       - run: pnpm --filter @diagrammar/site test
       - run: pnpm --filter @diagrammar/site build
         env:
-          SITE_BASE: /diagrammar/
-          SITE_URL: https://trinayhari.github.io/diagrammar/
-      # Left without its enablement input, so it never turns Pages on: it fails until Pages is set to "GitHub Actions" by hand.
-      - uses: actions/configure-pages@v5
+          SITE_BASE: ${{ steps.pages.outputs.base_path }}/
+          SITE_URL: ${{ vars.SITE_URL || format('{0}/', steps.pages.outputs.base_url) }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: apps/site/dist

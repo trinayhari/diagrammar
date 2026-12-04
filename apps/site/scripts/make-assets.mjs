@@ -5,7 +5,8 @@
 //   brand/*.svg                      -> brand/png/<name>-512.png, -1024.png (long side), via resvg
 //   brand/app-icon.svg, mark.svg     -> apps/site/public/ favicons, apple-touch-icon, manifest icons
 //   brand/img/*.png (renders)        -> apps/site/public/img/*.avif + *.webp, background matched to the page
-//   packages/icons/sets, brand/logos -> apps/site/public/icons, logos
+//   packages/icons/sets, brand/logos -> apps/site/public/icons (Azure, Kubernetes), logos
+//                                       (AWS and Google Cloud: scripts/vendor-icons.mjs, from the downloaded sets)
 //   apps/site/media/*.png            -> apps/site/public/img/editor-*, aws-web-app-* (.avif + .webp)
 //   @fontsource woff2 files          -> apps/site/src/fonts/
 //   the brand + Geist TTFs           -> apps/site/public/og.jpg (1200×630)
@@ -19,6 +20,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Resvg } from '@resvg/resvg-js';
 import sharp from 'sharp';
+import { DOWNLOADED, SITE_ICONS, writeIcons } from './vendor-icons.mjs';
 
 const require = createRequire(import.meta.url);
 const site = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -116,27 +118,15 @@ await webp(join(site, 'media/editor-screenshot.png'), 'editor', [640, 1200, 2400
 //   node packages/cli/dist/cli.js render docs/images/aws-web-app.dg -o apps/site/media/aws-web-app.png
 await webp(join(site, 'media/aws-web-app.png'), 'aws-web-app', [640, 1200, 1800], { screenshot: true });
 
-// 4. Vendor icons for the canvas mock and the icon cards, straight from the sets Diagrammar bundles.
+// 4. Vendor icons for the canvas mock and the icon cards, straight from the sets Diagrammar bundles (Azure, Kubernetes).
 
-const wanted = {
-  aws: ['lambda', 's3', 'dynamodb', 'api-gateway', 'cloudfront', 'aurora', 'sqs', 'ses'],
-  azure: ['functions', 'cosmos-db', 'app-services', 'storage-accounts', 'kubernetes-services', 'key-vaults'],
-  gcp: ['cloud-run', 'bigquery', 'cloud-storage', 'gke', 'cloud-sql', 'vertex-ai'],
-  k8s: ['pod', 'deploy', 'svc', 'ing', 'sts', 'hpa'],
-};
-for (const [prefix, names] of Object.entries(wanted)) {
+// AWS's and Google's icons aren't committed (their vendors don't allow redistributing them): vendor-icons.mjs writes
+// those from the downloaded sets whenever the site is built, served or tested.
+for (const [prefix, names] of Object.entries(SITE_ICONS)) {
+  if (DOWNLOADED.includes(prefix)) continue;
   const file = join(root, 'packages/icons/sets', `${prefix}.json`);
   note(file);
-  const set = JSON.parse(readFileSync(file, "utf8"));
-  for (const name of names) {
-    const resolved = set.icons[name] ? name : set.aliases?.[name]?.parent;
-    const icon = set.icons[resolved];
-    if (!icon) throw new Error(`${prefix}:${name} is not in packages/icons/sets/${prefix}.json`);
-    const w = icon.width ?? set.width ?? 16;
-    const h = icon.height ?? set.height ?? 16;
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${icon.left ?? 0} ${icon.top ?? 0} ${w} ${h}" width="${w}" height="${h}">${icon.body}</svg>\n`;
-    writeFileSync(out(join(pub, 'icons', `${prefix}-${name}.svg`)), svg);
-  }
+  writeIcons(prefix, names, file);
 }
 
 // Format and product logos (Iconify's logos, simple-icons and lucide sets), kept in brand/logos.

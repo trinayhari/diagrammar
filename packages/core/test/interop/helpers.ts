@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { requireOfficialSetPath } from '@diagrammar/icons/locate';
 import { expect } from 'vitest';
 import { parse } from '../../src/index.js';
 import type { Diagram, IconResolver } from '../../src/index.js';
@@ -30,14 +31,16 @@ interface IconifySet {
   width?: number;
   height?: number;
 }
-const readSet = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8')) as IconifySet;
+const readSet = (path: string | URL) => JSON.parse(readFileSync(typeof path === 'string' ? new URL(path, import.meta.url) : path, 'utf8')) as IconifySet;
+/** An official set: sets/ in @diagrammar/icons, or for AWS and Google Cloud the download `pnpm icons:fetch` caches. */
+const official = (prefix: string) => JSON.parse(readFileSync(requireOfficialSetPath(prefix), 'utf8')) as IconifySet;
 /** The sets importers emit icons from: Iconify's logos and the official cloud sets of @diagrammar/icons. */
 const SETS: Record<string, IconifySet> = {
   logos: readSet('../../node_modules/@iconify-json/logos/icons.json'),
-  aws: readSet('../../node_modules/@diagrammar/icons/sets/aws.json'),
-  azure: readSet('../../node_modules/@diagrammar/icons/sets/azure.json'),
-  gcp: readSet('../../node_modules/@diagrammar/icons/sets/gcp.json'),
-  k8s: readSet('../../node_modules/@diagrammar/icons/sets/k8s.json'),
+  aws: official('aws'),
+  azure: official('azure'),
+  gcp: official('gcp'),
+  k8s: official('k8s'),
 };
 
 function lookup(name: string) {
