@@ -1,5 +1,9 @@
 import { EXAMPLES, SYNTAX_GUIDE } from '@diagrammar/core';
-import { Asterisk, BookOpen, Check, CircleCheck, CodeXml, Copy, FileText, Globe, Monitor, MousePointer2, Server, Sparkles, Terminal } from 'lucide-react';
+import { Check, CircleCheck, Copy, FileText, Globe, Server, Sparkles } from 'lucide-react';
+import claudeLogo from '../assets/clients/claude.svg?raw';
+import cursorLogo from '../assets/clients/cursor.svg?raw';
+import openaiLogo from '../assets/clients/openai.svg?raw';
+import vscodeLogo from '../assets/clients/vscode.svg?raw';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { agentLabel, agentStatus } from '../lib/agents';
 import type { AgentPresence, BackendInfo } from '../lib/backend/types';
@@ -194,15 +198,25 @@ interface ClientSetup {
   note?: ReactNode;
 }
 
-/** The six clients the dialog knows, with their logo tile. */
-export const CLIENTS: Array<{ id: ClientId; name: string; color: string; Icon: typeof Asterisk }> = [
-  { id: 'claude-code', name: 'Claude Code', color: '#D97757', Icon: Asterisk },
-  { id: 'codex', name: 'Codex', color: '#1C1D21', Icon: Terminal },
-  { id: 'cursor', name: 'Cursor', color: '#2B2C31', Icon: MousePointer2 },
-  { id: 'claude-desktop', name: 'Claude Desktop', color: '#C4673F', Icon: Monitor },
-  { id: 'vscode', name: 'VS Code', color: '#0078D4', Icon: CodeXml },
-  { id: 'http', name: 'Any client (HTTP)', color: '#5B5E66', Icon: Globe },
+/** The six clients the dialog knows, with their own logos (Iconify's logos and simple-icons; a globe for HTTP). */
+export const CLIENTS: Array<{ id: ClientId; name: string; logo: string | null }> = [
+  { id: 'claude-code', name: 'Claude Code', logo: claudeLogo },
+  { id: 'codex', name: 'Codex', logo: openaiLogo },
+  { id: 'cursor', name: 'Cursor', logo: cursorLogo },
+  { id: 'claude-desktop', name: 'Claude Desktop', logo: claudeLogo },
+  { id: 'vscode', name: 'VS Code', logo: vscodeLogo },
+  { id: 'http', name: 'Any client (HTTP)', logo: null },
 ];
+
+function ClientLogo({ logo }: { logo: string | null }) {
+  if (!logo)
+    return (
+      <span className="client-logo" aria-hidden="true">
+        <Globe size={22} strokeWidth={1.75} />
+      </span>
+    );
+  return <span className="client-logo" aria-hidden="true" dangerouslySetInnerHTML={{ __html: logo }} />;
+}
 
 /** What to run or paste for each client, for this server (its launch command, folder and MCP URL). */
 export function clientSetup(id: ClientId, info: BackendInfo | null, origin = typeof location !== 'undefined' ? location.origin : 'http://127.0.0.1:5178'): ClientSetup {
@@ -313,7 +327,7 @@ export function ConnectDialog(props: { info: BackendInfo | null; agents?: AgentP
       title="Connect an agent"
       description="Agents read and edit your diagrams through Diagrammar's MCP server. Their changes show up here live, marked with the agent's name, and you can undo any of them."
       onClose={props.onClose}
-      width={604}
+      width={640}
       className="connect-dialog"
       footer={
         <>
@@ -321,9 +335,7 @@ export function ConnectDialog(props: { info: BackendInfo | null; agents?: AgentP
             <Server size={14} />
             <span className="ellipsis">{api ? url : 'Browser-only mode: no MCP server'}</span>
           </span>
-          <Button onClick={props.onSyntax}>
-            <BookOpen size={14} /> Syntax reference
-          </Button>
+          <Button onClick={props.onSyntax}>Syntax reference</Button>
           <Button variant="primary" onClick={props.onClose}>
             Done
           </Button>
@@ -338,9 +350,7 @@ export function ConnectDialog(props: { info: BackendInfo | null; agents?: AgentP
         <div className="client-grid" role="radiogroup" aria-label="Agent" onKeyDown={(e) => radioGroupKeys(e, CLIENTS.map((c) => c.id), client, pick)}>
           {CLIENTS.map((c) => (
             <button type="button" key={c.id} role="radio" aria-checked={client === c.id} tabIndex={client === c.id ? 0 : -1} className={cx('client-card', client === c.id && 'on')} onClick={() => pick(c.id)}>
-              <span className="client-logo" style={{ background: c.color }} aria-hidden="true">
-                <c.Icon size={14} strokeWidth={2} />
-              </span>
+              <ClientLogo logo={c.logo} />
               <span className="ellipsis">{c.name}</span>
               {client === c.id && <CircleCheck size={16} className="check" aria-hidden="true" />}
             </button>

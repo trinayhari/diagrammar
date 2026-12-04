@@ -96,7 +96,7 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /**
  * The toast's sentence after the agent's name, as parts: plain text and names to set in bold.
- * "added **Receipts** and 1 edge", "changed 2 elements", "removed 1 element".
+ * "added **Receipts** + 1 edge", "changed 2 elements", "removed 1 element".
  */
 export function describeChange(s: ChangeSummary): Array<{ text: string; strong?: boolean }> {
   const out: Array<{ text: string; strong?: boolean }> = [];
@@ -109,8 +109,10 @@ export function describeChange(s: ChangeSummary): Array<{ text: string; strong?:
   if (s.changed) clauses.push([{ text: `changed ${plural(s.changed, 'element')}` }]);
   if (s.removed) clauses.push([{ text: `removed ${plural(s.removed, 'element')}` }]);
   if (!clauses.length) return [{ text: 'edited the source' }];
+  // Edges added with the nodes they connect read as one change: "added Receipts + 1 edge".
+  const withNodes = names.length > 0 && s.addedEdges > 0;
   clauses.slice(0, 3).forEach((c, i, all) => {
-    if (i) out.push({ text: i === all.length - 1 ? ' and ' : ', ' });
+    if (i) out.push({ text: i === 1 && withNodes ? ' + ' : i === all.length - 1 ? ' and ' : ', ' });
     out.push(...c);
   });
   return out;

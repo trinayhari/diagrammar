@@ -17,7 +17,6 @@ import {
   Plug,
   Shapes,
   Sun,
-  Workflow,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { AgentStatus } from '../lib/agents';
@@ -29,13 +28,28 @@ import { Avatar, Button, IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, S
 export type LayoutMode = 'code' | 'split' | 'diagram';
 export type Appearance = 'light' | 'dark' | 'system';
 
+/**
+ * The mark ("Elbow": a rounded node, an orthogonal connector with the renderer's 8 px corner, a circle node), inline
+ * so it follows light and dark: ink parts in currentColor, the circle in the accent.
+ */
+export function LogoMark(props: { size?: number; className?: string }) {
+  const size = props.size ?? 22;
+  return (
+    <svg className={cx('logo-mark', props.className)} viewBox="0 0 64 64" width={size} height={size} aria-hidden="true" focusable="false">
+      <rect x="6" y="6" width="24" height="24" rx="6" fill="currentColor" />
+      <path d="M30 18H38A8 8 0 0 1 46 26V34" fill="none" stroke="currentColor" strokeWidth="5" />
+      <circle className="logo-node" cx="46" cy="46" r="12" />
+    </svg>
+  );
+}
+
 export function Logo() {
   return (
-    <div className="logo" aria-label="Diagrammar">
-      <span className="logo-mark" aria-hidden="true">
-        <Workflow size={14} strokeWidth={2} />
+    <div className="logo" role="img" aria-label="Diagrammar">
+      <LogoMark />
+      <span className="wordmark" aria-hidden="true">
+        diagrammar
       </span>
-      <span className="wordmark">Diagrammar</span>
     </div>
   );
 }
@@ -110,6 +124,7 @@ function SaveBadge(props: { state: SaveState; error?: string; lastRemote?: { aut
       onClick={retry ? props.onSave : props.onHistory}
       data-tip={props.error ?? (retry ? 'Retry saving' : `Version history · ${kbd('S')} saves`)}
       aria-pressed={retry ? undefined : props.historyOpen}
+      aria-label={text}
       data-testid="save-state"
     >
       <span className="save-dot" aria-hidden="true" />
@@ -190,7 +205,7 @@ export function TopBar(p: TopBarProps) {
         <Menu
           align="right"
           trigger={(open, t) => (
-            <button type="button" className={cx('btn ghost', open && 'pressed')} onClick={t} data-tip="Diagram theme" aria-label={`Diagram theme: ${THEME_LABELS[p.theme] ?? p.theme}`} disabled={p.readOnly}>
+            <button type="button" className={cx('btn ghost outline', open && 'pressed')} onClick={t} data-tip="Diagram theme" aria-label={`Diagram theme: ${THEME_LABELS[p.theme] ?? p.theme}`} disabled={p.readOnly}>
               <Palette size={15} className="muted" />
               <span className="hide-sm">{THEME_LABELS[p.theme] ?? p.theme}</span>
               <ChevronDown size={13} className="chev" />
@@ -239,14 +254,14 @@ export function TopBar(p: TopBarProps) {
             </>
           )}
         </Menu>
-        <button type="button" className="btn ghost" onClick={p.onImport} data-tip="Import Mermaid, draw.io, DOT, Kubernetes, Compose or Terraform" data-testid="import-button">
+        <button type="button" className="btn ghost" onClick={p.onImport} data-tip="Import Mermaid, draw.io, DOT, Kubernetes, Compose or Terraform" aria-label="Import" data-testid="import-button">
           <FileInput size={15} className="muted" />
           <span className="hide-sm">Import</span>
         </button>
         <Menu
           align="right"
           trigger={(open, t) => (
-            <button type="button" className={cx('btn ghost', open && 'pressed')} onClick={t} data-testid="export-menu" aria-haspopup="menu" aria-expanded={open}>
+            <button type="button" className={cx('btn ghost', open && 'pressed')} onClick={t} data-testid="export-menu" aria-label="Export" aria-haspopup="menu" aria-expanded={open}>
               <Download size={15} className="muted" />
               <span className="hide-sm">Export</span>
               <ChevronDown size={13} className="chev" />
@@ -291,7 +306,7 @@ export function TopBar(p: TopBarProps) {
           {p.appDark ? <Moon /> : <Sun />}
         </IconButton>
         <span className="vsep" />
-        <Button variant="primary" onClick={p.onConnect} className="connect-btn">
+        <Button variant="primary" onClick={p.onConnect} className="connect-btn" aria-label="Connect an agent">
           <Plug size={15} />
           <span className="hide-sm">Connect an agent</span>
         </Button>

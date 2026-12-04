@@ -170,11 +170,33 @@ const LEGACY_PALETTE: Record<string, { accent: string; light: string }> = {
   white: { accent: '#9ca3af', light: '#ffffff' },
 };
 
-/** A palette name whose stroke (and fill, when given) these are: today's palette or the legacy one. */
+/** The palette of the December 2026 diagram look (Tailwind 500 strokes), before the pastel brand palette. */
+const PREVIOUS_PALETTE: Record<string, { accent: string; light: string }> = {
+  blue: { accent: '#3b82f6', light: '#eff5ff' },
+  sky: { accent: '#0ea5e9', light: '#eef8fd' },
+  cyan: { accent: '#06b6d4', light: '#ecfbfd' },
+  teal: { accent: '#14b8a6', light: '#edfaf8' },
+  green: { accent: '#22c55e', light: '#eefbf3' },
+  lime: { accent: '#84cc16', light: '#f4fbe8' },
+  yellow: { accent: '#eab308', light: '#fef9e7' },
+  amber: { accent: '#f59e0b', light: '#fef6e7' },
+  orange: { accent: '#f97316', light: '#fff3ec' },
+  red: { accent: '#ef4444', light: '#fef1f1' },
+  pink: { accent: '#ec4899', light: '#fdf0f7' },
+  purple: { accent: '#a855f7', light: '#f7f0fe' },
+  indigo: { accent: '#6366f1', light: '#f0f0fe' },
+  gray: { accent: '#6b7280', light: '#f5f6f7' },
+  slate: { accent: '#64748b', light: '#f4f6f9' },
+  black: { accent: '#18181b', light: '#f2f2f3' },
+  white: { accent: '#d4d4d8', light: '#ffffff' },
+};
+
+/** A palette name whose stroke (and fill, when given) these are: today's palette or an older one. */
 function paletteMatch(stroke: string | undefined, fill: string | undefined): string | undefined {
   if (!stroke) return undefined;
   for (const [name, p] of Object.entries(PALETTE)) if (stroke === p.accent && (!fill || fill === p.light.fill)) return name;
-  for (const [name, p] of Object.entries(LEGACY_PALETTE)) if (stroke === p.accent && (!fill || fill === p.light)) return name;
+  for (const old of [PREVIOUS_PALETTE, LEGACY_PALETTE])
+    for (const [name, p] of Object.entries(old)) if (stroke === p.accent && (!fill || fill === p.light)) return name;
   return undefined;
 }
 
@@ -192,7 +214,7 @@ export function colorAttrs(c: { fill?: string; stroke?: string; text?: string })
     if (fill) out.fill = fill;
     if (stroke) out.stroke = stroke;
   }
-  if (text && text !== '#0f172a' && text !== '#1c1d21') out.text = text; // Diagrammar's default label colors
+  if (text && !['#0f172a', '#1c1d21', '#1a1718'].includes(text)) out.text = text; // Diagrammar's default label colors
   return out;
 }
 
@@ -204,9 +226,9 @@ export function paletteName(c: string | undefined): string | undefined {
 
 /** Drop colors that are just the defaults of draw.io or Diagrammar's own export, so imports stay terse. */
 export function dropDefaultColors(a: Attrs, kind: 'node' | 'group'): Attrs {
-  const fills = kind === 'node' ? ['#fff', '#ffffff'] : ['#fff', '#ffffff', '#f8fafc', '#f8f9fa'];
-  const strokes = kind === 'node' ? ['#000', '#000000', '#334155', '#c9ccd3'] : ['#000', '#000000', '#cbd5e1', '#dcdee3'];
-  const texts = ['#000', '#000000', '#0f172a', '#334155', '#1c1d21', '#3a3d44'];
+  const fills = kind === 'node' ? ['#fff', '#ffffff'] : ['#fff', '#ffffff', '#f8fafc', '#f8f9fa', '#f5f4f4'];
+  const strokes = kind === 'node' ? ['#000', '#000000', '#334155', '#c9ccd3', '#dad6d7'] : ['#000', '#000000', '#cbd5e1', '#dcdee3', '#e3e0e1'];
+  const texts = ['#000', '#000000', '#0f172a', '#334155', '#1c1d21', '#3a3d44', '#1a1718', '#373737'];
   if (a.fill && fills.includes(a.fill)) delete a.fill;
   if (a.stroke && strokes.includes(a.stroke)) delete a.stroke;
   if (a.text && texts.includes(a.text)) delete a.text;

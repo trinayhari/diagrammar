@@ -1,4 +1,4 @@
-import type { Box, EditOp, Layout, Point } from '@diagrammar/core';
+import { edgeLabelSize, type Box, type EditOp, type Layout, type Point } from '@diagrammar/core';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { addNodeOps, connectOps, connectToNewNodeOps, dragParent, dragRoots, draggedNodes, dropTargetGroup, labelOp, movedPositions, reparentOps, withParent } from '../lib/canvasOps';
 import { changedIds, dragLayout, type LayoutPart, type View } from '../lib/engine';
@@ -59,7 +59,7 @@ export interface CanvasProps {
   tool?: 'select' | 'connect';
   /** Called when a connector tool gesture ends (the tool goes back to select). */
   onToolDone?: () => void;
-  /** Elements an agent just changed: a violet ring and name badge while `fresh`, then a dot until looked at. */
+  /** Elements an agent just changed: a pink ring and name badge while `fresh`, then a dot until looked at. */
   agent?: { keys: Selection; fresh: boolean; label: string } | null;
   /** Nodes with a problem (unknown icon): node id → message, drawn as a dashed red ring and a pill. */
   problems?: Record<string, string>;
@@ -693,7 +693,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
   const badges: ReactNode[] = [];
   const toScreen = (p: Point) => ({ x: vp.x + p.x * s, y: vp.y + p.y * s });
   if (layout) {
-    const RING = 4 / s;
+    // Rings sit 5 px outside what they mark (screen pixels), with the node's 12 px corners grown to match.
+    const RING = 5 / s;
+    const NODE_R = 12;
     const edgePath = (id: string) => {
       const route = layout.edges[id];
       return route?.points.length ? route.points.map((p, i) => `${i ? 'L' : 'M'}${p.x},${p.y}`).join('') : null;
@@ -713,7 +715,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       }
       const b = r.kind === 'node' ? layout.nodes[r.id] : layout.groups[r.id];
       if (!b) return null;
-      return <rect key={cls + key} className={cx(cls, r.kind === 'group' && 'group')} x={b.x - pad} y={b.y - pad} width={b.w + pad * 2} height={b.h + pad * 2} rx={(r.kind === 'group' ? 12 : 10) + pad} />;
+      return <rect key={cls + key} className={cx(cls, r.kind === 'group' && 'group')} x={b.x - pad} y={b.y - pad} width={b.w + pad * 2} height={b.h + pad * 2} rx={(r.kind === 'group' ? 12 : NODE_R) + pad} />;
     };
     const ports = (id: string, out: number, key: string) => {
       const b = layout.nodes[id];
@@ -740,7 +742,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
     for (const [id, msg] of Object.entries(props.problems ?? {})) {
       const b = layout.nodes[id];
       if (!b) continue;
-      overlay.push(<rect key={`problem-${id}`} className="ov-problem" x={b.x - RING} y={b.y - RING} width={b.w + RING * 2} height={b.h + RING * 2} rx={10 + RING} />);
+      overlay.push(<rect key={`problem-${id}`} className="ov-problem" x={b.x - RING} y={b.y - RING} width={b.w + RING * 2} height={b.h + RING * 2} rx={NODE_R + RING} />);
       const p = toScreen({ x: b.x + b.w / 2, y: b.y + b.h });
       badges.push(
         <span key={`pp-${id}`} className="problem-pill" style={{ left: p.x, top: p.y + 8 }}>
@@ -748,7 +750,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
         </span>,
       );
     }
-    // Changed by an agent: violet ring and wash with a name badge while fresh, then a dot until looked at.
+    // Changed by an agent: a pink ring and halo with a name badge while fresh, then a dot until looked at.
     const ag = props.agent;
     if (ag?.keys.length) {
       for (const k of ag.keys) {
@@ -756,11 +758,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
         if (r.kind === 'edge') {
           const d = edgePath(r.id);
           const label = layout.edges[r.id]?.label;
+          const text = props.view?.diagram.edges.find((e) => e.id === r.id)?.label;
           if (d && ag.fresh)
             overlay.push(
               <g key={`agent-${k}`}>
                 <path d={d} className="ov-agent-edge" />
-                {label && <rect x={label.x - 1} y={label.y} width={label.w + 2} height={label.h} rx={label.h / 2} className="ov-agent-pill" />}
+                {label && text && <AgentPill text={text} label={label} />}
               </g>,
             );
           continue;
@@ -768,11 +771,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
         const b = r.kind === 'node' ? layout.nodes[r.id] : layout.groups[r.id];
         if (!b) continue;
         if (ag.fresh) {
+          if (r.kind === 'node') overlay.push(outline(k, 'ov-agent-halo', RING / 2));
           overlay.push(outline(k, 'ov-agent'));
           if (r.kind === 'node') {
-            const p = toScreen({ x: b.x + b.w + RING, y: b.y - RING });
+            // The name badge sits under the node, centred, just outside the ring.
+            const p = toScreen({ x: b.x + b.w / 2, y: b.y + b.h + RING });
             badges.push(
-              <span key={`ab-${k}`} className="agent-badge" style={{ left: p.x + 10, top: p.y }} data-testid="agent-badge">
+              <span key={`ab-${k}`} className="agent-badge" style={{ left: p.x, top: p.y + 4 }} data-testid="agent-badge">
                 <Sparkles size={11} strokeWidth={2} />
                 {ag.label}
               </span>,
@@ -789,8 +794,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
         const tr = parseRefKey(gesture.target);
         const b = tr.kind === 'node' ? layout.nodes[tr.id] : layout.groups[tr.id];
         if (b) {
-          overlay.push(<rect key="target-halo" className="ov-target-halo" x={b.x - 1.5 / s} y={b.y - 1.5 / s} width={b.w + 3 / s} height={b.h + 3 / s} rx={10} />);
-          overlay.push(<rect key="target" className="ov-target" x={b.x} y={b.y} width={b.w} height={b.h} rx={10} />);
+          overlay.push(<rect key="target-halo" className="ov-target-halo" x={b.x - 1.5 / s} y={b.y - 1.5 / s} width={b.w + 3 / s} height={b.h + 3 / s} rx={NODE_R} />);
+          overlay.push(<rect key="target" className="ov-target" x={b.x} y={b.y} width={b.w} height={b.h} rx={NODE_R} />);
         }
       }
       overlay.push(<line key="connect" className="ov-connect" x1={gesture.start.x} y1={gesture.start.y} x2={gesture.cur.x} y2={gesture.cur.y} />);
@@ -831,7 +836,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
   }
 
   const cursor = gesture?.kind === 'pan' || space ? (gesture?.kind === 'pan' ? 'grabbing' : 'grab') : gesture?.kind === 'connect' ? 'crosshair' : gesture?.kind === 'drag' && gesture.moved ? 'grabbing' : undefined;
-  const grid = 20 * s;
+  const grid = 24 * s;
 
   return (
     <div
@@ -844,8 +849,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       data-testid="canvas"
       style={{
         backgroundColor: props.background,
-        // The dot grid: 1 px dots every 20 px (scaled with the zoom, never under 0.8 px).
-        backgroundImage: `radial-gradient(var(--dot) ${Math.max(0.8, Math.min(s, 1.4))}px, transparent ${Math.max(0.8, Math.min(s, 1.4))}px)`,
+        // The square grid: 1 px lines every 24 px (the spacing scales with the zoom, the lines stay 1 px).
+        backgroundImage: 'linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px)',
         backgroundSize: `${grid}px ${grid}px`,
         backgroundPosition: `${vp.x % grid}px ${vp.y % grid}px`,
         cursor,
@@ -965,3 +970,21 @@ function LabelEditor(props: { box: Box; initial: string; multiline: boolean; kin
 }
 
 export { refKey };
+
+/** An agent's edge label: the renderer's pill (same size and lines) in agent-soft, with the agent's text colour. */
+function AgentPill({ text, label }: { text: string; label: Box }) {
+  const ls = edgeLabelSize(text);
+  const cx = label.x + label.w / 2;
+  const cy = label.y + label.h / 2;
+  const y0 = cy - ((ls.lines.length - 1) * 14) / 2;
+  return (
+    <>
+      <rect x={cx - ls.w / 2 + 0.5} y={cy - ls.h / 2 + 0.5} width={ls.w - 1} height={ls.h - 1} rx={Math.min(10, (ls.h - 1) / 2)} className="ov-agent-pill" />
+      {ls.lines.map((line, i) => (
+        <text key={i} x={cx} y={y0 + i * 14} fontSize={11} className="ov-agent-pill-text">
+          {line}
+        </text>
+      ))}
+    </>
+  );
+}

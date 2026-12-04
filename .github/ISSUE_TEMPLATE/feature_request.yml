@@ -1,0 +1,14 @@
+name: Feature request
+description: A shape, an import format, an MCP tool, an editor feature
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to diagram or do?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How you'd like it to work

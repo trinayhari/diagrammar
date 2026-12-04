@@ -49,7 +49,7 @@ export interface SidebarProps {
   connected: boolean;
   /** The agent using this server, if one was seen. */
   agent: AgentStatus | null;
-  /** A diagram an agent is changing right now (gets a violet mark). */
+  /** A diagram an agent is changing right now (gets a pink mark). */
   agentFile?: string | null;
   onOpen: (name: string) => void;
   /** New diagram, optionally in a folder. */

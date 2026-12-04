@@ -413,7 +413,7 @@ export function App() {
             .filter((o) => o.type === 'add')
             .map((o) => o.b!);
           if (ev.author === 'agent') {
-            // An agent's change stays marked (toast, violet canvas ring, violet code lines) until reviewed.
+            // An agent's change stays marked (toast, pink canvas ring, pink code lines) until reviewed.
             const label = agentStatus(agentsRef.current)?.label ?? 'An agent';
             const prev = agentChangeRef.current?.name === s.name ? agentChangeRef.current : null;
             const keys = [...new Set([...(prev?.keys ?? []), ...changed])];
@@ -1010,7 +1010,7 @@ export function App() {
               flash={flash}
               readOnly={!!preview}
               onViewport={(vp) => setZoom(vp.s)}
-              rightInset={inspectorOpen ? 288 : 0}
+              rightInset={inspectorOpen ? 296 : 0}
               tool={tool}
               onToolDone={() => setTool('select')}
               agent={agentMarks}
@@ -1042,11 +1042,10 @@ export function App() {
               {!preview && agentChange && agentChange.name === name && (
                 <div className={cx('agent-toast canvas-ui', inspectorOpen && 'with-inspector')} role="status" data-testid="agent-toast">
                   <Avatar agent size="sm" />
-                  <span className="agent-toast-text">
+                  <span className="agent-toast-text" title={Math.round((now - agentChange.at) / 1000) < 60 ? `${Math.max(0, Math.round((now - agentChange.at) / 1000))}s ago` : timeAgo(agentChange.at)}>
                     <strong>{agentChange.label}</strong>{' '}
                     {agentChange.text.map((p, i) => (p.strong ? <strong key={i}>{p.text}</strong> : <span key={i}>{p.text}</span>))}
                   </span>
-                  <span className="agent-toast-time">{Math.max(0, Math.round((now - agentChange.at) / 1000)) < 60 ? `${Math.max(0, Math.round((now - agentChange.at) / 1000))}s ago` : timeAgo(agentChange.at)}</span>
                   <span className="vsep" />
                   <button type="button" className="toast-btn agent" onClick={reviewAgentChange}>
                     Review

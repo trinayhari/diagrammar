@@ -41,7 +41,7 @@ describe('exportExcalidraw', () => {
   it('is a valid scene with unique ids and ordered fractional indices', async () => {
     const { json, els } = await scene();
     expect(json).toMatchObject({ type: 'excalidraw', version: 2 });
-    expect(json.appState.viewBackgroundColor).toBe('#ffffff');
+    expect(json.appState.viewBackgroundColor).toBe('#fafafa');
     expect(new Set(els.map((e) => e.id)).size).toBe(els.length);
     const idx = els.map((e) => e.index);
     expect([...idx].sort()).toEqual(idx);
@@ -60,7 +60,7 @@ describe('exportExcalidraw', () => {
     expect(nodeEl('c').type).toBe('ellipse');
     expect(nodeEl('check').type).toBe('diamond');
     expect(nodeEl('t').type).toBe('text');
-    expect(nodeEl('svc').strokeColor).toBe('#3b82f6');
+    expect(nodeEl('svc').strokeColor).toBe('#6d93e8');
     for (const shape of [nodeEl('svc'), nodeEl('c'), nodeEl('check'), nodeEl('db')]) {
       const bound = shape.boundElements.filter((b: El) => b.type === 'text');
       expect(bound.length).toBe(1);
@@ -84,7 +84,7 @@ describe('exportExcalidraw', () => {
       }
     }
     const dashed = arrows.find((a) => a.startBinding.elementId === nodeEl('check').id)!;
-    expect(dashed).toMatchObject({ strokeStyle: 'dashed', strokeColor: '#ef4444', endArrowhead: 'triangle', startArrowhead: null });
+    expect(dashed).toMatchObject({ strokeStyle: 'dashed', strokeColor: '#e0737a', endArrowhead: 'triangle', startArrowhead: null });
     const both = arrows.find((a) => a.startBinding.elementId === nodeEl('db').id)!;
     expect([both.startArrowhead, both.endArrowhead]).toEqual(['triangle', 'triangle']);
     const dotted = arrows.find((a) => a.startBinding.elementId === nodeEl('t').id)!;
@@ -102,7 +102,7 @@ describe('exportExcalidraw', () => {
     const aws = els.find((e) => e.id.startsWith('group-aws-'))!;
     expect(aws.type).toBe('rectangle');
     expect([aws.width, aws.height]).toEqual([layout.groups.aws.w, layout.groups.aws.h]);
-    expect(aws.strokeColor).toBe('#f97316');
+    expect(aws.strokeColor).toBe('#ee9761');
     expect(els.find((e) => e.id.startsWith('grouplabel-aws-'))!.text).toBe('AWS');
     const vpc = els.find((e) => e.id.startsWith('group-vpc-'))!;
     expect(vpc.strokeStyle).toBe('solid'); // plain groups are soft panels with a solid hairline

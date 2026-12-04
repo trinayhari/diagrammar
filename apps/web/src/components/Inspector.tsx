@@ -19,7 +19,6 @@ import {
   PinOff,
   Shield,
   ShipWheel,
-  Sparkle,
   Spline,
   SquareDashed,
   TextCursor,
@@ -101,15 +100,13 @@ function LiveInput(props: { value: string; onChange: (v: string) => void; placeh
 }
 
 /** The inspector's colours: Auto (no colour attribute) first, then the palette's most used hues. */
-const SWATCHES = ['blue', 'sky', 'teal', 'green', 'amber', 'orange', 'red', 'pink', 'purple'];
+const SWATCHES = ['blue', 'sky', 'teal', 'green', 'yellow', 'orange', 'red', 'pink', 'purple'];
 
 function Swatches(props: { value?: string; onChange: (c: string | null) => void }) {
   const extra = props.value && !SWATCHES.includes(props.value) ? [props.value] : [];
   return (
     <div className="swatches" role="radiogroup" aria-label="Color">
-      <button type="button" role="radio" aria-checked={!props.value} className={cx('swatch auto', !props.value && 'on')} data-tip="Auto" aria-label="Auto color" onClick={() => props.onChange(null)}>
-        <Sparkle size={10} />
-      </button>
+      <button type="button" role="radio" aria-checked={!props.value} className={cx('swatch auto', !props.value && 'on')} data-tip="Auto" aria-label="Auto color" onClick={() => props.onChange(null)} />
       {[...SWATCHES, ...extra].map((n) => (
         <button
           type="button"
