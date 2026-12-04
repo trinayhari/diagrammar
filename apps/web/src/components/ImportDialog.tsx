@@ -396,8 +396,9 @@ export function ImportDialog(props: {
             <span>Preview</span>
             {counts && (
               <span className="muted" data-testid="import-counts">
-                {counts.nodes} node{counts.nodes === 1 ? '' : 's'} · {counts.edges} edge{counts.edges === 1 ? '' : 's'}
-                {counts.groups ? ` · ${counts.groups} group${counts.groups === 1 ? '' : 's'}` : ''}
+                {diagram?.kind === 'sequence'
+                  ? `Sequence diagram · ${counts.nodes} participant${counts.nodes === 1 ? '' : 's'} · ${counts.edges} message${counts.edges === 1 ? '' : 's'}${counts.groups ? ` · ${counts.groups} box${counts.groups === 1 ? '' : 'es'}` : ''}`
+                  : `${counts.nodes} node${counts.nodes === 1 ? '' : 's'} · ${counts.edges} edge${counts.edges === 1 ? '' : 's'}${counts.groups ? ` · ${counts.groups} group${counts.groups === 1 ? '' : 's'}` : ''}`}
               </span>
             )}
           </div>

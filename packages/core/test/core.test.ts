@@ -250,10 +250,11 @@ describe('docs', () => {
   });
 
   it('docs/kinds/<kind>.md matches each kind\'s reference', async () => {
-    const { readFileSync } = await import('node:fs');
+    const { readFileSync, readdirSync } = await import('node:fs');
     const { KIND_GUIDES } = await import('../src/guide.js');
     for (const [kind, { guide }] of Object.entries(KIND_GUIDES))
       expect(readFileSync(new URL(`../../../docs/kinds/${kind}.md`, import.meta.url), 'utf8'), `docs/kinds/${kind}.md: run pnpm --filter @diagrammar/core gen-docs`).toBe(guide);
+    expect(readdirSync(new URL('../../../docs/kinds/', import.meta.url)).sort()).toEqual(Object.keys(KIND_GUIDES).map((k) => `${k}.md`).sort());
   });
 });
 

@@ -1,4 +1,5 @@
 import { parse } from './parser.js';
+import { describeSequence } from './sequence/describe.js';
 import { layoutDiagram } from './layout.js';
 import { renderSvg, type RenderOptions } from './render.js';
 import type { Diagnostic, Diagram, Layout } from './types.js';
@@ -46,6 +47,7 @@ export function formatDiagnostics(diags: Diagnostic[]): string {
 
 /** Compact, agent-friendly summary of a diagram's structure. */
 export function describe(d: Diagram): string {
+  if (d.kind === 'sequence') return describeSequence(d);
   const lines: string[] = [];
   // One line per item: multi-line labels are shown with \n, as they're written in the source.
   const q = (s: string) => s.replace(/\n/g, '\\n');

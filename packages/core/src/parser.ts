@@ -9,6 +9,8 @@ import {
   type DiagramNode,
   type Direction,
   type EdgeStyle,
+  type FrameOp,
+  type NotePosition,
   type Shape,
 } from './types.js';
 import { isColor, PALETTE_NAMES } from './colors.js';
@@ -17,6 +19,7 @@ import { GROUP_KINDS, isGroupKind } from './kinds.js';
 import { DIAGRAM_KINDS, isDiagramKind } from './diagramKinds.js';
 import { CARD_HINT, CROWS_FOOT, parseCardinality, parseRow, splitInlineRows } from './table.js';
 import type { TableRow } from './types.js';
+import { buildSequence, FRAME_OPS, SEQ_EDGE_FLAGS } from './sequence/model.js';
 
 /** A short "Did you mean" hint for a likely typo, or the fallback (usually the list of valid values). */
 function suggestOr(word: string, candidates: Iterable<string>, fallback: string): string {
@@ -43,7 +46,8 @@ interface BaseStmt {
 
 export interface DirectiveStmt extends BaseStmt {
   kind: 'directive';
-  name: 'kind' | 'title' | 'direction' | 'theme' | 'spacing';
+  /** `autonumber` and `mirror` are read only in sequence diagrams (`autonumber` may have no value). */
+  name: 'kind' | 'title' | 'direction' | 'theme' | 'spacing' | 'autonumber' | 'mirror';
   value: string;
 }
 
@@ -102,7 +106,43 @@ export interface CommentStmt extends BaseStmt {
   text: string;
 }
 
-export type Statement = DirectiveStmt | NodeStmt | EdgeStmt | GroupStmt | LayoutStmt | CommentStmt;
+/** Sequence diagrams: a frame, `alt "card ok" {` … `}`, its sections split by BranchStmt lines. */
+export interface FrameStmt extends BaseStmt {
+  kind: 'frame';
+  op: FrameOp;
+  /** Written id (`loop retry "3 times" {`), if any. */
+  id?: string;
+  label?: string;
+  attrs: Attrs;
+  endLine: number;
+  /** Statements of every section, with a BranchStmt where each further section starts. */
+  body: Statement[];
+}
+
+/** Sequence diagrams: `} else "declined" {` (`and` in par, `option` in critical), inside a FrameStmt's body. */
+export interface BranchStmt extends BaseStmt {
+  kind: 'branch';
+  word: 'else' | 'and' | 'option';
+  label?: string;
+}
+
+/** Sequence diagrams: `note over api, db: text`, `note left of user: text`. */
+export interface NoteStmt extends BaseStmt {
+  kind: 'note';
+  position: NotePosition;
+  targets: string[];
+  text: string;
+  attrs: Attrs;
+}
+
+/** Sequence diagrams: `activate api` / `deactivate api`. */
+export interface ActivationStmt extends BaseStmt {
+  kind: 'activation';
+  on: boolean;
+  target: string;
+}
+
+export type Statement = DirectiveStmt | NodeStmt | EdgeStmt | GroupStmt | LayoutStmt | CommentStmt | FrameStmt | BranchStmt | NoteStmt | ActivationStmt;
 
 export interface ParseResult {
   statements: Statement[];
@@ -195,7 +235,8 @@ class Cursor {
     while (this.pos < this.text.length && !stops.includes(this.text[this.pos])) out += this.text[this.pos++];
     return unescapeLabel(out.trim());
   }
-  attrs(): Attrs {
+  /** An attribute list; names in `flags` may stand alone (`[activate]`), meaning "true". */
+  attrs(flags: readonly string[] = []): Attrs {
     // assumes current char is "["
     const open = this.col;
     this.pos++;
@@ -210,8 +251,17 @@ class Cursor {
       if (!m) throw new ParseError(`Expected an attribute name`, this.col, 'Attributes look like [key: value, key2: value2].');
       this.pos += m[0].length;
       this.ws();
+      if (flags.includes(m[0].toLowerCase()) && (this.peek(',') || this.peek(']'))) {
+        attrs[m[0].toLowerCase()] = 'true';
+        this.eat(',');
+        continue;
+      }
       if (!this.eat(':') && !this.eat('='))
-        throw new ParseError(`Expected ":" after attribute "${m[0]}"`, this.col, `Write it as [${m[0]}: value].`);
+        throw new ParseError(
+          `Expected ":" after attribute "${m[0]}"`,
+          this.col,
+          `Write it as [${m[0]}: value].${flags.length ? ` These stand alone: ${flags.map((f) => `[${f}]`).join(', ')}.` : ''}`,
+        );
       this.ws();
       let value: string;
       if (this.peek('"')) value = this.quoted();
@@ -276,10 +326,13 @@ export function parseStatements(source: string): { statements: Statement[]; diag
   const lines = source.split(/\r?\n/);
   const diagnostics: Diagnostic[] = [];
   const root: Statement[] = [];
-  const stack: GroupStmt[] = [];
+  /** Open groups and (in sequence diagrams) frames, innermost last. */
+  const stack: (GroupStmt | FrameStmt)[] = [];
   let layout: LayoutStmt | null = null;
   /** The table whose `{ … }` body is open. */
   let table: NodeStmt | null = null;
+  /** After `kind sequence`: frames, notes, activations, autonumber and flag attributes are read. */
+  let seq = false;
 
   const err = (line: number, col: number, message: string, hint?: string) =>
     diagnostics.push({ severity: 'error', line, col, message, hint });
@@ -291,7 +344,13 @@ export function parseStatements(source: string): { statements: Statement[]; diag
   };
 
   const current = () => (stack.length ? stack[stack.length - 1].body : root);
-  const scope = () => (stack.length ? stack[stack.length - 1].id : null);
+  const scope = () => {
+    for (let k = stack.length - 1; k >= 0; k--) {
+      const b = stack[k];
+      if (b.kind === 'group') return b.id;
+    }
+    return null;
+  };
 
   for (let i = 0; i < lines.length; i++) {
     const lineNo = i + 1;
@@ -347,13 +406,15 @@ export function parseStatements(source: string): { statements: Statement[]; diag
 
     if (text === '}') {
       const g = stack.pop();
-      if (!g) err(lineNo, indent.length + 1, 'Unexpected "}"', 'There is no open group to close here.');
+      if (!g) err(lineNo, indent.length + 1, 'Unexpected "}"', seq ? 'There is no open group or frame to close here.' : 'There is no open group to close here.');
       else g.endLine = lineNo;
       continue;
     }
 
     const c = new Cursor(text, indent.length);
     try {
+      if (seq && sequenceLine(text, c, base, stack, current, lineNo)) continue;
+
       // layout block
       if (/^layout\s*\{\s*$/.test(text) || /^layout\s*\{\s*\}$/.test(text)) {
         if (stack.length) throw new ParseError('The layout block must be at the top level, not inside a group', 1, 'Move the layout block after the last group\'s closing "}" (it is usually the last thing in the file).');
@@ -364,14 +425,16 @@ export function parseStatements(source: string): { statements: Statement[]; diag
       }
 
       // directives
-      const dm = /^(kind|title|direction|theme|spacing)(\s+|$)/.exec(text);
+      const dm = (seq ? /^(kind|title|direction|theme|spacing|autonumber|mirror)(\s+|$)/ : /^(kind|title|direction|theme|spacing)(\s+|$)/).exec(text);
       // A bare `kind` is a node of that name (as it was before kind lines existed), not a kind line missing its value.
       if (dm && !/^\w+\s*(:|->|<-|--|\.\.|=>|==|&|\[)/.test(text) && text !== 'kind') {
         const name = dm[1] as DirectiveStmt['name'];
         c.pos = dm[0].length;
         const value = c.label('');
-        if (!value) throw new ParseError(`"${name}" needs a value`, c.col, directiveHint(name));
-        if (stack.length && name !== 'title') throw new ParseError(`"${name}" must be at the top level`, 1, `Move the ${name} line to the top of the file, outside every group.`);
+        if (!value && name !== 'autonumber') throw new ParseError(`"${name}" needs a value`, c.col, directiveHint(name));
+        if (stack.length && name !== 'title')
+          throw new ParseError(`"${name}" must be at the top level`, 1, `Move the ${name} line to the top of the file, outside every group${seq ? ' and frame' : ''}.`);
+        if (name === 'kind' && value.toLowerCase() === 'sequence') seq = true;
         current().push({ ...base, kind: 'directive', name, value });
         continue;
       }
@@ -392,6 +455,8 @@ export function parseStatements(source: string): { statements: Statement[]; diag
         c.ws();
         if (!c.eat('{')) throw new ParseError(`Expected "{" to open group "${id}"`, c.col, `Example: group ${id} "Label" {`);
         c.ws();
+        if (seq && stack.some((b) => b.kind === 'frame'))
+          throw new ParseError('A group (participant box) can\'t be inside a frame', 1, 'Declare boxes and their participants at the top, before the messages.');
         const st: GroupStmt = { ...base, kind: 'group', id, label, attrs, endLine: lineNo, body: [] };
         current().push(st);
         if (c.eat('}')) {
@@ -450,7 +515,7 @@ export function parseStatements(source: string): { statements: Statement[]; diag
       }
       c.ws();
       const attrsAt = c.peek('[') ? c.pos : -1;
-      if (attrsAt >= 0) attrs = c.attrs();
+      if (attrsAt >= 0) attrs = c.attrs(seq && ops.length ? SEQ_EDGE_FLAGS : []);
       if (!c.eol()) {
         const restAt = c.pos;
         const col = c.col;
@@ -505,15 +570,24 @@ export function parseStatements(source: string): { statements: Statement[]; diag
       }
     } catch (e) {
       // A comment cut the line short (`[note: # x]`): say so, since the line looks complete in the editor.
-      if (e instanceof ParseError) err(lineNo, e.col, e.message, commentCol ? ((e.hint ?? '') + commentHint).trim() : e.hint);
-      else throw e;
+      if (e instanceof ParseError) {
+        // Sequence statements in a graph: say which kind they belong to.
+        const hint = seq && /(?:-->>?|->>|--?[x)])/.test(text)
+          ? `Mermaid's arrows aren't Diagrammar's: write "a -> b: call" for a call, "b ..> a: reply" for a reply, and add [async] for an open arrow.`
+          : !seq && SEQUENCE_WORDS.test(text)
+            ? `Frames, notes and activations belong to sequence diagrams: put "kind sequence" on the first line (diagram_syntax {kind: "sequence"} has the syntax).`
+            : e.hint;
+        err(lineNo, e.col, e.message, commentCol ? ((hint ?? '') + commentHint).trim() : hint);
+      } else throw e;
     }
   }
   if (table) {
     err(table.line, table.indent.length + 1, `Table "${table.id}" is never closed`, 'Add a line with "}" after its last row.');
     table.endLine = lines.length;
   }
-  for (const g of stack) err(g.line, g.indent.length + 1, `Group "${g.id}" is never closed`, 'Add a line with "}" after its members.');
+  for (const g of stack)
+    if (g.kind === 'frame') err(g.line, g.indent.length + 1, `"${g.op}" frame is never closed`, 'Add a line with "}" after its messages.');
+    else err(g.line, g.indent.length + 1, `Group "${g.id}" is never closed`, 'Add a line with "}" after its members.');
   if (layout) err(layout.line, 1, 'The layout block is never closed', 'Add a line with "}" after the layout entries.');
   return { statements: root, diagnostics, lines };
 }
@@ -545,9 +619,134 @@ function directiveHint(name: string) {
       return 'A number such as 1 (default), 0.8 (tighter) or 1.5 (looser).';
     case 'kind':
       return `What the diagram draws: one of ${DIAGRAM_KINDS.join(', ')} (graph is the default).`;
+    case 'mirror':
+      return 'Use "mirror on" (participants drawn again at the bottom), "mirror off", or "mirror auto" (the default).';
     default:
       return 'Example: title "My system"';
   }
+}
+
+const SEQUENCE_WORDS = /^(?:(?:alt|opt|loop|par|break|critical)\s+["\w{]|\}\s*(?:else|and|option)\b|note\s+(?:over|left|right)\b|(?:activate|deactivate)\s+\w)/i;
+
+const FRAME_RE = new RegExp(`^(${FRAME_OPS.join('|')})(?=\\s|\\{|$)`);
+/** The word that starts a further section of each frame operator. */
+export const BRANCH_WORD: Partial<Record<FrameOp, 'else' | 'and' | 'option'>> = { alt: 'else', par: 'and', critical: 'option' };
+
+/**
+ * Lines only sequence diagrams have: frames (`alt "x" {`), their further sections (`} else "y" {`), notes and
+ * activations. Returns false for anything else (nodes, edges, groups, directives), which the caller reads as usual.
+ */
+function sequenceLine(
+  text: string,
+  c: Cursor,
+  base: { line: number; indent: string; scope: string | null },
+  stack: (GroupStmt | FrameStmt)[],
+  current: () => Statement[],
+  lineNo: number,
+): boolean {
+  // `alt: Label` and `loop -> x` stay a node and an edge.
+  if (/^\w+\s*(:|->|<-|--|\.\.|=>|==|&)/.test(text)) return false;
+
+  const fm = FRAME_RE.exec(text);
+  if (fm) {
+    const op = fm[1] as FrameOp;
+    c.pos = op.length;
+    c.ws();
+    let id: string | undefined;
+    // An id comes before a quoted label: `loop retry "3 times" {`.
+    const save = c.pos;
+    const maybe = c.id();
+    if (maybe && /^[ \t]+"/.test(c.rest())) id = maybe;
+    else c.pos = save;
+    c.ws();
+    const label = c.peek('{') || c.peek('[') ? undefined : c.label('[{') || undefined;
+    c.ws();
+    const attrs = c.peek('[') ? c.attrs() : {};
+    c.ws();
+    if (!c.eat('{'))
+      throw new ParseError(
+        `Expected "{" to open the ${op} frame`,
+        c.col,
+        `Example: ${op} "${op === 'loop' ? 'every 5s' : 'card ok'}" {${c.eol() && !label ? `; to name a participant "${op}", declare it with a label: ${op}: ${op[0].toUpperCase()}${op.slice(1)}` : ''}`,
+      );
+    c.ws();
+    const inline = c.eat('}');
+    if (!c.eol()) throw new ParseError(`Unexpected text after "${inline ? '}' : '{'}"`, c.col, 'Put each message on its own line.');
+    if (stack.some((b) => b.kind === 'group'))
+      throw new ParseError(`A ${op} frame can't be inside a group`, 1, 'Groups are participant boxes; close the group before the messages and frames.');
+    const st: FrameStmt = { ...base, kind: 'frame', op, ...(id ? { id } : {}), label, attrs, endLine: lineNo, body: [] };
+    current().push(st);
+    if (!inline) stack.push(st);
+    return true;
+  }
+
+  const bm = /^\}\s*(else|and|option)\b/.exec(text);
+  if (bm) {
+    const word = bm[1] as BranchStmt['word'];
+    const top = stack[stack.length - 1];
+    if (!top || top.kind !== 'frame') throw new ParseError(`"} ${word}" outside a frame`, 1, `Use it to start another section of an alt, par or critical frame: alt "ok" { … } ${word} "not ok" { … }`);
+    const want = BRANCH_WORD[top.op];
+    if (!want)
+      throw new ParseError(
+        `A ${top.op} frame has one section`,
+        1,
+        `Only alt (} else), par (} and) and critical (} option) have more; close the ${top.op} with "}" and start another frame, or make it an alt.`,
+      );
+    if (word !== want)
+      throw new ParseError(`A ${top.op} frame's sections are split with "} ${want}", not "} ${word}"`, 1, `Write: } ${want} "label" {`);
+    c.pos = bm[0].length;
+    c.ws();
+    const label = c.peek('{') ? undefined : c.label('{') || undefined;
+    c.ws();
+    if (!c.eat('{')) throw new ParseError(`Expected "{" after "} ${word}"`, c.col, `Example: } ${word} "declined" {`);
+    if (!c.eol()) throw new ParseError('Unexpected text after "{"', c.col, 'Put each message on its own line.');
+    top.body.push({ ...base, kind: 'branch', word, label });
+    return true;
+  }
+
+  const nm = /^note\s+(over|left\s+of|right\s+of)(?=[\s:,]|$)/i.exec(text);
+  if (nm) {
+    const position = nm[1].toLowerCase().replace(/\s+/, ' ') as NotePosition;
+    c.pos = nm[0].length;
+    const targets: string[] = [];
+    for (;;) {
+      c.ws();
+      const id = c.id();
+      if (!id) throw new ParseError('Expected a participant id', c.col, `Example: note ${position} api: text${position === 'over' ? ' (or note over api, db: text)' : ''}`);
+      targets.push(id);
+      c.ws();
+      if (!c.eat(',')) break;
+    }
+    c.ws();
+    if (!c.eat(':')) throw new ParseError('Expected ":" before the note\'s text', c.col, `Example: note ${position} ${targets.join(', ')}: text`);
+    const noteText = c.label('[');
+    c.ws();
+    const attrs = c.peek('[') ? c.attrs() : {};
+    if (!c.eol()) throw new ParseError(`Unexpected "${c.rest()}"`, c.col, 'Quote a note that contains "[".');
+    if (!noteText) throw new ParseError('The note has no text', c.col, `Example: note ${position} ${targets.join(', ')}: text`);
+    if (position !== 'over' && targets.length > 1)
+      throw new ParseError(`"note ${position}" takes one participant`, 1, `Use "note over ${targets.join(', ')}" to span several.`);
+    current().push({ ...base, kind: 'note', position, targets, text: noteText, attrs });
+    return true;
+  }
+
+  if (/^\}/.test(text))
+    throw new ParseError(`Unexpected "${text}"`, 1, 'A frame\'s next section starts with "} else "label" {" (alt), "} and" (par) or "} option" (critical); a lone "}" closes a frame or group.');
+  const badNote = /^note\s+(\w+)/i.exec(text);
+  if (badNote && !/^note\s*(:|->|<-|--|\.\.|=>|==|&|\[)/i.test(text))
+    throw new ParseError(`Notes go "over", "left of" or "right of" participants, not "${badNote[1]}"`, 6, `Example: note over api: text, note left of user: text`);
+  if (/^(activate|deactivate)$/.test(text)) throw new ParseError(`"${text}" needs a participant`, text.length + 1, `Example: ${text} api`);
+
+  const am = /^(activate|deactivate)\s+/.exec(text);
+  if (am) {
+    c.pos = am[0].length;
+    const target = c.id();
+    if (!target) throw new ParseError(`Expected a participant id after "${am[1]}"`, c.col, `Example: ${am[1]} api`);
+    if (!c.eol()) throw new ParseError(`Unexpected "${c.rest()}"`, c.col, `Example: ${am[1]} api`);
+    current().push({ ...base, kind: 'activation', on: am[1] === 'activate', target });
+    return true;
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -577,7 +776,7 @@ const DIRECTION_ALIASES: Record<string, Direction> = {
 export function* walk(statements: Statement[]): Generator<Statement> {
   for (const s of statements) {
     yield s;
-    if (s.kind === 'group') yield* walk(s.body);
+    if (s.kind === 'group' || s.kind === 'frame') yield* walk(s.body);
   }
 }
 
@@ -617,6 +816,7 @@ export function parse(source: string): ParseResult {
 
   // Pass 1: declarations
   let seenLayout = false;
+  const seqDirectives: DirectiveStmt[] = [];
   for (const s of walk(statements)) {
     if (s.kind === 'directive') {
       const v = s.value.trim();
@@ -642,6 +842,8 @@ export function parse(source: string): ParseResult {
         const n = Number(v);
         if (Number.isFinite(n) && n > 0 && n <= 5) diagram.spacing = n;
         else err(s.line, `Invalid spacing "${v}"`, 'Use a number between 0.3 and 5, e.g. 1.5.');
+      } else if (s.name === 'autonumber' || s.name === 'mirror') {
+        seqDirectives.push(s);
       }
     } else if (s.kind === 'group') {
       if (groups.has(s.id) || nodes.has(s.id)) {
@@ -709,9 +911,10 @@ export function parse(source: string): ParseResult {
   };
   const ends = new Map<string, { node: string; row?: string }>();
   const pairCount = new Map<string, number>();
+  const sequence = diagram.kind === 'sequence';
   for (const s of walk(statements)) {
     if (s.kind !== 'edge') continue;
-    checkAttrs(s.line, s.attrs, EDGE_ATTRS, 'edge');
+    checkAttrs(s.line, s.attrs, sequence ? [...EDGE_ATTRS, ...SEQ_EDGE_FLAGS] : EDGE_ATTRS, sequence ? 'message' : 'edge');
     for (const ref of s.refs)
       for (const id of ref) {
         const t = tableRef(id);
@@ -783,6 +986,14 @@ export function parse(source: string): ParseResult {
   // Pass 3: layout
   for (const s of statements) {
     if (s.kind !== 'layout') continue;
+    if (sequence) {
+      warn(
+        s.line,
+        "A sequence diagram's layout block is ignored",
+        'Participants go left to right in the order they are declared and messages top to bottom in line order: reorder those lines (or use the reorder_node and move_edge edits) and remove the layout block.',
+      );
+      break;
+    }
     for (const e of s.entries) {
       if (!nodes.has(e.id)) {
         warn(e.line, `Layout entry for unknown node "${e.id}"`, groups.has(e.id) ? 'Groups are sized from their members; pin the members instead.' : 'Remove this line or declare the node.');
@@ -796,6 +1007,7 @@ export function parse(source: string): ParseResult {
 
   diagram.nodes = [...nodes.values()];
   diagram.groups = [...groups.values()];
+  if (sequence) diagram.sequence = buildSequence(statements, diagram, seqDirectives, { err, warn });
   diagnostics.sort((a, b) => a.line - b.line || a.col - b.col);
   return { statements, diagram, lines };
 }

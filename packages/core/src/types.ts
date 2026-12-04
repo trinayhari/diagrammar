@@ -178,6 +178,61 @@ export interface Diagram {
   /** Manually pinned node positions (top-left corner) from the layout block. */
   positions: Record<string, Point>;
   diagnostics: Diagnostic[];
+  /** Kind sequence: the messages' order, frames, notes, activations and numbering (sequence/model.ts). */
+  sequence?: SequenceModel;
+}
+
+/** The fragment operators a sequence diagram's frames take (`alt "card ok" {`). */
+export type FrameOp = 'alt' | 'opt' | 'loop' | 'par' | 'break' | 'critical';
+
+/** A frame (combined fragment) of a sequence diagram: `alt "card ok" { … } else "declined" { … }`. */
+export interface SequenceFrame {
+  /** The id written after the operator (`loop retry "3 times" {`), else the operator and a count: alt1, loop2. */
+  id: string;
+  op: FrameOp;
+  /** The guard or name of the first section ("card ok"). */
+  label?: string;
+  /** Enclosing frame, or null. */
+  parent: string | null;
+  line: number;
+  endLine: number;
+  /** The `} else "…" {` sections after the first (`and` for par, `option` for critical). */
+  branches: { label?: string; line: number }[];
+  color?: string;
+}
+
+export type NotePosition = 'over' | 'left of' | 'right of';
+
+/** A note of a sequence diagram: `note over api, db: one transaction`. */
+export interface SequenceNote {
+  /** note1, note2… in source order. */
+  id: string;
+  position: NotePosition;
+  participants: string[];
+  text: string;
+  line: number;
+  color?: string;
+}
+
+/** One thing that happens, in source order. Rows of the drawing follow these. */
+export type SequenceStep =
+  | { type: 'message'; edge: string; line: number }
+  | { type: 'note'; note: string; line: number }
+  | { type: 'activate' | 'deactivate'; participant: string; line: number }
+  | { type: 'frame'; frame: string; line: number }
+  | { type: 'branch'; frame: string; index: number; line: number }
+  | { type: 'end'; frame: string; line: number };
+
+export interface SequenceModel {
+  /** The number of the first message when `autonumber` is on (`autonumber` alone starts at 1). */
+  autonumber?: number;
+  /** `mirror on|off`: draw the participants again at the bottom. Undefined is automatic (tall diagrams). */
+  mirror?: boolean;
+  /** Participant ids, left to right: declaration (or first-mention) order, each group's members kept together. */
+  participants: string[];
+  steps: SequenceStep[];
+  frames: SequenceFrame[];
+  notes: SequenceNote[];
 }
 
 export interface Box {
@@ -204,6 +259,30 @@ export interface Layout {
   nodes: Record<string, Box>;
   groups: Record<string, Box>;
   edges: Record<string, EdgeRoute>;
+  /** What some diagram kinds draw besides nodes, groups and edges (lifelines, frames, notes…); graphs have none. */
+  extras?: LayoutExtras;
+}
+
+/**
+ * Drawing parts beyond nodes, groups and edges, for kinds that need them (sequence diagrams). Every box is absolute,
+ * like the layout's own. Renderers and exporters draw what's here; layoutBounds covers it.
+ */
+export interface LayoutExtras {
+  /** Vertical (or any) guide lines: a participant's lifeline, dashed. `end: 'cross'` draws an X (destroyed). */
+  lines?: { id: string; owner: string; points: Point[]; dashed?: boolean; end?: 'cross' }[];
+  /** Narrow bars on a line: activations. `owner` is the node whose line it sits on. */
+  bars?: { id: string; owner: string; box: Box }[];
+  /**
+   * Labelled frames: `op` is shown in the corner tab, `label` beside it (as a guard, `[label]`), and each divider
+   * is a dashed line across the frame starting a further section with its own label.
+   */
+  frames?: { id: string; op: string; label?: string; box: Box; tab: Box; dividers: { y: number; label?: string }[]; color?: string }[];
+  /** Notes: a folded-corner box with wrapped text. */
+  notes?: { id: string; box: Box; lines: string[]; color?: string }[];
+  /** Nodes drawn a second time (a participant's head at the bottom of its lifeline). */
+  copies?: { id: string; owner: string; box: Box }[];
+  /** Numbers drawn on edges (autonumber), centred at `at`. */
+  badges?: { owner: string; at: Point; text: string }[];
 }
 
 export interface IconData {

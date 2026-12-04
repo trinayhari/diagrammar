@@ -1,6 +1,6 @@
 ---
 name: diagramming
-description: Draw and edit diagrams (architecture, infrastructure, flowcharts, data flows, org charts, database schemas / ER diagrams) with the Diagrammar MCP server, so they render cleanly and stay editable by people in the Diagrammar editor. Use whenever a task asks for a diagram, a picture of a system, or a visual explanation of how parts connect.
+description: Draw and edit diagrams (architecture, infrastructure, flowcharts, data flows, org charts, database schemas / ER diagrams, sequence diagrams of who calls whom) with the Diagrammar MCP server, so they render cleanly and stay editable by people in the Diagrammar editor. Use whenever a task asks for a diagram, a picture of a system, or a visual explanation of how parts connect.
 ---
 
 # Diagramming with Diagrammar
@@ -25,7 +25,9 @@ drag, rename and restyle what you made. Write diagrams so a person can keep edit
 ## Workflow
 0. Pick the kind first: what question does the picture answer? `diagram_syntax` lists the kinds and when each fits
    ("Choosing a kind"). Things and how they connect is a graph (the default, no kind line); for any other kind,
-   start the source with `kind <name>` and read `diagram_syntax` with `kind: "<name>"` once.
+   start the source with `kind <name>` and read `diagram_syntax` with `kind: "<name>"` once. A request's path through
+   services, a login/OAuth/payment handshake, retries and timeouts, "who calls whom in what order" is
+   `kind sequence`, not a graph with numbered edge labels.
 1. Plan the diagram first: the audience, the 5–25 things that matter, the boundaries (groups), and the
    main flow direction. One idea per diagram; split big systems into an overview plus detail diagrams.
 2. `diagram_syntax` (first time), `search_icons` for any product logos you want.
@@ -90,5 +92,12 @@ fn ..> stripe: charge (async)
   and one edge per foreign key from the FK row to the row it references (`users.team_id -> teams.id`); the
   crow's-foot cardinality follows from the rows (`card: "1:1"` to override). Show keys and the columns that explain
   the model, not every audit column. Read `diagram_syntax {kind: "er"}` once; add columns with `add_row`.
+- Sequence diagrams (`kind sequence`): declare every participant at the top in the order the flow reaches them
+  (the caller first), one message per line in time order, replies as `..>` where they carry something, `[activate]`
+  on a call and `[deactivate]` on its reply, `alt`/`loop`/`par` frames for branches, retries and fan-out, and a
+  `note` for an invariant. Keep 3–8 participants. To change one, use `edit_diagram` with a place:
+  `{"op": "add_edge", "from": "api", "to": "db", "label": "SELECT", "after": "user->api"}`, `move_edge`,
+  `reorder_node`, `add_frame` with `around`, `add_note` (ids come from the summary: messages `from->to`, frames
+  `alt1`, notes `note1`).
 - Files are `.dg` (older workspaces may still have `.fd` files, which work the same); diagram names are paths
   without the extension (`payments/checkout`).

@@ -51,6 +51,8 @@ export function layoutSignature(d: Diagram): string {
     d.groups.map((g) => [g.id, g.label, g.parent, g.kind, g.icon ? 1 : 0]),
     // Row-to-row edges attach at their rows.
     d.edges.map((e) => [e.id, e.from, e.to, e.fromRow, e.toRow, e.label]),
+    // Sequence diagrams: the order of everything, frames, notes and the message flags shape the layout too.
+    ...(d.kind === 'sequence' ? [d.kind, d.sequence, d.edges.map((e) => [e.attrs.activate, e.attrs.deactivate, e.attrs.create, e.attrs.destroy])] : []),
   ]);
 }
 
@@ -61,6 +63,7 @@ export function cloneLayout(l: Layout): Layout {
     nodes: { ...l.nodes },
     groups: { ...l.groups },
     edges: { ...l.edges },
+    ...(l.extras ? { extras: l.extras } : {}),
   };
 }
 

@@ -30,6 +30,10 @@ interface State {
    * and of the last line read inside it, for indenting new lines and a typed "}".
    */
   blocks: Block[];
+  /** Sequence diagrams: `} else|and|option` — the next word is a keyword, then a label. */
+  branch: boolean;
+  /** Sequence diagrams: a note line (`note over a, b: …`), whose commas separate ids. */
+  isNote: boolean;
 }
 
 interface Block {
@@ -38,6 +42,10 @@ interface Block {
   /** Indentation of the last line inside the block (rows, members), or null before the first. */
   inner: number | null;
 }
+
+/** Sequence statements a line can start with (frames, notes, activations), and what must follow each. */
+const FRAME_START = /^(alt|opt|loop|par|break|critical)(?=\s*["{\[]|\s+[^\s:\-<.=&])/;
+const NODE_OR_EDGE = /^\w+\s*(:|->|<-|--|\.\.|=>|==|&|\[)/;
 
 const ARROW = /^(<\.\.>|<->|<=>|\.\.>|<\.\.|->|<-|--|\.\.|=>|==)/;
 const ID = /^[A-Za-z_][A-Za-z0-9_]*(?:[-.][A-Za-z0-9_]+)*/;
@@ -49,6 +57,8 @@ function startLine(state: State, stream: StringStream) {
   state.directive = null;
   state.isGroup = false;
   state.first = true;
+  state.branch = false;
+  state.isNote = false;
   const indent = /^[ \t]*/.exec(stream.string)![0].length;
   const body = stream.string.slice(indent);
   const code = stripTrailingComment(body);
@@ -97,6 +107,8 @@ export const diagrammarStreamParser: StreamParser<State> = {
     inlineBody: false,
     closesTable: false,
     blocks: [],
+    branch: false,
+    isNote: false,
   }),
   copyState: (s) => ({ ...s, blocks: s.blocks.map((b) => ({ ...b })) }),
   token(stream, state) {
@@ -245,6 +257,39 @@ function tokenCode(stream: StringStream, state: State): string | null {
       state.isGroup = true;
       return 'keyword';
     }
+    // Sequence diagrams: frames, their sections, notes, activations and numbering.
+    const rest = stream.string.slice(stream.pos);
+    if (!NODE_OR_EDGE.test(rest)) {
+      const frame = stream.match(FRAME_START);
+      if (frame) {
+        state.inLabel = true;
+        return 'keyword';
+      }
+      if (stream.match(/^note(?=\s+(over|left\s+of|right\s+of)\s)/i)) {
+        state.isNote = true;
+        return 'keyword';
+      }
+      if (stream.match(/^(activate|deactivate)(?=\s+[A-Za-z_])/)) return 'keyword';
+      if (stream.match(/^(autonumber|mirror)(?=\s|$)/)) {
+        state.directive = 'autonumber';
+        return 'keyword';
+      }
+    }
+    if (/^\}\s*(else|and|option)\b/.test(rest)) {
+      stream.next();
+      state.branch = true;
+      return 'brace';
+    }
+  }
+
+  if (state.branch && stream.match(/^(else|and|option)\b/)) {
+    state.branch = false;
+    state.inLabel = true;
+    return 'keyword';
+  }
+  if (state.isNote) {
+    if (stream.match(/^(over|left\s+of|right\s+of)\b/i)) return 'keyword';
+    if (stream.eat(',')) return 'punctuation';
   }
 
   if (stream.match(ARROW)) return 'operator';

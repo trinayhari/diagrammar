@@ -15,7 +15,7 @@ import { TopBar, type Appearance, type LayoutMode } from './components/TopBar';
 import { Avatar, Button, cx, useCopy, useToast } from './components/ui';
 import { agentStatus, describeChange, initialsOf, presenceTickMs, summarize } from './lib/agents';
 import { ApiBackend, detectBackend, NotFoundError, type AgentPresence, type Backend, type DiagramMeta } from './lib/backend';
-import { addGroupOps, addNodeOps, commitMove, deleteOps, draggedNodes, duplicateOps, tryApply } from './lib/canvasOps';
+import { addGroupOps, addNodeOps, commitMove, deleteOps, draggedNodes, duplicateOps, movedMessageId, sequenceStepOps, tryApply } from './lib/canvasOps';
 import { diffLines, merge3 } from './lib/diff';
 import { IconCache, LayoutEngine, parseCached, displayTheme, svgFor, viewDiagnostics, type View } from './lib/engine';
 import { INTEROP_EXPORTS, download, exportFileName, exportInterop, svgToPng } from './lib/exporters';
@@ -626,6 +626,8 @@ export function App() {
 
   const onMove = useCallback(
     (positions: Record<string, Point>, coalesce?: string) => {
+      // Sequence diagrams have no pins (their layout block is ignored): never write one.
+      if (viewRef.current?.diagram.kind === 'sequence') return;
       const next = commitMove(sourceRef.current, positions);
       applySource(next, 'canvas', { coalesce, selection: selRef.current });
     },
@@ -636,6 +638,14 @@ export function App() {
     (dx: number, dy: number) => {
       const v = viewRef.current;
       if (!v) return;
+      // Sequence diagrams aren't placed by hand: arrows reorder participants (left/right) and messages (up/down).
+      if (v.diagram.kind === 'sequence') {
+        const ops = sequenceStepOps(v.diagram, selRef.current, dx, dy);
+        // A moved message's id can change (repeats of a pair are numbered in line order): keep it selected.
+        const moved = ops[0] && movedMessageId(v.diagram, ops[0]);
+        if (ops.length) applyOps(ops, { select: moved ? [`edge:${moved}`] : selRef.current });
+        return;
+      }
       const ids = draggedNodes(v.diagram, selRef.current);
       if (!ids.length) return;
       const pos: Record<string, Point> = {};
@@ -645,7 +655,7 @@ export function App() {
       }
       onMove(pos, 'nudge');
     },
-    [onMove],
+    [onMove, applyOps],
   );
 
   const addNode = (shape: Shape) => {

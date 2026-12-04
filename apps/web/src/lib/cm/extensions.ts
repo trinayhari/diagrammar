@@ -88,6 +88,26 @@ const quotedApply = (text: string) => (view: EditorView, _c: Completion, from: n
   const end = text.endsWith('"') && view.state.sliceDoc(to, to + 1) === '"' ? to + 1 : to;
   view.dispatch({ changes: { from, to: end, insert: text }, selection: { anchor: from + text.length } });
 };
+/** Sequence diagrams: message flags, written alone (`[activate]`). */
+const FLAG_KEYS: Array<[string, string]> = [
+  ['activate', 'start a bar on the receiver'],
+  ['deactivate', "end the sender's bar"],
+  ['async', 'open arrow'],
+  ['create', 'receiver appears here'],
+  ['destroy', "receiver's lifeline ends"],
+];
+/** Sequence diagrams: statements a line can start with. */
+const SEQUENCE_STARTS: Array<[string, string, string]> = [
+  ['alt', 'alt "condition" {', 'alt "'],
+  ['opt', 'opt "condition" {', 'opt "'],
+  ['loop', 'loop "every 5s" {', 'loop "'],
+  ['par', 'par "first" {', 'par "'],
+  ['break', 'break "condition" {', 'break "'],
+  ['critical', 'critical "condition" {', 'critical "'],
+  ['note', 'note over a, b: text', 'note '],
+  ['activate', 'activate id', 'activate '],
+  ['deactivate', 'deactivate id', 'deactivate '],
+];
 
 function isInLayout(doc: Text, lineNo: number): boolean {
   for (let l = lineNo - 1; l >= 1; l--) {
@@ -120,6 +140,7 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
     const c = completionContext(before, isInLayout(doc, line.number), inTable);
     if (!c) return null;
     const from = line.from + c.from;
+    const sequence = () => parseCached(ctx.state.doc.toString()).diagram.kind === 'sequence';
     const ids = () => {
       const d = parseCached(ctx.state.doc.toString()).diagram;
       return [
@@ -147,9 +168,13 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
         };
       case 'attrKey': {
         const keys = c.target === 'edge' ? EDGE_KEYS : c.target === 'group' ? GROUP_KEYS : NODE_KEYS;
+        const flags = c.target === 'edge' && sequence() ? FLAG_KEYS : [];
         return {
           from,
-          options: keys.filter(([k]) => !c.used.includes(k)).map(([k, info]) => ({ label: k, type: 'property', detail: info, apply: `${k}: ` })),
+          options: [
+            ...keys.filter(([k]) => !c.used.includes(k)).map(([k, info]) => ({ label: k, type: 'property', detail: info, apply: `${k}: ` })),
+            ...flags.filter(([k]) => !c.used.includes(k)).map(([k, info]) => ({ label: k, type: 'property', detail: info, apply: k })),
+          ],
           validFor: /^[\w-]*$/,
         };
       }
@@ -179,7 +204,7 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
       case 'directiveValue':
         return {
           from,
-          options: (c.directive === 'theme' ? THEMES : c.directive === 'kind' ? DIAGRAM_KINDS : ['right', 'down', 'left', 'up']).map((v) => ({
+          options: (c.directive === 'theme' ? THEMES : c.directive === 'kind' ? DIAGRAM_KINDS : c.directive === 'mirror' ? ['on', 'off', 'auto'] : ['right', 'down', 'left', 'up']).map((v) => ({
             label: v,
             type: 'enum',
             detail: c.directive === 'kind' ? DIAGRAM_KIND_INFO.find((k) => k.name === v)?.title : undefined,
@@ -187,7 +212,12 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
           validFor: /^\w*$/,
         };
       case 'ref':
+        // Notes and activations name participants only, never boxes.
+        if (/^\s*(note|activate|deactivate)\s/.test(before)) return { from, options: ids().filter((o) => o.type === 'variable'), validFor: /^[\w.-]*$/ };
         return rowRef(c.prefix) ?? { from, options: ids(), validFor: /^[\w.-]*$/ };
+      case 'notePosition':
+        if (!sequence()) return null;
+        return { from, options: ['over', 'left of', 'right of'].map((v) => ({ label: v, type: 'keyword', apply: `${v} ` })), validFor: /^[\w ]*$/ };
       case 'layoutEntry':
         return { from, options: ids().filter((o) => o.type === 'variable'), validFor: /^[\w.-]*$/ };
       case 'lineStart': {
@@ -198,6 +228,10 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
           { label: 'group', type: 'keyword', apply: 'group ', detail: 'id "Label" {' },
           ...(c.indented ? [] : ['kind', 'title', 'direction', 'theme', 'spacing'].map((k) => ({ label: k, type: 'keyword', apply: `${k} ` }))),
         ];
+        if (sequence()) {
+          kw.push(...SEQUENCE_STARTS.map(([label, detail, apply]): Completion => ({ label, type: 'keyword', detail, apply })));
+          if (!c.indented) kw.push({ label: 'autonumber', type: 'keyword', detail: 'number the messages' }, { label: 'mirror', type: 'keyword', apply: 'mirror ', detail: 'on | off | auto' });
+        }
         return { from, options: [...kw, ...ids()], validFor: /^[\w.-]*$/ };
       }
     }

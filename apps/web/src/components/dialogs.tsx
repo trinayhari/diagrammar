@@ -52,7 +52,8 @@ const TEMPLATE_NAMES: Record<string, string> = {
   flowchart: 'Flowchart',
   kubernetes: 'Kubernetes',
   'event-driven': 'Event-driven',
-  sequence: 'Request flow',
+  sequence: 'OAuth login (sequence)',
+  'sequence-checkout': 'Checkout (sequence)',
 };
 
 export const TEMPLATES: Array<{ id: string; name: string; description: string; source: string }> = [

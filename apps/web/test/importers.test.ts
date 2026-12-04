@@ -44,9 +44,9 @@ describe('format detection', () => {
     for (const head of ['sequenceDiagram', 'classDiagram', 'stateDiagram-v2', 'erDiagram', 'gantt', 'C4Context', 'mindmap']) {
       expect(sniffFormat(`${head}\n  x\n`), head).toBe('mermaid');
     }
-    const r = await runImport('mermaid', [{ path: 'pasted', content: 'sequenceDiagram\n  Alice->>John: Hi\n' }]);
+    const r = await runImport('mermaid', [{ path: 'pasted', content: 'gantt\n  title Plan\n' }]);
     expect(r.source).toBe('');
-    expect(r.warnings.join(' ')).toMatch(/"sequenceDiagram" diagrams aren't supported yet; Diagrammar imports: flowchart/);
+    expect(r.warnings.join(' ')).toMatch(/"gantt" diagrams aren't supported yet; Diagrammar imports: flowchart/);
   });
   it('picks the most common format across files', () => {
     expect(detectFormat([fixture('terraform-modules/main.tf'), { path: 'README.md', content: 'hi' }, { path: 'vars.tf', content: '' }])).toBe('terraform');
@@ -54,6 +54,23 @@ describe('format detection', () => {
 });
 
 describe('runImport', () => {
+  it('imports a Mermaid sequenceDiagram as kind sequence', async () => {
+    const content = 'sequenceDiagram\n  actor U as User\n  U->>+API: GET /\n  API-->>-U: 200\n';
+    expect(sniffFormat(content)).toBe('mermaid');
+    const r = await runImport('mermaid', [{ path: 'pasted', content }]);
+    expect(r.warnings).toEqual([]);
+    const d = parse(r.source).diagram;
+    expect(d.kind).toBe('sequence');
+    expect(d.diagnostics.filter((x) => x.severity === 'error')).toEqual([]);
+    expect(d.nodes.map((n) => [n.id, n.label, n.shape])).toEqual([
+      ['U', 'User', 'person'],
+      ['API', 'API', d.nodes[1].shape],
+    ]);
+    expect(d.edges.map((e) => [e.from, e.to, e.label, e.style])).toEqual([
+      ['U', 'API', 'GET /', 'solid'],
+      ['API', 'U', '200', 'dashed'],
+    ]);
+  });
   it('imports Mermaid', async () => {
     const r = await runImport('mermaid', [fixture('mermaid/subgraphs.mmd')]);
     const d = parse(r.source).diagram;

@@ -4,6 +4,7 @@
  */
 import type { ArrowHead, Attrs, Diagram, DiagramNode, Direction, EdgeStyle, Shape } from '../types.js';
 import { exportMermaidEr, importMermaidEr } from './mermaid-er.js';
+import { exportMermaidSequence, importMermaidSequence } from './mermaid-sequence.js';
 import { SourceBuilder, codePoint, hasOwn, safely, colorAttrs, edgeOperator, orient, paletteName, groupColors, groupDepth, nodeColors, normalizeColor, opaque, cssOr, decodeEntities, type ImportResult } from './common.js';
 
 // ---------------------------------------------------------------------------
@@ -162,14 +163,14 @@ const DIRS: Record<string, Direction> = { TB: 'down', TD: 'down', BT: 'up', RL: 
  * (header line included) and the front matter's title, and returns source for the matching Diagrammar kind.
  */
 export type MermaidKindImporter = (text: string, ctx: { title?: string }) => ImportResult;
-const MERMAID_KIND_IMPORTERS: Record<string, MermaidKindImporter> = { erDiagram: importMermaidEr };
+const MERMAID_KIND_IMPORTERS: Record<string, MermaidKindImporter> = { erDiagram: importMermaidEr, sequenceDiagram: importMermaidSequence };
 
 /**
  * Exporters for kinds other than graph, by Diagrammar kind ("er" → an erDiagram). A kind without one is exported
  * as a flowchart of its nodes and edges.
  */
 export type MermaidKindExporter = (diagram: Diagram, opts: MermaidExportOptions) => string;
-const MERMAID_KIND_EXPORTERS: Record<string, MermaidKindExporter> = { er: exportMermaidEr };
+const MERMAID_KIND_EXPORTERS: Record<string, MermaidKindExporter> = { er: exportMermaidEr, sequence: exportMermaidSequence };
 
 interface MNode {
   mid: string;

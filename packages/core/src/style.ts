@@ -177,6 +177,11 @@ export function lineColor(v: string | undefined, fallback: string, t: Theme): st
   return paletteColor(v, t.dark)?.stroke ?? cssColor(v, fallback);
 }
 
+/** Sequence lifelines and frame lines: quieter than edges. Shared by the renderer and the exporters. */
+export function guideColor(t: Theme): string {
+  return t.name === 'mono' ? '#000000' : t.dark ? '#5c5758' : '#b4afb0';
+}
+
 /** Fill, stroke and label color of a node. A coloured node takes the palette's stroke and fill; its label stays neutral. */
 export function nodeColors(n: DiagramNode, t: Theme) {
   let fill = n.shape === 'note' ? t.noteFill : t.nodeFill;

@@ -83,12 +83,14 @@ describe('Mermaid round trip', () => {
       const b = parseClean(source);
       expect(warnings).toEqual([]);
       expect(b.nodes.map((n) => n.id).sort()).toEqual(a.nodes.map((n) => n.id).sort());
-      expect(b.groups.map((g) => [g.id, g.label, g.parent])).toEqual(a.groups.map((g) => [g.id, g.label, g.parent]));
+      // Mermaid sequence boxes have no ids (they come back as box1, box2…): compare their labels.
+      const groupKey = a.kind === 'sequence' ? (g: { label: string; parent: string | null }) => [g.label, g.parent] : (g: { id: string; label: string; parent: string | null }) => [g.id, g.label, g.parent];
+      expect(b.groups.map(groupKey)).toEqual(a.groups.map(groupKey));
       expect(edgeIds(b)).toEqual(edgeIds(a));
       for (const n of a.nodes) {
         const m = b.nodes.find((x) => x.id === n.id)!;
         expect(m.label, n.id).toBe(n.label);
-        expect(m.parent, n.id).toBe(n.parent);
+        if (a.kind !== 'sequence') expect(m.parent, n.id).toBe(n.parent);
       }
       for (const e of a.edges) {
         const f = b.edges.find((x) => x.id === e.id)!;
@@ -231,9 +233,9 @@ describe('importMermaid corpus', () => {
   });
 
   it('warns clearly for other diagram types and non-Mermaid text', () => {
-    const seq = importMermaid('sequenceDiagram\n  Alice->>Bob: Hi');
-    expect(seq.source).toBe('');
-    expect(seq.warnings[0]).toMatch(/"sequenceDiagram" diagrams aren't supported/);
+    const gantt = importMermaid('gantt\n  title Plan');
+    expect(gantt.source).toBe('');
+    expect(gantt.warnings[0]).toMatch(/"gantt" diagrams aren't supported yet; Diagrammar imports: flowchart, erDiagram, sequenceDiagram/);
     expect(importMermaid('classDiagram\n  A <|-- B').warnings[0]).toMatch(/classDiagram/);
     expect(importMermaid('hello world').warnings[0]).toMatch(/Not a Mermaid flowchart/);
   });

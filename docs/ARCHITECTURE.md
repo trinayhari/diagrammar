@@ -19,9 +19,12 @@ apps/web        @diagrammar/web    the editor (Vite + React + CodeMirror 6), ser
   editor's highlighter and completion share it so they agree on where code ends.
 - `applyEdit(source, op)` / `applyEdits(source, ops)` — structured, comment- and format-preserving edits
   (`add_node`, `update_node`, `remove_node`, `rename_node`, `add_edge`, `update_edge`, `remove_edge`,
-  `add_group`, `update_group`, `remove_group`, `add_row`, `update_row`, `remove_row`, `set`, `move`, `unpin`). Throw
-  `EditError(message, hint)`. Row ops edit a table's body in place (a one-line body stays one line while short);
-  `rename_node`/`remove_node`/`update_row {newName}` carry `table.row` edge ends along.
+  `add_group`, `update_group`, `remove_group`, `add_row`, `update_row`, `remove_row`, `set`, `move`, `unpin`; for
+  sequence diagrams also `move_edge`, `reorder_node`, `add_frame`, `update_frame`, `remove_frame`, `add_branch`,
+  `remove_branch`, `add_note`, `update_note`, `remove_note`, and `add_edge`'s place: `after`/`before` a message, frame
+  or note id, `index`, or `in` a frame with an optional `section`). Throw `EditError(message, hint)`. Row ops edit a
+  table's body in place (a one-line body stays one line while short); `rename_node`/`remove_node`/`update_row
+  {newName}` carry `table.row` edge ends along.
 - `setNodePositions(source, {id: {x, y}})` — pins positions in the `layout { }` block (used on drag). Ids that
   aren't nodes (say one an agent just removed) are skipped, never thrown on.
 - `layoutDiagram(diagram)` (async, ELK layered; ELK is loaded with a dynamic `import()` on first use, so bundles that
@@ -45,7 +48,29 @@ apps/web        @diagrammar/web    the editor (Vite + React + CodeMirror 6), ser
     exporters share it). Layout gives a table one ELK port per row on each side (and one at the header for edges to
     the table itself), so edges attach at their rows; ends at tables are not snapped or straightened.
 - `render(source, opts)` does all three; `describe(diagram)` gives an agent-friendly summary.
-- `SYNTAX_GUIDE` and `EXAMPLES` are the language docs agents read (also served over MCP).
+- `SYNTAX_GUIDE` and `EXAMPLES` are the language docs agents read (also served over MCP); `KIND_GUIDES[kind]` is
+  each other kind's reference (`diagram_syntax {kind}`), written to `docs/kinds/<kind>.md` by `gen-docs`.
+
+### Kinds other than graph
+A `kind <name>` line (DIAGRAM_KIND_INFO) switches the file to another kind. Each keeps nodes, edges and groups for
+what they are (so selection, rename, delete and the exporters keep working) and adds what it needs:
+- **sequence** (`src/sequence/`): participants are nodes, left to right in `diagram.sequence.participants` order
+  (declaration or first mention, each group's members together); messages are edges, ordered by line; groups are
+  participant boxes. After `kind sequence`, the parser also reads frames (`alt|opt|loop|par|break|critical [id]
+  "guard" {`, sections split by `} else|and|option "guard" {`), notes (`note over a, b: text`, `note left of|right
+  of a: text`), `activate x` / `deactivate x`, `autonumber [n]`, `mirror on|off|auto`, and message flags written
+  alone (`[activate]`, `[deactivate]`, `[async]`, `[create]`, `[destroy]`). `Diagram.sequence` (`SequenceModel`)
+  holds the steps in order (message, note, activate/deactivate, frame start, section, end), frames (ids: written,
+  else `alt1`, `loop2`…) and notes (`note1`…). Its own layouter (`layoutSequence`, no ELK; `layoutDiagram` branches
+  to it) sizes columns to the labels and notes between them and gives each step a row; `layout { }` and `direction`
+  are ignored with a warning, and `applyPinned` leaves sequence layouts alone. `describe()` lists the flow with every
+  id an edit needs. `sequenceNudge(diagram)` is a hint for graphs whose edges are numbered steps (MCP adds it).
+- `Layout.extras` (`LayoutExtras`, kind-neutral and optional; graphs have none): `lines` (lifelines, dashed;
+  `end: 'cross'` for a destroyed participant), `bars` (activations), `frames` (box, tab, guard, dashed dividers),
+  `notes`, `copies` (a node drawn again, the heads at the bottom), `badges` (numbers). `layoutBounds` covers them;
+  `renderSvg` draws them (lifelines `data-fd-kind="lifeline"`, bars `activation`, frames `frame` and notes `note`
+  with `data-fd-id`, copies as nodes with `data-fd-copy="1"`; lifelines and bars carry `data-fd-owner`); the
+  draw.io and Excalidraw exporters draw them too, with messages as free arrows at their rows.
 - Icons are resolved through an `IconResolver` (`name => {body, width, height}`) so core has no icon data. Nodes and
   groups take `icon`; a group's is drawn at the left of its title (`group vpc "VPC" [icon: aws:group-vpc] {`), and an
   unknown one is reported on the group's line like a node's. In a dark theme `renderSvg` first asks the resolver
@@ -76,6 +101,10 @@ apps/web        @diagrammar/web    the editor (Vite + React + CodeMirror 6), ser
   `exportExcalidraw(diagram, layout, {icons?, frames?})` (`.excalidraw` JSON; with a resolver, icon nodes become images and
   shaped nodes get a small icon beside their label, grouped with the shape; a table is one group of outline, header,
   title and row texts).
+- `exportMermaid` hands kinds with an exporter in `MERMAID_KIND_EXPORTERS` to it (sequence → `sequenceDiagram`,
+  `interop/mermaid-sequence.ts`), and `importMermaid` routes other Mermaid headers through `MERMAID_KIND_IMPORTERS`
+  (`sequenceDiagram` → `kind sequence`: participants/actors, boxes, every arrow, `+`/`-` and activate lines,
+  frames, notes, autonumber, create/destroy).
 - Imports return `{ source, warnings }` — formatted Diagrammar source (directives, top-level nodes, groups with
   members, edges, `layout`) plus notes on what was approximated or skipped. Never throw on bad input.
   `importMermaid(text)` (`flowchart`/`graph`; other types by header via `MERMAID_KIND_IMPORTERS`: `erDiagram` → `kind er`), `importDot(text)`, `await importDrawio(xml, {page?, positions?})` (async: compressed
@@ -212,7 +241,8 @@ editor when that one stops; a different folder moves to the next port). It watch
 `--no-editor`, so edits by other programs get history snapshots. `diagrammar serve` exposes the same server at `/mcp`. Tools: `diagram_syntax`, `search_icons`,
 `create_diagram`, `import_diagram`, `read_diagram`, `edit_diagram` (core edit ops; preferred for changes), `update_diagram`,
 `render_diagram`, `export_diagram`, `list_diagrams`, `delete_diagram`, `diagram_history`, `restore_version`.
-Results that change a diagram carry diagnostics with line numbers and hints, a `describe()` summary, the
+Results that change a diagram carry diagnostics with line numbers and hints (and, for a graph whose edges are numbered
+steps, a hint to make it `kind sequence`), a `describe()` summary, the
 editor link and a PNG (longest side ≤ 1568 px). `export_diagram` only writes files with an export
 extension matching the format (`.svg`, `.png`, `.drawio`, `.mmd`, `.excalidraw`; none given → the format's is added), never
 through a symlink or into `.diagrammar/`, so a model's arguments can't overwrite sources or other files. The file must also land,
@@ -259,6 +289,9 @@ renders on machines with no fonts installed.
   `update_node {group}` / `update_group {parent}`; the drop position is pinned when the layout is hand-placed
   (every other node pinned), otherwise auto-layout places them in their new group.
   Every canvas action is a core edit op applied to the source, so the code view stays the truth.
+  Sequence diagrams are never pinned (`move` ops are dropped): dragging a participant or a box sideways writes
+  `reorder_node` (dropped within a box's width it joins that box), dragging a message up or down writes `move_edge`,
+  with a guide where it lands; arrow keys step the selected participant or message one place.
 - Keyboard on the focused canvas: Tab / Shift+Tab step through nodes in source order (focus leaves past the
   ends), Alt+arrows select the nearest node in that direction, Enter renames, Escape clears, arrows nudge.
 - Two-way sync: clicking a node highlights and scrolls to its line; moving the cursor in the code selects

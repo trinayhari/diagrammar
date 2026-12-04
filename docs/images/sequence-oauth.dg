@@ -1,0 +1,31 @@
+kind sequence
+title "Sign in with OAuth 2.0 (authorization code + PKCE)"
+autonumber
+
+user: User [shape: person]
+browser: Browser [icon: lucide:globe]
+group app "Our app" {
+  web: Web app
+  sessions: Session store [shape: cylinder]
+}
+idp: Identity provider [icon: logos:auth0-icon]
+
+user -> browser: click "Sign in"
+browser -> web: GET /login
+web -> web: make state + PKCE verifier
+web ..> browser: 302 to /authorize
+browser -> idp: GET /authorize?client_id&state&code_challenge [activate]
+idp ..> browser: login page
+user -> browser: email + password
+browser -> idp: POST credentials
+alt "credentials ok" {
+  idp ..> browser: 302 /callback?code&state [deactivate]
+  browser -> web: GET /callback?code&state [activate]
+  note over web, idp: back channel: the code is useless without the verifier
+  web -> idp: POST /token (code, verifier)
+  idp ..> web: id_token + access_token
+  web -> sessions: create session
+  web ..> browser: Set-Cookie, 302 / [deactivate]
+} else "wrong password" {
+  idp ..> browser: error, try again [deactivate]
+}

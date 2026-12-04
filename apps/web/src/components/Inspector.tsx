@@ -1,4 +1,4 @@
-import { ARROW_HEADS, PALETTE, SHAPES, type Diagram, type DiagramEdge, type DiagramGroup, type EditOp } from '@diagrammar/core';
+import { ARROW_HEADS, PALETTE, SHAPES, sequenceFlag, type Diagram, type DiagramEdge, type DiagramGroup, type EditOp } from '@diagrammar/core';
 import {
   ArrowDownLeft,
   ArrowRight,
@@ -210,6 +210,12 @@ function HeadOptions() {
 
 /** An edge end as written: `orders.user_id` for a row, else the table or node id. */
 const endName = (id: string, row?: string) => (row !== undefined ? `${id}.${row}` : id);
+/** Sequence diagrams: a message's flags, as toggles. */
+const SEQUENCE_FLAGS: Array<[string, string, string]> = [
+  ['activate', 'Activate', 'Start an activation bar on the receiver'],
+  ['deactivate', 'Deactivate', "End the sender's activation bar"],
+  ['async', 'Async', 'Asynchronous: open arrow head'],
+];
 
 /** The shape grid, 6 × 2, in the design's order; the others are in the hint's menu. */
 const GRID: string[] = ['icon', 'rounded', 'rect', 'circle', 'cylinder', 'person', 'diamond', 'hexagon', 'cloud', 'document', 'note', 'text'];
@@ -558,7 +564,7 @@ export function Inspector(props: InspectorProps) {
               </span>
             </span>
           }
-          sub={<span className="ellipsis">{e.id} · edge</span>}
+          sub={<span className="ellipsis">{e.id} · {d.kind === 'sequence' ? 'message' : 'edge'}</span>}
           menu={deleteItem}
           onClose={props.onClose}
         />
@@ -606,6 +612,28 @@ export function Inspector(props: InspectorProps) {
           <Field label="Color" hint={e.color ?? 'auto'}>
             <Swatches value={e.color} onChange={(c) => apply([{ op: 'update_edge', id: e.id, attrs: { color: c } }])} />
           </Field>
+          {d.kind === 'sequence' && (
+            <Field label="Message">
+              <div className="seg-row">
+                {SEQUENCE_FLAGS.map(([flag, text, tip]) => {
+                  const on = sequenceFlag(e.attrs, flag);
+                  return (
+                    <button
+                      type="button"
+                      key={flag}
+                      className={cx('seg seg-text', on && 'on')}
+                      onClick={() => apply([{ op: 'update_edge', id: e.id, attrs: { [flag]: on ? null : 'true' } }])}
+                      data-tip={tip}
+                      aria-label={tip}
+                      aria-pressed={on}
+                    >
+                      {text}
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+          )}
         </div>
         <Footer line={e.line} onReveal={props.onReveal} />
       </div>

@@ -1,0 +1,29 @@
+kind sequence
+title "Checkout with card payment"
+
+shopper: Shopper [shape: person]
+group shop "Shop backend" [color: blue] {
+  api: Checkout API
+  orders: Orders DB [shape: cylinder]
+}
+stripe: Stripe [icon: logos:stripe]
+queue: Events [shape: queue]
+
+shopper -> api: POST /checkout [activate]
+api -> api: validate cart
+api -> orders: insert order (pending)
+orders ..> api: order id
+loop "up to 3 tries on timeout" {
+  api -> stripe: create PaymentIntent
+  stripe ..> api: status
+}
+alt "payment succeeded" {
+  api -> orders: mark paid
+  api -> queue: OrderPaid [async]
+  api ..> shopper: 200 receipt
+} else "card declined" {
+  api -> orders: mark failed
+  api ..> shopper: 402 try another card
+}
+deactivate api
+note right of queue: email + fulfillment consume this

@@ -134,6 +134,28 @@ users.org_id -> organizations.id
 
 </details>
 
+**Sequence diagrams (`kind sequence`)** show who calls whom, in what order: participants side by side, messages
+top to bottom in line order, with `alt`/`loop`/`par` frames, notes, activation bars, boxes and numbering. Imports
+and exports Mermaid `sequenceDiagram`; in the editor, dragging a participant or a message reorders its line.
+Reference: [docs/kinds/sequence.md](docs/kinds/sequence.md).
+
+```
+kind sequence
+user: User [shape: person]
+api: API
+user -> api: POST /login [activate]
+alt "password ok" {
+  api ..> user: 200 + cookie [deactivate]
+} else "wrong password" {
+  api ..> user: 401 [deactivate]
+}
+```
+
+| | |
+|---|---|
+| ![Sign in with OAuth 2.0, a sequence diagram](docs/images/sequence-oauth.png) | ![Checkout with card payment, a sequence diagram](docs/images/sequence-checkout.png) |
+| **OAuth login** ([source](docs/images/sequence-oauth.dg)): a box, activations, a note, alt/else, numbering. | **Checkout** ([source](docs/images/sequence-checkout.dg)): a retry loop, alt/else, an async event. |
+
 ## Command line
 
 ```bash
@@ -239,6 +261,7 @@ Versions and terms: [packages/icons](packages/icons/README.md).
 | SQL DDL (`.sql`, migrations) | ✓ | | `CREATE TABLE` / `ALTER TABLE` (Postgres, MySQL, SQLite), a file or a folder of migrations in order: an ER diagram |
 | Mermaid erDiagram | ✓ | ✓ | Entities, attributes with PK/FK/UK and comments, cardinalities, identifying or not |
 | Mermaid flowchart (`.mmd`) | ✓ | ✓ | `flowchart` / `graph`: shapes, subgraphs, edge types |
+| Mermaid sequence diagram (`.mmd`) | ✓ | ✓ | `sequenceDiagram`: participants and actors, boxes, every arrow, activations, alt/opt/loop/par/critical/break, notes, autonumber |
 | Graphviz DOT (`.dot`, `.gv`) | ✓ | | Clusters, shapes, edge styles |
 | draw.io (`.drawio`) | ✓ | ✓ | Import keeps positions (also compressed files); export keeps groups as containers, embeds icons, and draws tables as draw.io ER tables |
 | Excalidraw (`.excalidraw`) | | ✓ | Icons as images, groups as rectangles (or frames), tables as grouped rows |
@@ -267,7 +290,7 @@ Server) is a good MCP server for one-shot cloud diagrams, built on the Python
 | Other inputs | Mermaid, Graphviz DOT, draw.io | – |
 | Outputs | SVG, PNG, draw.io, Mermaid, Excalidraw | PNG, draw.io |
 | Icons | The current official AWS (850+ incl. resources and group icons), Azure (600+), Google Cloud and Kubernetes icon sets, plus thousands of product/brand logos and generic icons | The `diagrams` package's 2000+ AWS, GCP, Azure, Kubernetes and on-prem icons |
-| Diagram kinds | Architecture, infrastructure, flowcharts, data flows, database schemas (ER) | Infrastructure, plus what the `diagrams` package can draw |
+| Diagram kinds | Architecture, infrastructure, flowcharts, data flows, database schemas (ER), sequence diagrams | Infrastructure, plus what the `diagrams` package can draw |
 | License | MIT | Apache-2.0 |
 
 Pick diagram-mcp-server when you need on-prem and SaaS icon sets Diagrammar doesn't have, in a picture you won't

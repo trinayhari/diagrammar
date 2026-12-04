@@ -550,3 +550,86 @@ describe('diagram kinds over MCP', () => {
     expect((await store.read('kinds/set')).source).toBe('kind graph\ntitle "T"\na -> b\n');
   });
 });
+
+describe('sequence diagrams over MCP', () => {
+  it('serves the sequence reference and its examples', async () => {
+    const r = await call('diagram_syntax', { kind: 'sequence' });
+    expect(r.isError).toBe(false);
+    expect(r.text).toContain('# Sequence diagrams (`kind sequence`)');
+    expect(r.text).toContain('- sequence: ');
+    expect(r.text).toContain('- sequence-checkout: ');
+    const all = await call('diagram_syntax');
+    expect(all.text).toContain('| sequence |');
+    const ex = await call('diagram_syntax', { example: 'sequence' });
+    expect(ex.text).toContain(EXAMPLES.sequence.source.trim());
+  });
+
+  it('creates one from kind + source, and reports participants and messages', async () => {
+    const r = await call('create_diagram', { name: 'seq/login', kind: 'sequence', source: 'user: User [shape: person]\napi: API\nuser -> api: POST /login [activate]\napi ..> user: 200 [deactivate]' });
+    expect(r.isError).toBe(false);
+    expect(r.text).toContain('2 participants, 2 messages');
+    expect(r.text).toContain('Kind: sequence');
+    expect(r.text).toContain('[0] user->api "POST /login" [activate]');
+    expectPng(r.images);
+    expect((await store.read('seq/login')).source).toMatch(/^kind sequence\n/);
+  });
+
+  it('edits the flow with ordered ops', async () => {
+    const r = await call('edit_diagram', {
+      name: 'seq/login',
+      operations: [
+        { op: 'add_node', id: 'db', label: 'Users DB', attrs: { shape: 'cylinder' } },
+        { op: 'add_edge', from: 'api', to: 'db', label: 'SELECT', after: 'user->api' },
+        { op: 'add_edge', from: 'db', to: 'api', label: 'row', arrow: '..>', after: 'api->db' },
+        { op: 'add_frame', frame: 'alt', label: 'password ok', around: ['api->user', 'api->user'] },
+        { op: 'add_edge', from: 'api', to: 'user', label: '401', arrow: '..>', in: 'alt1' },
+        { op: 'add_branch', frame: 'alt1', label: 'wrong password', before: 'api->user#2' },
+        { op: 'add_note', participants: ['api', 'db'], text: 'bcrypt compare', after: 'db->api' },
+        { op: 'reorder_node', id: 'db', before: 'api' },
+        { op: 'move_edge', id: 'db->api', after: 'api->db' },
+        { op: 'set', key: 'autonumber', value: 'on' },
+        { op: 'update_edge', id: 'api->db', attrs: { async: true } },
+      ],
+    });
+    expect(r.isError, r.text).toBe(false);
+    const src = (await store.read('seq/login')).source;
+    expect(src).toBe(
+      'kind sequence\nautonumber\nuser: User [shape: person]\ndb: Users DB [shape: cylinder]\napi: API\nuser -> api: POST /login [activate]\napi -> db: SELECT [async]\ndb ..> api: row\nnote over api, db: bcrypt compare\nalt "password ok" {\n  api ..> user: 200 [deactivate]\n} else "wrong password" {\n  api ..> user: 401\n}\n',
+    );
+    expect(parse(src).diagram.diagnostics).toEqual([]);
+    expect(r.text).toContain('alt1: alt "password ok" {');
+  });
+
+  it('explains a bad place with a hint, and saves nothing', async () => {
+    const before = (await store.read('seq/login')).source;
+    const r = await call('edit_diagram', { name: 'seq/login', operations: [{ op: 'move_edge', id: 'api->user', after: 'api->dbb' }] });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/No message, frame or note "api->dbb".*did you mean "api->db"/);
+    expect((await store.read('seq/login')).source).toBe(before);
+    const schema = await call('edit_diagram', { name: 'seq/login', operations: [{ op: 'add_frame', frame: 'loops' }] });
+    expect(schema.isError).toBe(true);
+  });
+
+  it('imports a Mermaid sequenceDiagram and exports it back', async () => {
+    const r = await call('import_diagram', { from: 'mermaid', name: 'seq/imported', source: 'sequenceDiagram\n  participant A as Alice\n  participant B as Bob\n  A->>+B: Hello\n  B-->>-A: Hi\n  loop every minute\n    A-)B: ping\n  end\n  Note over A,B: friends' });
+    expect(r.isError, r.text).toBe(false);
+    const src = (await store.read('seq/imported')).source;
+    expect(src).toMatch(/^kind sequence\n/);
+    expect(parse(src).diagram.diagnostics).toEqual([]);
+    for (const format of ['mermaid', 'drawio', 'excalidraw', 'svg'] as const) {
+      const e = await call('export_diagram', { name: 'seq/imported', path: `exports/seq.${format === 'mermaid' ? 'mmd' : format}`, format });
+      expect(e.isError, `${format}: ${e.text}`).toBe(false);
+    }
+    const mmd = await readFile(join(dir, 'exports/seq.mmd'), 'utf8');
+    expect(mmd).toMatch(/^sequenceDiagram/);
+    expect(mmd).toContain('loop every minute');
+  });
+
+  it('suggests kind sequence for a graph of numbered steps', async () => {
+    const r = await call('create_diagram', { name: 'seq/numbered', source: 'browser -> app: 1. GET /login\napp -> idp: 2. redirect\nidp -> app: 3. code\napp -> browser: 4. cookie' });
+    expect(r.isError).toBe(false);
+    expect(r.text).toMatch(/Hint: 4 of the edges are numbered steps.*kind sequence/);
+    const plain = await call('create_diagram', { name: 'seq/plain', source: 'a -> b: reads\nb -> c: writes' });
+    expect(plain.text).not.toContain('numbered steps');
+  });
+});

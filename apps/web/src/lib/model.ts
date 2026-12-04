@@ -102,6 +102,11 @@ export function hitKey(target: unknown): string | null {
     const table = el.getAttribute('data-fd-table');
     return table ? `node:${table}` : null;
   }
+  // A part of an edge (its label, a sequence message's number) selects the edge it belongs to.
+  if (kind === 'edge-label' || kind === 'badge') {
+    const edge = (target as HitElement).closest('[data-fd-kind="edge"]');
+    return edge ? `edge:${edge.getAttribute('data-fd-id')}` : null;
+  }
   if (!['node', 'edge', 'group'].includes(kind)) return null;
   return `${kind}:${el.getAttribute('data-fd-id')}`;
 }
@@ -138,13 +143,20 @@ export function summarizeChange(beforeSrc: string, afterSrc: string): string {
     const as = new Set(after);
     const added = after.filter((x) => !bs.has(x)).length;
     const removed = before.filter((x) => !as.has(x)).length;
-    const plural = (n: number) => `${n} ${what}${n === 1 ? '' : 's'}`;
+    const plural = (n: number) => `${n} ${what}${n === 1 ? '' : what.endsWith('x') ? 'es' : 's'}`;
     if (added) parts.push(`added ${plural(added)}`);
     if (removed) parts.push(`removed ${plural(removed)}`);
   };
-  count('node', a.nodes.map((n) => n.id), b.nodes.map((n) => n.id));
-  count('edge', a.edges.map((e) => e.id), b.edges.map((e) => e.id));
-  count('group', a.groups.map((g) => g.id), b.groups.map((g) => g.id));
+  const seq = b.kind === 'sequence';
+  count(seq ? 'participant' : 'node', a.nodes.map((n) => n.id), b.nodes.map((n) => n.id));
+  count(seq ? 'message' : 'edge', a.edges.map((e) => e.id), b.edges.map((e) => e.id));
+  count(seq ? 'box' : 'group', a.groups.map((g) => g.id), b.groups.map((g) => g.id));
+  if (seq && a.kind === 'sequence' && !parts.length) {
+    // Order is what a sequence diagram's drags change.
+    if (JSON.stringify(a.sequence?.participants) !== JSON.stringify(b.sequence?.participants)) parts.push('reordered participants');
+    else if (JSON.stringify(a.edges.map((e) => [e.from, e.to, e.label])) !== JSON.stringify(b.edges.map((e) => [e.from, e.to, e.label])) && a.edges.length === b.edges.length)
+      parts.push('reordered messages');
+  }
   if (!parts.length) {
     const moved = Object.keys(b.positions).filter((id) => JSON.stringify(a.positions[id]) !== JSON.stringify(b.positions[id])).length;
     const changed = changedElements(a, b).length;

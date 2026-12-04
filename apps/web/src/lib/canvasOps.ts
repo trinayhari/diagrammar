@@ -2,7 +2,7 @@
  * Canvas gestures → core edit operations. Every canvas action goes through these pure functions, so the
  * source stays the single source of truth and the code pane updates with minimal, format-preserving edits.
  */
-import { applyEdits, isValidId, setNodePositions, type Attrs, type AttrPatch, type Diagram, type EditOp, type Point } from '@diagrammar/core';
+import { applyEdits, isValidId, layoutBounds, setNodePositions, type Attrs, type AttrPatch, type Box, type Diagram, type EditOp, type Layout, type Point } from '@diagrammar/core';
 import { parseCached } from './engine';
 import { parseRefKey, type Selection } from './model';
 import { slugify } from './util';
@@ -244,6 +244,8 @@ export function duplicateOps(d: Diagram, sel: Selection, boxes: Record<string, {
 
 /** Apply ops, returning the new source (or the error, with its hint, for a toast). */
 export function tryApply(source: string, ops: EditOp[]): { source: string } | { error: string; hint?: string } {
+  // Sequence diagrams are laid out by their line order: nothing is pinned, so canvas gestures' `move`s are dropped.
+  if (ops.some((o) => o.op === 'move') && parseCached(source).diagram.kind === 'sequence') ops = ops.filter((o) => o.op !== 'move');
   if (!ops.length) return { source };
   try {
     return { source: applyEdits(source, ops).source };
@@ -422,4 +424,183 @@ export function reparentOps(d: Diagram, roots: Array<{ kind: string; id: string 
     if (pinned.length) ops.push({ op: 'unpin', ids: pinned });
   }
   return ops;
+}
+
+// ---------------------------------------------------------------------------
+// Sequence diagrams: participants and messages are ordered, not placed. Dragging a participant (or a box)
+// sideways reorders the declarations; dragging a message up or down moves its line.
+// ---------------------------------------------------------------------------
+
+const center = (b: Box) => b.x + b.w / 2;
+
+/** The participant (or box) a drag of `ref` reorders, and the participants beside which a drop at `x` goes. */
+interface Slot {
+  id: string;
+  /** Where it is, left to right. */
+  x: number;
+  /** For the insertion guide: the left and right edges of what's there. */
+  box: Box;
+}
+
+function topUnits(d: Diagram, layout: Layout): Slot[] {
+  const order = d.sequence?.participants ?? d.nodes.map((n) => n.id);
+  const out: Slot[] = [];
+  const seen = new Set<string>();
+  for (const id of order) {
+    const parent = d.nodes.find((n) => n.id === id)?.parent ?? null;
+    const unit = parent ?? id;
+    if (seen.has(unit)) continue;
+    seen.add(unit);
+    const box = parent ? layout.groups[parent] : layout.nodes[id];
+    if (box) out.push({ id: unit, x: center(box), box });
+  }
+  return out;
+}
+
+/**
+ * Where dropping `ref` (a participant or a box) at x puts it: the ops (reorder_node, after update_node when it
+ * changes box) and the x of the insertion guide, or null when it would stay where it is. A participant dropped
+ * within a box's width joins (or stays in) that box; outside every box it goes between the top-level participants
+ * and boxes.
+ */
+export function sequenceReorder(d: Diagram, layout: Layout, ref: { kind: string; id: string }, x: number): { ops: EditOp[]; guide: number } | null {
+  if (ref.kind !== 'node' && ref.kind !== 'group') return null;
+  const node = ref.kind === 'node' ? d.nodes.find((n) => n.id === ref.id) : undefined;
+  if (ref.kind === 'node' && !node) return null;
+  const box = ref.kind === 'node' ? Object.entries(layout.groups).find(([gid, b]) => x >= b.x && x <= b.x + b.w && !d.groups.find((g) => g.id === gid)?.parent)?.[0] : undefined;
+  let slots: Slot[];
+  if (box) {
+    slots = d.nodes.filter((n) => n.parent === box && layout.nodes[n.id]).map((n) => ({ id: n.id, x: center(layout.nodes[n.id]), box: layout.nodes[n.id] }));
+    const order = d.sequence?.participants ?? [];
+    slots.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  } else slots = topUnits(d, layout);
+  const others = slots.filter((s) => s.id !== ref.id);
+  const i = others.findIndex((s) => s.x > x);
+  const guide = !others.length ? x : i >= 0 ? others[i].box.x - 10 : others[others.length - 1].box.x + others[others.length - 1].box.w + 10;
+  // Still beside the same neighbours, at the same level (in the same box, or outside boxes): nothing to do.
+  const idx = slots.findIndex((s) => s.id === ref.id);
+  if (idx >= 0 && (i >= 0 ? others[i].id === slots[idx + 1]?.id : idx === slots.length - 1)) return null;
+  const ops: EditOp[] = [];
+  // Into or out of a box: change the box first (reorder_node never does).
+  if (node && (node.parent ?? null) !== (box ?? null)) ops.push({ op: 'update_node', id: node.id, group: box ?? null });
+  if (others.length) ops.push(i >= 0 ? { op: 'reorder_node', id: ref.id, before: others[i].id } : { op: 'reorder_node', id: ref.id, after: others[others.length - 1].id });
+  return ops.length ? { ops, guide } : null;
+}
+
+/** A place a moved message can go, in flow order: where it lands (`place`), its row (`y`), and its index after. */
+interface Slot2 {
+  place: { before?: string; after?: string; in?: string; section?: number; index?: number };
+  y: number;
+  at: number;
+}
+
+/**
+ * Every place message `id` could move to, top to bottom: before each other message, note and frame, at the end of
+ * each frame section, and at the very end. `self` is the slot where it already is.
+ */
+function messageSlots(d: Diagram, layout: Layout | undefined, id: string): { slots: Slot2[]; self: number } | null {
+  const steps = d.sequence?.steps ?? [];
+  if (!steps.some((s) => s.type === 'message' && s.edge === id)) return null;
+  const x = layout?.extras;
+  const frameBox = (f: string) => x?.frames?.find((fr) => fr.id === f);
+  const slots: Slot2[] = [];
+  let at = 0;
+  let self = -1;
+  for (const st of steps) {
+    if (st.type === 'message') {
+      if (st.edge === id) {
+        self = slots.length;
+        continue;
+      }
+      const r = layout?.edges[st.edge];
+      slots.push({ place: { before: st.edge }, y: r ? (r.label ? r.label.y : r.points[0].y - 10) - 4 : 0, at });
+      at++;
+    } else if (st.type === 'note') {
+      const n = x?.notes?.find((nn) => nn.id === st.note);
+      slots.push({ place: { before: st.note }, y: n ? n.box.y - 2 : 0, at });
+    } else if (st.type === 'frame') {
+      const f = frameBox(st.frame);
+      slots.push({ place: { before: st.frame }, y: f ? f.box.y - 2 : 0, at });
+    } else if (st.type === 'branch') {
+      const f = frameBox(st.frame);
+      slots.push({ place: { in: st.frame, section: st.index - 1 }, y: f?.dividers[st.index - 1] ? f.dividers[st.index - 1].y - 2 : 0, at });
+    } else if (st.type === 'end') {
+      const f = frameBox(st.frame);
+      slots.push({ place: { in: st.frame }, y: f ? f.box.y + f.box.h - 4 : 0, at });
+    }
+  }
+  slots.push({ place: { index: at }, y: Infinity, at });
+  return { slots, self };
+}
+
+/** Where dropping message `id` at y puts it (the first place below y), or null if it stays where it is. */
+export function sequenceMove(d: Diagram, layout: Layout, id: string, y: number): { op: EditOp; guide: number } | null {
+  const ms = messageSlots(d, layout, id);
+  if (!ms) return null;
+  const i = ms.slots.findIndex((s) => s.y > y);
+  if (i < 0 || i === ms.self) return null;
+  const s = ms.slots[i];
+  const b = layoutBounds(layout);
+  return { op: { op: 'move_edge', id, ...s.place }, guide: Number.isFinite(s.y) ? s.y : b.y + b.h - 8 };
+}
+
+/** Arrow keys on a sequence diagram's selection: left/right move a participant or box, up/down a message. */
+export function sequenceStepOps(d: Diagram, sel: Selection, dx: number, dy: number): EditOp[] {
+  if (sel.length !== 1) return [];
+  const r = parseRefKey(sel[0]);
+  const order = d.sequence?.participants ?? [];
+  if (r.kind === 'edge' && dy) {
+    // One place up or down: past the next message, note, frame edge or section divider.
+    const ms = messageSlots(d, undefined, r.id);
+    if (!ms) return [];
+    const j = dy < 0 ? ms.self - 1 : ms.self + 1;
+    if (j < 0 || j >= ms.slots.length) return [];
+    return [{ op: 'move_edge', id: r.id, ...ms.slots[j].place }];
+  }
+  if ((r.kind === 'node' || r.kind === 'group') && dx) {
+    const parentOf = (id: string) => d.nodes.find((n) => n.id === id)?.parent ?? null;
+    const box = r.kind === 'node' ? parentOf(r.id) : null;
+    const step = (units: string[], id: string) => {
+      const i = units.indexOf(id);
+      const j = i + Math.sign(dx);
+      return i < 0 || j < 0 || j >= units.length ? undefined : units[j];
+    };
+    // Inside a box, a participant steps past its neighbours in the box, then out of it (beside the box). Outside
+    // boxes, participants and boxes step past each other whole: a box is one step, never entered by the keys.
+    if (box) {
+      const inBox = step(order.filter((id) => parentOf(id) === box), r.id);
+      if (inBox) return [dx < 0 ? { op: 'reorder_node', id: r.id, before: inBox } : { op: 'reorder_node', id: r.id, after: inBox }];
+      return [{ op: 'update_node', id: r.id, group: null }, dx < 0 ? { op: 'reorder_node', id: r.id, before: box } : { op: 'reorder_node', id: r.id, after: box }];
+    }
+    const target = step([...new Set(order.map((id) => parentOf(id) ?? id))], r.id);
+    if (!target) return [];
+    // Next to a box: step into it, at its near end (another step moves it on inside, or out again).
+    if (r.kind === 'node' && d.groups.some((g) => g.id === target)) {
+      const members = order.filter((id) => parentOf(id) === target);
+      const edge = dx < 0 ? members[members.length - 1] : members[0];
+      if (edge) return [{ op: 'update_node', id: r.id, group: target }, dx < 0 ? { op: 'reorder_node', id: r.id, after: edge } : { op: 'reorder_node', id: r.id, before: edge }];
+    }
+    return [dx < 0 ? { op: 'reorder_node', id: r.id, before: target } : { op: 'reorder_node', id: r.id, after: target }];
+  }
+  return [];
+}
+
+/**
+ * The id a message has after `op` moves it (move_edge, as the canvas and the arrow keys write it): ids of repeated
+ * pairs (`a->b#2`) follow line order, so moving one past another of its pair changes both. Undefined for other ops.
+ */
+export function movedMessageId(d: Diagram, op: EditOp): string | undefined {
+  if (op.op !== 'move_edge') return undefined;
+  const ms = messageSlots(d, undefined, op.id);
+  if (!ms) return undefined;
+  const same = (p: Slot2['place']) => p.before === op.before && p.after === op.after && p.in === op.in && (p.section ?? undefined) === (op.section ?? undefined) && (op.index === undefined || p.index !== undefined);
+  const slot = ms.slots.find((s) => same(s.place)) ?? (op.index !== undefined ? { at: op.index } : undefined);
+  if (!slot) return undefined;
+  const msgs = (d.sequence?.steps ?? []).flatMap((s) => (s.type === 'message' ? [s.edge] : []));
+  const rest = msgs.filter((m) => m !== op.id);
+  const at = Math.min(slot.at, rest.length);
+  const order = [...rest.slice(0, at), op.id, ...rest.slice(at)];
+  const pair = (m: string) => m.replace(/#\d+$/, '');
+  const n = order.slice(0, at + 1).filter((m) => pair(m) === pair(op.id)).length;
+  return n === 1 ? pair(op.id) : `${pair(op.id)}#${n}`;
 }

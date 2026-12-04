@@ -15,9 +15,21 @@ import type { Attrs, Diagnostic, DiagramEdge, DiagramNode, Point, TableRow } fro
 import { isRowRefName, printRow } from './table.js';
 import { closest } from './suggest.js';
 import { DIAGRAM_KINDS, isDiagramKind } from './diagramKinds.js';
+import { SEQ_EDGE_FLAGS } from './sequence/model.js';
+import {
+  applySequenceEdit,
+  hasPlace,
+  isSequenceOp,
+  placeLine,
+  removeParticipantLines,
+  renameParticipantEdits,
+  SEQUENCE_OPS,
+  type Place,
+  type SequenceEditOp,
+} from './sequence/edits.js';
 
 /** ` — did you mean "x"?` for a misspelled id, or ''. */
-function meant(id: string, known: string[]): string {
+export function meant(id: string, known: string[]): string {
   const c = closest(id, known);
   return c ? ` — did you mean "${c}"?` : '';
 }
@@ -32,7 +44,7 @@ export function isValidId(id: string) {
   return ID_RE.test(id) && !['group', 'layout', 'kind', 'title', 'direction', 'theme', 'spacing'].includes(id);
 }
 
-function quote(s: string) {
+export function quote(s: string) {
   return '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n') + '"';
 }
 
@@ -50,7 +62,8 @@ export function printLabel(label: string): string {
 export function printAttrs(attrs: Attrs): string {
   const entries = Object.entries(attrs).filter(([, v]) => v !== undefined && v !== '');
   if (!entries.length) return '';
-  return '[' + entries.map(([k, v]) => `${k}: ${/[,\]"\n]|^\s|\s$/.test(v) || TRAILING_COMMENT.test(v) ? quote(v) : v}`).join(', ') + ']';
+  // Sequence message flags print alone: [activate], not [activate: true].
+  return '[' + entries.map(([k, v]) => (v === 'true' && (SEQ_EDGE_FLAGS as readonly string[]).includes(k) ? k : `${k}: ${/[,\]"\n]|^\s|\s$/.test(v) || TRAILING_COMMENT.test(v) ? quote(v) : v}`)).join(', ') + ']';
 }
 
 export function printNode(id: string, label: string | undefined, attrs: Attrs): string {
@@ -90,7 +103,7 @@ function printGroupOpen(id: string, label: string | undefined, attrs: Attrs) {
 }
 
 /** The trailing comment of a source line ("  # note", with the space before it), or ''. */
-function trailingComment(line: string): string {
+export function trailingComment(line: string): string {
   const indent = /^[ \t]*/.exec(line)![0];
   const code = stripTrailingComment(line.slice(indent.length)).replace(/[ \t]+$/, '');
   return line.slice(indent.length + code.length).replace(/[ \t]+$/, '');
@@ -107,18 +120,19 @@ export type EditOp =
   | { op: 'update_node'; id: string; label?: string; attrs?: AttrPatch; group?: string | null }
   | { op: 'remove_node'; id: string }
   | { op: 'rename_node'; id: string; newId: string }
-  | { op: 'add_edge'; from: string; to: string; label?: string; arrow?: ArrowOp; attrs?: Attrs }
+  | ({ op: 'add_edge'; from: string; to: string; label?: string; arrow?: ArrowOp; attrs?: Attrs } & Place)
   | { op: 'update_edge'; id: string; label?: string | null; arrow?: ArrowOp; attrs?: AttrPatch }
   | { op: 'remove_edge'; id: string }
   | { op: 'add_group'; id: string; label?: string; parent?: string | null; attrs?: Attrs; members?: string[] }
   | { op: 'update_group'; id: string; label?: string; attrs?: AttrPatch; parent?: string | null }
   | { op: 'remove_group'; id: string; keepMembers?: boolean }
-  | { op: 'set'; key: 'kind' | 'title' | 'direction' | 'theme' | 'spacing'; value: string | null }
+  | { op: 'set'; key: 'kind' | 'title' | 'direction' | 'theme' | 'spacing' | 'autonumber' | 'mirror'; value: string | null }
   | ({ op: 'add_row'; table: string; name: string; after?: string } & RowFields)
   | ({ op: 'update_row'; table: string; name: string; newName?: string } & RowPatch)
   | { op: 'remove_row'; table: string; name: string }
   | { op: 'move'; id: string; x: number; y: number }
-  | { op: 'unpin'; ids?: string[] };
+  | { op: 'unpin'; ids?: string[] }
+  | SequenceEditOp;
 
 /** A table row's fields in add_row: its type, key flags and note. */
 export interface RowFields {
@@ -168,7 +182,7 @@ export function applyEdits(source: string, ops: EditOp[]): EditResult {
   return { source: src, diagnostics: parse(src).diagram.diagnostics };
 }
 
-class Doc {
+export class Doc {
   lines: string[];
   res: ParseResult;
   constructor(source: string) {
@@ -239,9 +253,9 @@ class Doc {
   edgeInsertLine(): number {
     let after = 0;
     for (const s of this.statements) {
-      if (s.kind === 'edge' || s.kind === 'directive') after = s.line;
+      if (s.kind === 'edge' || s.kind === 'directive' || s.kind === 'note' || s.kind === 'activation') after = s.line;
       else if (s.kind === 'node') after = stmtEnd(s);
-      else if (s.kind === 'group') after = s.endLine;
+      else if (s.kind === 'group' || s.kind === 'frame') after = s.endLine;
     }
     if (after) return after + 1;
     const layout = this.layoutStmt();
@@ -254,7 +268,7 @@ class Doc {
   }
 }
 
-interface EdgeOccurrence {
+export interface EdgeOccurrence {
   id: string;
   stmt: EdgeStmt;
   seg: number;
@@ -276,7 +290,7 @@ function occurrences(doc: Doc): EdgeOccurrence[] {
   });
 }
 
-function edgeOccurrences(statements: Statement[]): EdgeOccurrence[] {
+export function edgeOccurrences(statements: Statement[]): EdgeOccurrence[] {
   const out: EdgeOccurrence[] = [];
   const count = new Map<string, number>();
   for (const s of walk(statements)) {
@@ -297,7 +311,7 @@ function edgeOccurrences(statements: Statement[]): EdgeOccurrence[] {
 }
 
 /** Rewrite an edge statement as one line per pair, keeping pairs for which `keep` is true, and transforming them with `map`. */
-function rewriteEdgeStmt(
+export function rewriteEdgeStmt(
   doc: Doc,
   stmt: EdgeStmt,
   keep: (o: EdgeOccurrence) => boolean,
@@ -318,7 +332,7 @@ function rewriteEdgeStmt(
   doc.splice(stmt.line, stmt.line, linesOut);
 }
 
-function patchAttrs(attrs: Attrs, patch: AttrPatch | undefined): Attrs {
+export function patchAttrs(attrs: Attrs, patch: AttrPatch | undefined): Attrs {
   const out = { ...attrs };
   if (!patch) return out;
   for (const [k, v] of Object.entries(patch)) {
@@ -330,14 +344,14 @@ function patchAttrs(attrs: Attrs, patch: AttrPatch | undefined): Attrs {
 }
 
 /** Like meant() for edge ids, also catching "a -> b" written with spaces and edges given the other way round. */
-function meantEdge(id: string, known: string[]): string {
+export function meantEdge(id: string, known: string[]): string {
   const bare = id.replace(/\s+/g, '');
   const [from, to] = bare.split('->');
   for (const c of [bare, to !== undefined ? `${to}->${from}` : '']) if (c && c !== id && known.includes(c)) return ` — did you mean "${c}"?`;
   return meant(bare, known);
 }
 
-function requireNode(doc: Doc, id: string) {
+export function requireNode(doc: Doc, id: string) {
   if (!doc.hasNode(id)) {
     const known = doc.res.diagram.nodes.map((n) => n.id);
     throw new EditError(`No node "${id}"${meant(id, known)}`, known.length ? `Known nodes: ${known.slice(0, 40).join(', ')}` : 'The diagram has no nodes yet.');
@@ -350,6 +364,9 @@ function requireGroup(doc: Doc, id: string) {
     throw new EditError(`No group "${id}"${meant(id, known)}`, known.length ? `Known groups: ${known.join(', ')}` : 'The diagram has no groups yet.');
   }
 }
+
+/** Words a sequence diagram's line can start with: a participant can't have one of these as its id. */
+const SEQUENCE_RESERVED = ['alt', 'opt', 'loop', 'par', 'break', 'critical', 'autonumber', 'mirror'];
 
 /** What an edge end can be: an id, or `table.row`. */
 const EDGE_END = /^[A-Za-z_][A-Za-z0-9_]*(?:[-.][A-Za-z0-9_]+)*$/;
@@ -369,15 +386,37 @@ function requireFreeId(doc: Doc, id: string) {
     if (t?.rows?.some((r) => r.name === id.slice(i + 1)))
       throw new EditError(`"${id}" already names row "${id.slice(i + 1)}" of table "${t.id}"`, 'Pick an id that isn\'t table.column of an existing table.');
   }
+  if (doc.res.diagram.kind === 'sequence' && SEQUENCE_RESERVED.includes(id))
+    throw new EditError(`"${id}" is a sequence diagram keyword, not a usable id`, `Pick another id, e.g. ${id}_svc, and keep "${id}" as the label.`);
+  if (doc.res.diagram.sequence?.frames.some((f) => f.id === id))
+    throw new EditError(`Id "${id}" is already used by a frame`, 'Pick another id; frames, participants and boxes share ids.');
 }
 
 /** Ensure a node has an explicit declaration line; returns it. */
-function ensureDeclared(doc: Doc, id: string): NodeStmt {
+export function ensureDeclared(doc: Doc, id: string): NodeStmt {
   let st = doc.nodeStmt(id);
   if (st) return st;
   const node = doc.res.diagram.nodes.find((n) => n.id === id)!;
+  // In a sequence diagram, order is meaning: declare every participant that is only mentioned so far, in their
+  // current order, so declaring one doesn't move it ahead of the others.
+  if (doc.res.diagram.kind === 'sequence' && !node.parent) {
+    const order = doc.res.diagram.sequence?.participants ?? [];
+    const implicit = order.filter((p) => {
+      const n = doc.res.diagram.nodes.find((x) => x.id === p);
+      return n && !n.explicit && !n.parent;
+    });
+    const lines = implicit.map((p) => (SEQUENCE_RESERVED.includes(p) ? `${p}: ${p}` : p));
+    if (lines.length) {
+      doc.insertAt(doc.declInsertLine(null), lines);
+      doc.reparse();
+      st = doc.nodeStmt(id);
+      if (st) return st;
+    }
+  }
   const line = doc.declInsertLine(node.parent);
-  doc.insertAt(line, [doc.indentFor(node.parent) + id]);
+  // A bare `loop` line would open a frame in a sequence diagram: give such ids their label.
+  const bare = doc.res.diagram.kind === 'sequence' && SEQUENCE_RESERVED.includes(id) ? `${id}: ${id}` : id;
+  doc.insertAt(line, [doc.indentFor(node.parent) + bare]);
   doc.reparse();
   st = doc.nodeStmt(id)!;
   return st;
@@ -391,6 +430,8 @@ function isInside(doc: Doc, groupId: string, ancestor: string): boolean {
   }
   return false;
 }
+
+const BASE_OPS = ['add_node', 'update_node', 'remove_node', 'rename_node', 'add_edge', 'update_edge', 'remove_edge', 'add_group', 'update_group', 'remove_group', 'add_row', 'update_row', 'remove_row', 'set', 'move', 'unpin'];
 
 export function applyEdit(source: string, op: EditOp): string {
   const doc = new Doc(source);
@@ -450,13 +491,14 @@ export function applyEdit(source: string, op: EditOp): string {
             if (e.id === op.id) edits.push(() => doc.splice(e.line, e.line, [doc.lines[e.line - 1].replace(op.id, op.newId)]));
         }
       }
-      // If the node was implicit, its visible label was its id; keep it.
+      edits.push(...renameParticipantEdits(doc, op.id, op.newId));
+      // apply bottom-up so line numbers stay valid (each replaces one line with one)
+      edits.reverse().forEach((f) => f());
+      // If the node was implicit, its visible label was its id; keep it. Inserted last, so the lines above stay put.
       if (!doc.nodeStmt(op.id)) {
         const node = doc.res.diagram.nodes.find((n) => n.id === op.id)!;
-        edits.push(() => doc.insertAt(doc.declInsertLine(node.parent), [doc.indentFor(node.parent) + printNode(op.newId, op.id, {})]));
+        doc.insertAt(doc.declInsertLine(node.parent), [doc.indentFor(node.parent) + printNode(op.newId, op.id, {})]);
       }
-      // apply bottom-up so line numbers stay valid
-      edits.reverse().forEach((f) => f());
       break;
     }
     case 'add_edge': {
@@ -472,7 +514,12 @@ export function applyEdit(source: string, op: EditOp): string {
           throw new EditError(`No node or group "${id}"${meant(id, known)}`, `Add it first with add_node, or check the id. Known: ${known.slice(0, 40).join(', ')}`);
         }
       const arrow = op.arrow ?? '->';
-      doc.insertAt(doc.edgeInsertLine(), [printEdge([[op.from], [op.to]], [arrow], op.label, op.attrs ?? {})]);
+      const text = printEdge([[op.from], [op.to]], [arrow], op.label, op.attrs ?? {});
+      // A place (after/before/index/in) puts a sequence diagram's message where it belongs in the flow.
+      if (hasPlace(op)) {
+        const at = placeLine(doc, op);
+        doc.insertAt(at.line, [at.indent + text]);
+      } else doc.insertAt(doc.edgeInsertLine(), [text]);
       break;
     }
     case 'update_edge':
@@ -582,11 +629,18 @@ export function applyEdit(source: string, op: EditOp): string {
         if (existing) doc.splice(existing.line, existing.line, []);
         break;
       }
+      if (op.key === 'direction' && doc.res.diagram.kind === 'sequence')
+        throw new EditError("A sequence diagram's direction is fixed", 'Participants go left to right and time runs down; there is nothing to set.');
       if (op.key === 'direction' && !['right', 'down', 'left', 'up'].includes(value))
         throw new EditError(`Unknown direction "${value}"${meant(value, ['right', 'down', 'left', 'up'])}`, 'Use one of: right, down, left, up.');
       if (op.key === 'kind' && !isDiagramKind(value))
         throw new EditError(`Unknown diagram kind "${value}"${meant(value, DIAGRAM_KINDS)}`, `Use one of: ${DIAGRAM_KINDS.join(', ')}.`);
-      const text = `${op.key} ${op.key === 'title' ? quote(value) : value}`;
+      if (op.key === 'autonumber' || op.key === 'mirror') {
+        if (doc.res.diagram.kind !== 'sequence') throw new EditError(`${op.key} applies to sequence diagrams`, 'Set the kind first: {"op": "set", "key": "kind", "value": "sequence"}.');
+        if (op.key === 'autonumber' && !/^(on|off|\d+)$/.test(value)) throw new EditError(`Invalid autonumber "${value}"`, 'Use "on" (from 1), a start number such as "10", or null to turn numbering off.');
+        if (op.key === 'mirror' && !/^(on|off|auto)$/.test(value)) throw new EditError(`Invalid mirror "${value}"`, 'Use "on", "off" or "auto".');
+      }
+      const text = op.key === 'autonumber' && value === 'on' ? 'autonumber' : `${op.key} ${op.key === 'title' ? quote(value) : value}`;
       if (existing) doc.splice(existing.line, existing.line, [text + trailingComment(doc.lines[existing.line - 1])]);
       else {
         // directives go at the top: after the other directives, or after leading comments
@@ -603,6 +657,8 @@ export function applyEdit(source: string, op: EditOp): string {
       break;
     }
     case 'move': {
+      if (doc.res.diagram.kind === 'sequence')
+        throw new EditError("A sequence diagram's participants aren't placed by position", 'Reorder them with {"op": "reorder_node", "id": "…", "before": "…"}; move a message with move_edge.');
       requireNode(doc, op.id);
       setPositions(doc, { [op.id]: { x: op.x, y: op.y } });
       break;
@@ -629,14 +685,21 @@ export function applyEdit(source: string, op: EditOp): string {
       editRow(doc, op);
       break;
     default: {
+      if (isSequenceOp(op)) {
+        applySequenceEdit(doc, op);
+        break;
+      }
       const o = op as { op: string };
-      throw new EditError(`Unknown operation "${o.op}"`, 'Operations: add_node, update_node, remove_node, rename_node, add_edge, update_edge, remove_edge, add_group, update_group, remove_group, add_row, update_row, remove_row, set, move, unpin.');
+      throw new EditError(
+        `Unknown operation "${o.op}"${meant(o.op, [...BASE_OPS, ...SEQUENCE_OPS])}`,
+        `Operations: ${BASE_OPS.join(', ')}; in sequence diagrams also ${SEQUENCE_OPS.join(', ')}.`,
+      );
     }
   }
   return trimTrailingBlank(doc.text());
 }
 
-function dedent(line: string, indent: string) {
+export function dedent(line: string, indent: string) {
   return line.startsWith(indent) ? line.slice(indent.length) : line.replace(/^[ \t]+/, '');
 }
 
@@ -654,7 +717,7 @@ function keepEndpoints(doc: Doc, occs: EdgeOccurrence[], except: Set<string>): E
   return occurrences(doc).filter((o) => wanted.has(o.id));
 }
 
-function removeEdgeOccurrences(doc: Doc, occs: EdgeOccurrence[], except: Set<string> = new Set()) {
+export function removeEdgeOccurrences(doc: Doc, occs: EdgeOccurrence[], except: Set<string> = new Set()) {
   occs = keepEndpoints(doc, occs, except);
   const byStmt = new Map<EdgeStmt, Set<string>>();
   for (const o of occs) {
@@ -673,6 +736,8 @@ function removeEdgeOccurrences(doc: Doc, occs: EdgeOccurrence[], except: Set<str
 function removeNodes(doc: Doc, ids: Set<string>) {
   const occs = occurrences(doc).filter((o) => ids.has(o.fromNode) || ids.has(o.toNode));
   removeEdgeOccurrences(doc, occs, ids);
+  doc.reparse();
+  removeParticipantLines(doc, ids);
   doc.reparse();
   const lines: number[] = [];
   for (const s of walk(doc.statements)) if (s.kind === 'node' && ids.has(s.id)) for (let l = s.line; l <= stmtEnd(s); l++) lines.push(l);
