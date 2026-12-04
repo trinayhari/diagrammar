@@ -1,11 +1,12 @@
 /**
  * draw.io / diagrams.net interop: export a laid-out diagram as an `.drawio` file (mxGraph XML) and
- * import `.drawio` files (plain or compressed) back into Diagrammar source, keeping the positions.
+ * import `.drawio` files (plain or compressed) back into Diagrammar source, keeping the positions. A layout with extras
+ * (a sequence diagram) exports its lifelines, bars, frames, notes and badges too, and its messages as free edges.
  */
 import { parse } from '../parser.js';
 import { applyEdit, isValidId } from '../edits.js';
 import { layoutBounds, nodeGeometry } from '../layout.js';
-import { SHAPES, type TableRow, type ArrowHead, type Attrs, type Box, type Diagram, type DiagramNode, type Direction, type EdgeStyle, type IconResolver, type Layout, type Point, type Shape } from '../types.js';
+import { SHAPES, type TableRow, type ArrowHead, type Attrs, type Box, type Diagram, type DiagramNode, type Direction, type EdgeStyle, type IconResolver, type Layout, type LayoutExtras, type Point, type Shape } from '../types.js';
 import {
   SourceBuilder,
   base64DecodeBytes,
@@ -28,12 +29,13 @@ import {
   type ImportResult,
 } from './common.js';
 import { groupKindAttrs, iconForAwsGroup, iconForAwsShape, iconForK8sShape, iconForVendorImage } from './icons.js';
-import { tint } from '../colors.js';
-import { edgeColor } from '../style.js';
+import { paletteColor, tint } from '../colors.js';
+import { edgeColor, guideColor, lineColor, type Theme } from '../style.js';
+import { textWidth } from '../measure.js';
+import { BADGE_R, FRAME_LABEL_SIZE, FRAME_OP_SIZE, MSG_SIZE, NOTE_SIZE, messageLines } from '../sequence/layout.js';
 import { isGroupKind } from '../kinds.js';
 import { findAll, parseXml, type XmlElement } from './xml.js';
 import { TABLE_HEADER, TABLE_PAD_X, ROW_HEIGHT, isCrowsFoot, monoWidth, rowBadges, tableGeometry } from '../table.js';
-import { textWidth } from '../measure.js';
 
 export interface DrawioExportOptions {
   /** Resolve icons so icon nodes embed their SVG (`image=data:image/svg+xml,...`). Without it they become labelled boxes. */
@@ -180,16 +182,15 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
   /** Cells of table rows, by "table\u0000row": their id and box (absolute, as in the layout), for edges to attach to. */
   const rowCells = new Map<string, { id: string; box: Box }>();
   const taken = new Set([...diagram.nodes.map((n) => n.id), ...diagram.groups.map((g) => g.id)]);
-  for (const n of diagram.nodes) {
-    const box = layout.nodes[n.id];
-    if (!box) continue;
+  /** A node's cell at `box`, under the id `id` (the node's own, or a copy's: a sequence head drawn again at the foot). */
+  const nodeCell = (n: DiagramNode, box: Box, id: string) => {
     if (n.shape === 'table') {
       const parent = n.parent && layout.groups[n.parent] ? n.parent : null;
       const p = parentBox(parent);
       const a = abs(box);
-      cells.push(...drawioTable(n, { x: a.x - p.x, y: a.y - p.y, w: box.w, h: box.h }, parent ?? '1', theme, taken, (row, id, y, h) => rowCells.set(`${n.id}\u0000${row}`, { id, box: { x: box.x, y: box.y + y, w: box.w, h } })));
-      cellBox.set(n.id, { x: a.x, y: a.y, w: box.w, h: box.h });
-      continue;
+      cells.push(...drawioTable(n, { x: a.x - p.x, y: a.y - p.y, w: box.w, h: box.h }, parent ?? '1', theme, taken, (row, rid, y, h) => rowCells.set(`${n.id}\u0000${row}`, { id: rid, box: { x: box.x, y: box.y + y, w: box.w, h } })));
+      cellBox.set(id, { x: a.x, y: a.y, w: box.w, h: box.h });
+      return;
     }
     const c = nodeColors(n, theme);
     const parent = n.parent && layout.groups[n.parent] ? n.parent : null;
@@ -231,15 +232,33 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
     style.fdShape = n.shape; // exact round trip through draw.io (it keeps unknown style keys)
     if (n.width) style.fdWidth = n.width;
     if (n.height) style.fdHeight = n.height;
-    cellBox.set(n.id, geo);
+    cellBox.set(id, geo);
     const value = escapeXml(escapeHtml(n.label).replace(/\n/g, '<br>'));
     const geomXml = `<mxGeometry x="${fmt(geo.x - p.x)}" y="${fmt(geo.y - p.y)}" width="${fmt(geo.w)}" height="${fmt(geo.h)}" as="geometry"/>`;
     const st = styleString(style);
     if (n.note || n.link) {
       const extra = (n.note ? ` tooltip="${escapeXml(n.note)}"` : '') + (n.link ? ` link="${escapeXml(n.link)}"` : '');
-      cells.push(`<UserObject label="${value}"${extra} id="${escapeXml(n.id)}"><mxCell style="${st}" vertex="1" parent="${escapeXml(parent ?? '1')}">${geomXml}</mxCell></UserObject>`);
-    } else cells.push(`<mxCell id="${escapeXml(n.id)}" value="${value}" style="${st}" vertex="1" parent="${escapeXml(parent ?? '1')}">${geomXml}</mxCell>`);
+      cells.push(`<UserObject label="${value}"${extra} id="${escapeXml(id)}"><mxCell style="${st}" vertex="1" parent="${escapeXml(parent ?? '1')}">${geomXml}</mxCell></UserObject>`);
+    } else cells.push(`<mxCell id="${escapeXml(id)}" value="${value}" style="${st}" vertex="1" parent="${escapeXml(parent ?? '1')}">${geomXml}</mxCell>`);
+  };
+  const nodeCells = () => {
+    for (const n of diagram.nodes) {
+      const box = layout.nodes[n.id];
+      if (box) nodeCell(n, box, n.id);
+    }
+  };
+
+  // A sequence diagram (any layout with extras): its lifelines, bars, frames, messages, notes, then the heads.
+  if (layout.extras) {
+    cells.push(...sequenceCells(diagram, layout, bg, abs));
+    nodeCells();
+    for (const c of layout.extras.copies ?? []) {
+      const n = diagram.nodes.find((m) => m.id === c.owner);
+      if (n) nodeCell(n, c.box, c.id);
+    }
+    return mxfile(cells, b, titleH, opts.name ?? diagram.title ?? 'Page-1', bg.background);
   }
+  nodeCells();
 
   // Edges live in the innermost group containing both ends; their waypoints are relative to it.
   const chain = (id: string): string[] => {
@@ -320,10 +339,14 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
     );
   }
 
+  return mxfile(cells, b, titleH, opts.name ?? diagram.title ?? 'Page-1', bg.background);
+}
+
+/** The draw.io file around a page's cells. */
+function mxfile(cells: string[], b: Box, titleH: number, name: string, pageBackground: string): string {
   const pageW = Math.ceil(b.w + 40);
   const pageH = Math.ceil(b.h + 40 + titleH);
-  const name = opts.name ?? diagram.title ?? 'Page-1';
-  const background = bg.background !== '#ffffff' ? ` background="${bg.background}"` : '';
+  const background = pageBackground !== '#ffffff' ? ` background="${pageBackground}"` : '';
   return (
     `<mxfile host="Diagrammar" agent="Diagrammar" version="24.0.0" type="device">\n` +
     `  <diagram id="diagrammar" name="${escapeXml(name)}">\n` +
@@ -426,6 +449,186 @@ function drawioTable(n: DiagramNode, box: Box, parent: string, theme: string, ta
     if (typeW)
       cell('type', escapeHtml(g.type), keyW + nameW, box.w - keyW - nameW, { ...v, align: 'right', spacingRight: TABLE_PAD_X - 2, fontSize: TYPE_SIZE, fontFamily: 'monospace', fontColor: opaque(t.mutedText), fdType: 1 });
   });
+  return out;
+}
+
+/** The point halfway along a polyline, where draw.io puts an edge's label before its offset. */
+function halfway(pts: Point[]): Point {
+  const seg = pts.slice(1).map((q, i) => Math.hypot(q.x - pts[i].x, q.y - pts[i].y));
+  let half = seg.reduce((a, l) => a + l, 0) / 2;
+  for (let i = 0; i < seg.length; i++) {
+    if (half <= seg[i]) {
+      const k = seg[i] ? half / seg[i] : 0;
+      return { x: pts[i].x + (pts[i + 1].x - pts[i].x) * k, y: pts[i].y + (pts[i + 1].y - pts[i].y) * k };
+    }
+    half -= seg[i];
+  }
+  return pts[0];
+}
+
+/**
+ * The cells of a layout's extras (a sequence diagram), in the SVG renderer's order: lifelines, activation bars,
+ * frames, messages with their number badges, notes. Everything is absolute (parent 1). Messages are free edges
+ * along their route (source and target points, not attached to the participants, which would route them head to
+ * head), their text above the arrow where the layout's label box is. Frames are draw.io's UML fragment shape
+ * (umlFrame) with the operator in its tab. Extra cells get ids the language can't write (`api~life`).
+ */
+function sequenceCells(d: Diagram, layout: Layout, t: Theme, abs: (p: Point) => Point): string[] {
+  const x: LayoutExtras = layout.extras ?? {};
+  const out: string[] = [];
+  const flag = '\u0001';
+  const vertex = (id: string, value: string, style: Record<string, string | number | undefined>, box: Box) => {
+    const a = abs(box);
+    out.push(
+      `<mxCell id="${escapeXml(id)}" value="${value}" style="${styleString(style)}" vertex="1" parent="1"><mxGeometry x="${fmt(a.x)}" y="${fmt(a.y)}" width="${fmt(box.w)}" height="${fmt(box.h)}" as="geometry"/></mxCell>`,
+    );
+  };
+  const line = (id: string, value: string, style: Record<string, string | number | undefined>, pts: Point[], more = '') => {
+    const q = pts.map(abs);
+    const [s, e] = [q[0], q[q.length - 1]];
+    const bends = q.slice(1, -1);
+    const points = bends.length ? `<Array as="points">${bends.map((p) => `<mxPoint x="${fmt(p.x)}" y="${fmt(p.y)}"/>`).join('')}</Array>` : '';
+    out.push(
+      `<mxCell id="${escapeXml(id)}" value="${value}" style="${styleString(style)}" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="${fmt(s.x)}" y="${fmt(s.y)}" as="sourcePoint"/><mxPoint x="${fmt(e.x)}" y="${fmt(e.y)}" as="targetPoint"/>${points}${more}</mxGeometry></mxCell>`,
+    );
+  };
+  /** One line of free text, left-aligned at `at` (its left end, vertically centred). */
+  const text = (id: string, s: string, at: Point, size: number, color: string) =>
+    vertex(
+      id,
+      escapeXml(escapeHtml(s)),
+      { text: flag, html: 1, align: 'left', verticalAlign: 'middle', spacing: 0, fontSize: size, fontColor: opaque(color), strokeColor: 'none', fillColor: 'none' },
+      { x: at.x, y: at.y - 8, w: Math.ceil(textWidth(s, size) + 6), h: 16 },
+    );
+
+  const guide = guideColor(t);
+  for (const l of x.lines ?? []) {
+    if (l.points.length < 2) continue;
+    line(`${l.owner}~life`, '', { endArrow: 'none', html: 1, strokeColor: guide, strokeWidth: 1.25, dashed: l.dashed ? 1 : undefined, dashPattern: l.dashed ? '5 4' : undefined }, l.points);
+    if (l.end === 'cross') {
+      const e = l.points[l.points.length - 1];
+      vertex(`${l.owner}~destroy`, '', { shape: 'umlDestroy', html: 1, strokeColor: opaque(t.edge), strokeWidth: 2 }, { x: e.x - 7, y: e.y - 7, w: 14, h: 14 });
+    }
+  }
+
+  for (const b of x.bars ?? []) {
+    const pal = paletteColor(d.nodes.find((n) => n.id === b.owner)?.color, t.dark);
+    vertex(`${b.owner}~${b.id}`, '', { rounded: 0, html: 1, fillColor: opaque(pal?.fill ?? (t.dark ? '#2a2728' : t.groupFill)), strokeColor: opaque(pal?.stroke ?? t.edge), strokeWidth: 1 }, b.box);
+  }
+
+  for (const f of x.frames ?? []) {
+    const stroke = opaque(f.color ? lineColor(f.color, t.edge, t) : guide === '#000000' ? '#000000' : t.edge);
+    const tabFill = opaque(f.color ? (paletteColor(f.color, t.dark)?.fill ?? t.groupFill) : t.dark ? '#262324' : t.groupFill);
+    vertex(
+      `${f.id}~frame`,
+      escapeXml(escapeHtml(f.op)),
+      {
+        shape: 'umlFrame',
+        whiteSpace: 'wrap',
+        html: 1,
+        pointerEvents: 0,
+        width: r1(f.tab.w),
+        height: r1(f.tab.h),
+        fillColor: tabFill,
+        swimlaneFillColor: 'none',
+        strokeColor: stroke,
+        strokeWidth: 1.25,
+        fontSize: FRAME_OP_SIZE,
+        fontStyle: 1,
+        fontColor: opaque(t.text),
+      },
+      f.box,
+    );
+    if (f.label) text(`${f.id}~guard`, `[${f.label}]`, { x: f.tab.x + f.tab.w + 8, y: f.tab.y + f.tab.h / 2 }, FRAME_LABEL_SIZE, t.mutedText);
+    f.dividers.forEach((dv, i) => {
+      const y = dv.y;
+      line(`${f.id}~else${i + 1}`, '', { endArrow: 'none', html: 1, strokeColor: stroke, strokeWidth: 1.25, dashed: 1, dashPattern: '6 4' }, [
+        { x: f.box.x, y },
+        { x: f.box.x + f.box.w, y },
+      ]);
+      if (dv.label) text(`${f.id}~else${i + 1}~guard`, `[${dv.label}]`, { x: f.box.x + 10, y: y + 12 }, FRAME_LABEL_SIZE, t.mutedText);
+    });
+  }
+
+  const badges = new Map((x.badges ?? []).map((b) => [b.owner, b]));
+  for (const e of d.edges) {
+    const route = layout.edges[e.id];
+    if (!route || route.points.length < 2) continue;
+    const color = opaque(edgeColor(e, t));
+    const [endArrow, endFill] = DRAWIO_ARROW[e.arrowEnd];
+    const [startArrow, startFill] = DRAWIO_ARROW[e.arrowStart];
+    const self = route.points.length > 2;
+    const style: Record<string, string | number | undefined> = {
+      html: 1,
+      rounded: 0,
+      endArrow,
+      endFill,
+      startArrow,
+      startFill,
+      strokeColor: color,
+      strokeWidth: e.thickness,
+      endSize: e.thickness >= 2.5 ? 7 : 5,
+      startSize: e.thickness >= 2.5 ? 7 : 5,
+      fontSize: MSG_SIZE,
+      fontColor: opaque(t.text),
+      labelBackgroundColor: 'none',
+      // The label is placed by its offset: centred over the arrow, or starting beside a self message's loop.
+      align: self ? 'left' : 'center',
+      verticalAlign: 'middle',
+      spacing: 0,
+    };
+    if (e.style === 'dashed') {
+      style.dashed = 1;
+      style.dashPattern = '6 4';
+    }
+    if (e.style === 'dotted') {
+      style.dashed = 1;
+      style.dashPattern = '1 3';
+    }
+    let value = '';
+    let offset = '';
+    if (e.label) {
+      const lb = route.label;
+      const lines = lb ? messageLines(e.label, lb.w + 0.5) : [e.label];
+      value = escapeXml(lines.map((l) => escapeHtml(l)).join('<br>'));
+      if (lb) {
+        const at = { x: self ? lb.x : lb.x + lb.w / 2, y: lb.y + lb.h / 2 };
+        const mid = halfway(route.points);
+        offset = `<mxPoint x="${fmt(at.x - mid.x)}" y="${fmt(at.y - mid.y)}" as="offset"/>`;
+      }
+    }
+    line(e.id, value, style, route.points, offset);
+    const badge = badges.get(e.id);
+    if (badge)
+      vertex(
+        `${e.id}~number`,
+        escapeXml(escapeHtml(badge.text)),
+        { ellipse: flag, html: 1, aspect: 'fixed', whiteSpace: 'wrap', spacing: 0, fillColor: t.name === 'mono' ? '#000000' : color, strokeColor: 'none', fontColor: opaque(t.background), fontSize: badge.text.length > 2 ? 8 : 9.5, fontStyle: 1 },
+        { x: badge.at.x - BADGE_R, y: badge.at.y - BADGE_R, w: 2 * BADGE_R, h: 2 * BADGE_R },
+      );
+  }
+
+  for (const n of x.notes ?? []) {
+    const pal = paletteColor(n.color, t.dark);
+    vertex(
+      `${n.id}~note`,
+      escapeXml(n.lines.map((l) => escapeHtml(l)).join('<br>')),
+      {
+        shape: 'note',
+        size: r1(Math.min(8, n.box.h / 3)),
+        whiteSpace: 'wrap',
+        html: 1,
+        backgroundOutline: 1,
+        spacing: 2,
+        fillColor: opaque(pal?.fill ?? t.noteFill),
+        strokeColor: opaque(pal?.stroke ?? t.noteStroke),
+        fontColor: opaque(pal?.label ?? t.noteText),
+        fontSize: NOTE_SIZE,
+        strokeWidth: 1.25,
+      },
+      n.box,
+    );
+  }
   return out;
 }
 

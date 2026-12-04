@@ -1,11 +1,15 @@
 /**
  * Excalidraw export: a laid-out diagram as an `.excalidraw` scene (JSON) with shapes, labels bound
- * to their containers, arrows bound to the shapes they connect, and groups as rectangles (or frames).
+ * to their containers, arrows bound to the shapes they connect, and groups as rectangles (or frames). A layout with
+ * extras (a sequence diagram) also gets its lifelines, bars, frames, notes and badges, with free (unbound) arrows.
  */
 import { INLINE_ICON, INLINE_ICON_GAP, nodeGeometry, layoutBounds } from '../layout.js';
-import type { ArrowHead, Box, Diagram, DiagramNode, IconResolver, Layout, Point } from '../types.js';
+import type { ArrowHead, Box, Diagram, DiagramNode, IconResolver, Layout, LayoutExtras, Point } from '../types.js';
 import { textWidth } from '../measure.js';
 import { TABLE_HEADER, TABLE_PAD_X, monoWidth, tableGeometry } from '../table.js';
+import { paletteColor } from '../colors.js';
+import { edgeColor, guideColor, lineColor, type Theme } from '../style.js';
+import { BADGE_R, FRAME_LABEL_SIZE, FRAME_OP_SIZE, MSG_SIZE, NOTE_SIZE, messageLines } from '../sequence/layout.js';
 import { base64Encode, cssOr, groupColors, groupDepth, hash32, iconSvgDocument, nodeColors, opaque } from './common.js';
 
 export interface ExcalidrawExportOptions {
@@ -158,12 +162,14 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
 
   // Nodes
   const nodeEl = new Map<string, string>();
-  for (const n of diagram.nodes) {
-    const box = layout.nodes[n.id];
-    if (!box) continue;
+  /**
+   * Draw a node at `box`; `key` names its elements: the node's id, or a copy's (a sequence head drawn again at the
+   * foot of its lifeline). Returns the element arrows bind to.
+   */
+  const drawNode = (n: DiagramNode, box: Box, key: string): string => {
     const c = nodeColors(n, themeName);
     const p = abs(box);
-    const id = uid('node', n.id);
+    const id = uid('node', key);
     const geo = nodeGeometry(n);
     const label = geo.lines.join('\n');
     const frameId = frameFor(n.parent);
@@ -199,8 +205,7 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
         }
         if (r.noteLines.length) free(`rownote-${k}`, r.noteLines.join('\n'), p.x + TABLE_PAD_X, cy + 14, { size: 11, color: muted });
       });
-      nodeEl.set(n.id, id);
-      continue;
+      return id;
     }
     const iconData = n.icon && n.shape !== 'person' ? opts.icons?.(n.icon) : undefined;
     let fileId = '';
@@ -212,19 +217,17 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
     if (iconData && n.shape === 'icon') {
       const gid = 'g-' + id;
       base(id, 'image', { x: p.x + (box.w - 48) / 2, y: p.y, w: 48, h: 48 }, { fileId, status: 'saved', scale: [1, 1], crop: null, strokeColor: 'transparent', groupIds: [gid], frameId, link: n.link ?? null });
-      if (label) text(uid('label', n.id), label, { x: p.x + box.w / 2, y: p.y + 56 + (geo.lines.length * 20) / 2 }, { color: opaque(c.text) }).groupIds = [gid];
-      nodeEl.set(n.id, id);
-      continue;
+      if (label) text(uid('label', key), label, { x: p.x + box.w / 2, y: p.y + 56 + (geo.lines.length * 20) / 2 }, { color: opaque(c.text) }).groupIds = [gid];
+      return id;
     }
     if (n.shape === 'person') {
       // a head and shoulders, grouped with the label below; arrows bind to the body
       const gid = 'g-' + id;
       const cx = p.x + box.w / 2;
-      base(uid('head', n.id), 'ellipse', { x: cx - 10, y: p.y, w: 20, h: 20 }, { ...style, groupIds: [gid] });
+      base(uid('head', key), 'ellipse', { x: cx - 10, y: p.y, w: 20, h: 20 }, { ...style, groupIds: [gid] });
       base(id, 'rectangle', { x: cx - 20, y: p.y + 24, w: 40, h: 20 }, { ...style, groupIds: [gid], roundness: { type: 3 } });
-      if (label) text(uid('label', n.id), label, { x: cx, y: p.y + 52 + (geo.lines.length * 20) / 2 }, { color: opaque(c.text) }).groupIds = [gid];
-      nodeEl.set(n.id, id);
-      continue;
+      if (label) text(uid('label', key), label, { x: cx, y: p.y + 52 + (geo.lines.length * 20) / 2 }, { color: opaque(c.text) }).groupIds = [gid];
+      return id;
     }
     /**
      * A node with an inline icon: as in the SVG, a small icon and the label beside it, centered as a unit. Bound
@@ -235,7 +238,7 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
       const cy = p.y + box.h / 2;
       const tw = Math.max(0, ...geo.lines.map((l) => textWidth(l, INLINE_LABEL_SIZE)));
       const x0 = Math.max(p.x + pad, cx - (INLINE_ICON + INLINE_ICON_GAP + tw) / 2);
-      base(uid('icon', n.id), 'image', { x: x0, y: cy - INLINE_ICON / 2, w: INLINE_ICON, h: INLINE_ICON }, { fileId, status: 'saved', scale: [1, 1], crop: null, strokeColor: 'transparent', groupIds: [gid], frameId, link: n.link ?? null });
+      base(uid('icon', key), 'image', { x: x0, y: cy - INLINE_ICON / 2, w: INLINE_ICON, h: INLINE_ICON }, { fileId, status: 'saved', scale: [1, 1], crop: null, strokeColor: 'transparent', groupIds: [gid], frameId, link: n.link ?? null });
       if (!label && labelId !== id) return; // a text node keeps its (empty) text, which arrows bind to
       const h = Math.ceil(Math.max(1, geo.lines.length) * INLINE_LABEL_SIZE * 1.25);
       const el = text(labelId, label, { x: 0, y: 0 }, { size: INLINE_LABEL_SIZE, color: opaque(c.text), align: 'left', topLeft: { x: x0 + INLINE_ICON + INLINE_ICON_GAP, y: cy - h / 2 } });
@@ -246,62 +249,214 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
       // arrows bind to the text
       if (iconData) inlineIcon('g-' + id, id, 4);
       else text(id, label, { x: p.x + box.w / 2, y: p.y + box.h / 2 }, { color: opaque(c.text) }).frameId = frameId;
-      nodeEl.set(n.id, id);
-      continue;
+      return id;
     }
     const type = n.shape === 'circle' || n.shape === 'ellipse' ? 'ellipse' : n.shape === 'diamond' ? 'diamond' : 'rectangle';
     const roundness = type === 'rectangle' ? (n.shape === 'rect' ? null : { type: 3 }) : type === 'diamond' ? { type: 2 } : null;
     if (iconData) {
       const gid = 'g-' + id;
       base(id, type, { x: p.x, y: p.y, w: box.w, h: box.h }, { ...style, roundness, groupIds: [gid] });
-      inlineIcon(gid, uid('label', n.id), 8);
+      inlineIcon(gid, uid('label', key), 8);
     } else {
       base(id, type, { x: p.x, y: p.y, w: box.w, h: box.h }, { ...style, roundness });
-      if (label) text(uid('label', n.id), label, { x: p.x + box.w / 2, y: p.y + box.h / 2 }, { color: opaque(c.text), container: id }).frameId = frameId;
+      if (label) text(uid('label', key), label, { x: p.x + box.w / 2, y: p.y + box.h / 2 }, { color: opaque(c.text), container: id }).frameId = frameId;
     }
-    nodeEl.set(n.id, id);
+    return id;
+  };
+  const drawNodes = () => {
+    for (const n of diagram.nodes) {
+      const box = layout.nodes[n.id];
+      if (box) nodeEl.set(n.id, drawNode(n, box, n.id));
+    }
+  };
+
+  // Edges, bound to the shapes they connect.
+  const graphEdges = () => {
+    for (const e of diagram.edges) {
+      const route = layout.edges[e.id];
+      if (!route || route.points.length < 2) continue;
+      const pts = route.points.map(abs);
+      const x0 = pts[0].x;
+      const y0 = pts[0].y;
+      const rel = pts.map((q) => [Math.round((q.x - x0) * 10) / 10, Math.round((q.y - y0) * 10) / 10]);
+      const xs = rel.map((q) => q[0]);
+      const ys = rel.map((q) => q[1]);
+      const id = uid('edge', e.id);
+      const color = opaque(cssOr(e.color, bgTheme.edge));
+      const fromEl = nodeEl.get(e.from) ?? (layout.groups[e.from] ? uid('group', e.from) : undefined);
+      const toEl = nodeEl.get(e.to) ?? (layout.groups[e.to] ? uid('group', e.to) : undefined);
+      const bindable = (elId: string | undefined) => (elId && byId.get(elId) && byId.get(elId)!.type !== 'frame' ? elId : undefined);
+      const fb = bindable(fromEl);
+      const tb = bindable(toEl);
+      base(id, 'arrow', { x: x0, y: y0, w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }, {
+        strokeColor: color,
+        strokeWidth: e.thickness >= 2.5 ? 3 : e.thickness > 1.5 ? 2 : 1.5,
+        strokeStyle: e.style,
+        roundness: null,
+        points: rel,
+        lastCommittedPoint: null,
+        startBinding: fb ? { elementId: fb, focus: 0, gap: 1 } : null,
+        endBinding: tb ? { elementId: tb, focus: 0, gap: 1 } : null,
+        startArrowhead: ARROWHEADS[e.arrowStart],
+        endArrowhead: ARROWHEADS[e.arrowEnd],
+        elbowed: false,
+      });
+      if (fb) byId.get(fb)!.boundElements.push({ type: 'arrow', id });
+      if (tb && tb !== fb) byId.get(tb)!.boundElements.push({ type: 'arrow', id });
+      if (e.label) {
+        const center = route.label ? abs({ x: route.label.x + route.label.w / 2, y: route.label.y + route.label.h / 2 }) : midpoint(pts);
+        text(uid('edgelabel', e.id), e.label, center, { size: 14, color: opaque(bgTheme.mutedText), container: id });
+      }
+    }
+  };
+
+  const extraRank = new Map<string, number>();
+  if (layout.extras) drawSequence();
+  else {
+    drawNodes();
+    graphEdges();
   }
 
-  // Edges
-  for (const e of diagram.edges) {
-    const route = layout.edges[e.id];
-    if (!route || route.points.length < 2) continue;
-    const pts = route.points.map(abs);
-    const x0 = pts[0].x;
-    const y0 = pts[0].y;
-    const rel = pts.map((q) => [Math.round((q.x - x0) * 10) / 10, Math.round((q.y - y0) * 10) / 10]);
-    const xs = rel.map((q) => q[0]);
-    const ys = rel.map((q) => q[1]);
-    const id = uid('edge', e.id);
-    const color = opaque(cssOr(e.color, bgTheme.edge));
-    const fromEl = nodeEl.get(e.from) ?? (layout.groups[e.from] ? uid('group', e.from) : undefined);
-    const toEl = nodeEl.get(e.to) ?? (layout.groups[e.to] ? uid('group', e.to) : undefined);
-    const bindable = (elId: string | undefined) => (elId && byId.get(elId) && byId.get(elId)!.type !== 'frame' ? elId : undefined);
-    const fb = bindable(fromEl);
-    const tb = bindable(toEl);
-    base(id, 'arrow', { x: x0, y: y0, w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }, {
-      strokeColor: color,
-      strokeWidth: e.thickness >= 2.5 ? 3 : e.thickness > 1.5 ? 2 : 1.5,
-      strokeStyle: e.style,
-      roundness: null,
-      points: rel,
-      lastCommittedPoint: null,
-      startBinding: fb ? { elementId: fb, focus: 0, gap: 1 } : null,
-      endBinding: tb ? { elementId: tb, focus: 0, gap: 1 } : null,
-      startArrowhead: ARROWHEADS[e.arrowStart],
-      endArrowhead: ARROWHEADS[e.arrowEnd],
-      elbowed: false,
-    });
-    if (fb) byId.get(fb)!.boundElements.push({ type: 'arrow', id });
-    if (tb && tb !== fb) byId.get(tb)!.boundElements.push({ type: 'arrow', id });
-    if (e.label) {
-      const center = route.label ? abs({ x: route.label.x + route.label.w / 2, y: route.label.y + route.label.h / 2 }) : midpoint(pts);
-      text(uid('edgelabel', e.id), e.label, center, { size: 14, color: opaque(bgTheme.mutedText), container: id });
+  /**
+   * A layout with extras (a sequence diagram): boxes are drawn already; then lifelines, activation bars, frames,
+   * messages (free arrows along their route, not bound to the participants, with their text above the arrow as free
+   * text) and their number badges, notes, and last the heads and their copies at the foot. `extraRank` puts them in
+   * that order among the rest (see rank below).
+   */
+  function drawSequence() {
+    const x: LayoutExtras = layout.extras ?? {};
+    const guide = guideColor(bgTheme);
+    const ranked = (el: El, r: number) => (extraRank.set(el.id, r), el);
+    const line = (id: string, pts: Point[], extra: El) => {
+      const q = pts.map(abs);
+      const rel = q.map((p) => [Math.round((p.x - q[0].x) * 10) / 10, Math.round((p.y - q[0].y) * 10) / 10]);
+      const xs = rel.map((p) => p[0]);
+      const ys = rel.map((p) => p[1]);
+      return base(id, 'line', { x: q[0].x, y: q[0].y, w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }, {
+        roundness: null,
+        points: rel,
+        lastCommittedPoint: null,
+        startBinding: null,
+        endBinding: null,
+        startArrowhead: null,
+        endArrowhead: null,
+        ...extra,
+      });
+    };
+
+    for (const l of x.lines ?? []) {
+      if (l.points.length < 2) continue;
+      ranked(line(uid('life', l.owner), l.points, { strokeColor: guide, strokeStyle: l.dashed ? 'dashed' : 'solid' }), 1.2);
+      if (l.end === 'cross') {
+        const e = l.points[l.points.length - 1];
+        const k = 7;
+        const gid = 'g-' + uid('destroy', l.owner);
+        const style = { strokeColor: opaque(bgTheme.edge), strokeWidth: 2, groupIds: [gid] };
+        ranked(line(uid('destroy', l.owner), [{ x: e.x - k, y: e.y - k }, { x: e.x + k, y: e.y + k }], style), 1.2);
+        ranked(line(uid('destroy2', l.owner), [{ x: e.x + k, y: e.y - k }, { x: e.x - k, y: e.y + k }], style), 1.2);
+      }
+    }
+
+    for (const b of x.bars ?? []) {
+      const pal = paletteColor(diagram.nodes.find((n) => n.id === b.owner)?.color, bgTheme.dark);
+      ranked(
+        base(uid('bar', b.owner + '~' + b.id), 'rectangle', { ...abs(b.box), w: b.box.w, h: b.box.h }, {
+          strokeColor: opaque(pal?.stroke ?? bgTheme.edge),
+          backgroundColor: opaque(pal?.fill ?? (bgTheme.dark ? '#2a2728' : bgTheme.groupFill)),
+        }),
+        1.4,
+      );
+    }
+
+    // A frame is one group: its box, the tab with the operator, the guard and the dividers with theirs.
+    for (const f of x.frames ?? []) {
+      const stroke = opaque(f.color ? lineColor(f.color, bgTheme.edge, bgTheme) : guide === '#000000' ? '#000000' : bgTheme.edge);
+      const tabFill = opaque(f.color ? (paletteColor(f.color, bgTheme.dark)?.fill ?? bgTheme.groupFill) : bgTheme.dark ? '#262324' : bgTheme.groupFill);
+      const gid = 'g-' + uid('fragment', f.id);
+      const part = (el: El) => ((el.groupIds = [gid]), ranked(el, 1.6));
+      part(base(uid('fragment', f.id), 'rectangle', { ...abs(f.box), w: f.box.w, h: f.box.h }, { strokeColor: stroke }));
+      part(base(uid('fragmenttab', f.id), 'rectangle', { ...abs(f.tab), w: f.tab.w, h: f.tab.h }, { strokeColor: stroke, backgroundColor: tabFill }));
+      const mid = f.tab.y + f.tab.h / 2;
+      const h = Math.ceil(FRAME_OP_SIZE * 1.25);
+      part(text(uid('fragmentop', f.id), f.op, { x: 0, y: 0 }, { size: FRAME_OP_SIZE, color: opaque(bgTheme.text), align: 'left', topLeft: abs({ x: f.tab.x + 7, y: mid - h / 2 }) }));
+      if (f.label)
+        part(text(uid('guard', f.id), `[${f.label}]`, { x: 0, y: 0 }, { size: FRAME_LABEL_SIZE, color: opaque(bgTheme.mutedText), align: 'left', topLeft: abs({ x: f.tab.x + f.tab.w + 8, y: mid - h / 2 }) }));
+      f.dividers.forEach((dv, i) => {
+        part(line(uid('divider', `${f.id}~${i + 1}`), [{ x: f.box.x, y: dv.y }, { x: f.box.x + f.box.w, y: dv.y }], { strokeColor: stroke, strokeStyle: 'dashed' }));
+        if (dv.label)
+          part(text(uid('dividerguard', `${f.id}~${i + 1}`), `[${dv.label}]`, { x: 0, y: 0 }, { size: FRAME_LABEL_SIZE, color: opaque(bgTheme.mutedText), align: 'left', topLeft: abs({ x: f.box.x + 10, y: dv.y + 12 - h / 2 }) }));
+      });
+    }
+
+    const badges = new Map((x.badges ?? []).map((b) => [b.owner, b]));
+    for (const e of diagram.edges) {
+      const route = layout.edges[e.id];
+      if (!route || route.points.length < 2) continue;
+      const pts = route.points.map(abs);
+      const color = opaque(edgeColor(e, bgTheme));
+      const rel = pts.map((q) => [Math.round((q.x - pts[0].x) * 10) / 10, Math.round((q.y - pts[0].y) * 10) / 10]);
+      const xs = rel.map((q) => q[0]);
+      const ys = rel.map((q) => q[1]);
+      base(uid('edge', e.id), 'arrow', { x: pts[0].x, y: pts[0].y, w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }, {
+        strokeColor: color,
+        strokeWidth: e.thickness >= 2.5 ? 3 : e.thickness > 1.5 ? 2 : 1.5,
+        strokeStyle: e.style,
+        roundness: null,
+        points: rel,
+        lastCommittedPoint: null,
+        startBinding: null,
+        endBinding: null,
+        startArrowhead: ARROWHEADS[e.arrowStart],
+        endArrowhead: ARROWHEADS[e.arrowEnd],
+        elbowed: false,
+      });
+      const lb = route.label;
+      if (e.label && lb) {
+        // Free text in the label box above the arrow (bound text would sit on the line); beside a self message's loop.
+        const lines = messageLines(e.label, lb.w + 0.5);
+        const self = route.points.length > 2;
+        const h = Math.ceil(lines.length * MSG_SIZE * 1.25);
+        const at = { x: lb.x + lb.w / 2, y: lb.y + lb.h / 2 };
+        text(uid('edgelabel', e.id), lines.join('\n'), abs(at), {
+          size: MSG_SIZE,
+          color: opaque(bgTheme.text),
+          ...(self ? { align: 'left' as const, topLeft: abs({ x: lb.x, y: at.y - h / 2 }) } : {}),
+        });
+      } else if (e.label) text(uid('edgelabel', e.id), e.label, midpoint(pts), { size: MSG_SIZE, color: opaque(bgTheme.text) });
+      const badge = badges.get(e.id);
+      if (badge) {
+        const gid = 'g-' + uid('badge', e.id);
+        const at = abs(badge.at);
+        const fill = bgTheme.name === 'mono' ? '#000000' : color;
+        ranked(base(uid('badge', e.id), 'ellipse', { x: at.x - BADGE_R, y: at.y - BADGE_R, w: 2 * BADGE_R, h: 2 * BADGE_R }, { strokeColor: fill, backgroundColor: fill, groupIds: [gid] }), 2);
+        ranked(text(uid('badgetext', e.id), badge.text, at, { size: badge.text.length > 2 ? 8 : 9.5, color: opaque(bgTheme.background) }), 2).groupIds = [gid];
+      }
+    }
+
+    for (const n of x.notes ?? []) {
+      const pal = paletteColor(n.color, bgTheme.dark);
+      const stroke = opaque(pal?.stroke ?? bgTheme.noteStroke);
+      const p = abs(n.box);
+      const { w, h } = n.box;
+      const k = Math.min(8, h / 3);
+      const id = uid('note', n.id);
+      const gid = 'g-' + id;
+      ranked(base(id, 'rectangle', { x: p.x, y: p.y, w, h }, { strokeColor: stroke, backgroundColor: opaque(pal?.fill ?? bgTheme.noteFill), groupIds: [gid] }), 2.5);
+      ranked(line(uid('notefold', n.id), [{ x: n.box.x + w - k, y: n.box.y }, { x: n.box.x + w - k, y: n.box.y + k }, { x: n.box.x + w, y: n.box.y + k }], { strokeColor: stroke, groupIds: [gid] }), 2.5);
+      ranked(text(uid('notetext', n.id), n.lines.join('\n'), { x: p.x + w / 2, y: p.y + h / 2 }, { size: NOTE_SIZE, color: opaque(pal?.label ?? bgTheme.noteText), container: id }), 2.5).groupIds = [gid];
+    }
+
+    drawNodes();
+    for (const c of x.copies ?? []) {
+      const n = diagram.nodes.find((m) => m.id === c.owner);
+      if (n) drawNode(n, c.box, c.id);
     }
   }
 
   // Draw order: groups, then edges, then nodes and their labels (Excalidraw paints in array order).
   const rank = (el: El) => {
+    const extra = extraRank.get(el.id);
+    if (extra !== undefined) return extra;
     if (el.type === 'frame') return 4; // Excalidraw keeps a frame's children below the frame itself
     if (/^(group|grouplabel|title)-/.test(el.id)) return 1;
     if (el.type === 'arrow' || el.id.startsWith('edgelabel-')) return 2;

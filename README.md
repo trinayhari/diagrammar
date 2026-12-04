@@ -92,6 +92,33 @@ Rendered with `diagrammar render` from the sources in [docs/images](docs/images)
 | ![Refund decision flowchart](docs/images/refund-decision.png) | ![Terraform import, dark theme](docs/images/terraform-import.png) |
 | **Flowchart**: decisions, a note, coloured outcomes. | **Imported from Terraform** (`diagrammar import terraform`), dark theme. |
 
+### Diagram kinds
+
+Most diagrams are graphs: things and how they connect (no `kind` line needed). For other questions, the first
+line names the kind, and agents pick it from the table in [docs/SYNTAX.md](docs/SYNTAX.md#choosing-a-kind):
+
+- **`kind sequence`**: who calls whom, in what order. Participants side by side, messages top to bottom in line
+  order, with `alt`/`loop`/`par` frames, notes, activation bars, boxes and numbering. Imports and exports Mermaid
+  `sequenceDiagram`; in the editor, dragging a participant or a message reorders its line.
+  Reference: [docs/kinds/sequence.md](docs/kinds/sequence.md).
+
+  ```
+  kind sequence
+  user: User [shape: person]
+  api: API
+  user -> api: POST /login [activate]
+  alt "password ok" {
+    api ..> user: 200 + cookie [deactivate]
+  } else "wrong password" {
+    api ..> user: 401 [deactivate]
+  }
+  ```
+
+| | |
+|---|---|
+| ![Sign in with OAuth 2.0, a sequence diagram](docs/images/sequence-oauth.png) | ![Checkout with card payment, a sequence diagram](docs/images/sequence-checkout.png) |
+| **OAuth login** ([source](docs/images/sequence-oauth.dg)): a box, activations, a note, alt/else, numbering. | **Checkout** ([source](docs/images/sequence-checkout.dg)): a retry loop, alt/else, an async event. |
+
 <details>
 <summary>More: serverless on AWS, sketch theme, the editor in dark mode, connecting an agent</summary>
 
@@ -239,6 +266,7 @@ Versions and terms: [packages/icons](packages/icons/README.md).
 | SQL DDL (`.sql`, migrations) | ✓ | | `CREATE TABLE` / `ALTER TABLE` (Postgres, MySQL, SQLite), a file or a folder of migrations in order: an ER diagram |
 | Mermaid erDiagram | ✓ | ✓ | Entities, attributes with PK/FK/UK and comments, cardinalities, identifying or not |
 | Mermaid flowchart (`.mmd`) | ✓ | ✓ | `flowchart` / `graph`: shapes, subgraphs, edge types |
+| Mermaid sequence diagram (`.mmd`) | ✓ | ✓ | `sequenceDiagram`: participants and actors, boxes, every arrow, activations, alt/opt/loop/par/critical/break, notes, autonumber |
 | Graphviz DOT (`.dot`, `.gv`) | ✓ | | Clusters, shapes, edge styles |
 | draw.io (`.drawio`) | ✓ | ✓ | Import keeps positions (also compressed files); export keeps groups as containers, embeds icons, and draws tables as draw.io ER tables |
 | Excalidraw (`.excalidraw`) | | ✓ | Icons as images, groups as rectangles (or frames), tables as grouped rows |

@@ -5,15 +5,10 @@
  */
 import type { Box, Diagram, DiagramEdge, Layout, LayoutExtras, Point } from '../types.js';
 import { arrowHead, arrowLength, esc, r, renderGroup, renderNode, type RenderOptions } from '../render.js';
-import { edgeColor, lineColor, type Theme } from '../style.js';
+import { edgeColor, guideColor, lineColor, type Theme } from '../style.js';
 import { paletteColor } from '../colors.js';
 import { textWidth } from '../measure.js';
 import { BADGE_R, FRAME_LABEL_SIZE, FRAME_OP_SIZE, MSG_LINE, MSG_SIZE, NOTE_LINE, NOTE_SIZE, messageLines } from './layout.js';
-
-/** Lifelines and frame lines: quieter than messages. */
-function guideColor(t: Theme) {
-  return t.name === 'mono' ? '#000000' : t.dark ? '#5c5758' : '#b4afb0';
-}
 
 export function renderSequenceBody(d: Diagram, layout: Layout, t: Theme, opts: RenderOptions): string {
   const x: LayoutExtras = layout.extras ?? {};

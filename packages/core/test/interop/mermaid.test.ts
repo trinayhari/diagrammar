@@ -235,7 +235,7 @@ describe('importMermaid corpus', () => {
   it('warns clearly for other diagram types and non-Mermaid text', () => {
     const gantt = importMermaid('gantt\n  title Plan');
     expect(gantt.source).toBe('');
-    expect(gantt.warnings[0]).toMatch(/"gantt" diagrams aren't supported yet; Diagrammar imports: flowchart, sequenceDiagram/);
+    expect(gantt.warnings[0]).toMatch(/"gantt" diagrams aren't supported yet; Diagrammar imports: flowchart, erDiagram, sequenceDiagram/);
     expect(importMermaid('classDiagram\n  A <|-- B').warnings[0]).toMatch(/classDiagram/);
     expect(importMermaid('hello world').warnings[0]).toMatch(/Not a Mermaid flowchart/);
   });
