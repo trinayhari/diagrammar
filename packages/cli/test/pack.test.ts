@@ -76,8 +76,10 @@ describe('npm pack', () => {
   it('has no AWS or Google Cloud icon files', () => {
     const named = files.filter((f) => /(^|\/)(aws|gcp)[^/]*\.(json|svg|zip)$/i.test(f) && !/\.(names|meta)\.json$/.test(f));
     expect(named).toEqual([]);
-    // The only SVG is the editor's favicon.
-    expect(files.filter((f) => f.endsWith('.svg'))).toEqual(['dist/web/favicon.svg']);
+    // The only SVGs are the editor's own app icons and favicons (apps/web/public).
+    const svgs = files.filter((f) => f.endsWith('.svg'));
+    expect(svgs.length).toBeGreaterThan(0);
+    for (const f of svgs) expect(f).toMatch(/^dist\/web\/(favicon[\w-]*|app-icon[\w-]*)\.svg$/);
   });
 
   it('has none of their artwork anywhere, not even inlined into a bundle or a source map', () => {

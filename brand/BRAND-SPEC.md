@@ -144,9 +144,10 @@ All copy below is final (from the README). Imagery generated with Blob media (gp
    they are** (`->` arrow, `=>` thick, `..>` dashed, `style: dotted`, labels as pills), **Layout is automatic**
    (ELK lays it out. Dragging adds a `layout { }` block with the positions you chose) — and an ink terminal:
    `$ diagrammar render diagrams/aws-web-app.dg -o aws-web-app.svg` / `$ diagrammar check diagrams  # file:line:col, exit 1 on errors`.
-6. **Official icons** (grid bg): H2 "The vendors' own icons, bundled offline"; copy "Current AWS, Azure, Google
-   Cloud and Kubernetes architecture icons ship inside Diagrammar, plus Iconify's logos, devicon, simple-icons,
-   lucide and mdi for everything else." 4 cards (AWS "850+ icons incl. resources and groups · July 2026 package",
+6. **Official icons** (grid bg): H2 "The vendors' own, current icons"; copy "Current AWS, Azure, Google Cloud and
+   Kubernetes architecture icons, plus Iconify's logos, devicon, simple-icons, lucide and mdi for everything else.
+   Azure and Kubernetes ship inside Diagrammar; AWS and Google Cloud are fetched from the vendors the first time a
+   diagram uses one (their terms don't allow bundling them), then cached for offline use." 4 cards (AWS "850+ icons incl. resources and groups · July 2026 package",
    Azure "600+ architecture icons · V25", Google Cloud "The 2025 icon system", Kubernetes "CNCF community icons ·
    Apache-2.0"), each a 3×2 grid of 64-tall #FAFAFA tiles with 36 px real icons from `packages/icons/sets`
    (exports in `brand/icons/`) and the syntax `[icon: aws:lambda]` in sky mono.
@@ -154,11 +155,10 @@ All copy below is final (from the README). Imagery generated with Blob media (gp
    notes on anything approximated. Exports work from the CLI, MCP, the HTTP API and the editor." Two rows of
    44-tall white pill chips with 22 px logos (`brand/logos/`): Import — Terraform, Kubernetes, Helm, Docker
    Compose, Mermaid, Graphviz DOT, draw.io; Export — SVG, PNG, draw.io, Mermaid, Excalidraw.
-8. **Quick start** (wash): H2 "Running in three commands"; "Needs Node.js 20 or newer. Diagrammar isn't on npm
-   yet, so run it from a clone; building needs pnpm (`corepack enable`)." Ink terminal:
-   `git clone https://github.com/trinayhari/diagrammar` / `cd diagrammar` / `pnpm install && pnpm -r build` /
-   `node packages/cli/dist/cli.js serve --dir ./diagrams --open` / `→ editor on http://127.0.0.1:5178` (sky 300).
-   Note: "Once it's published, `npx diagrammar serve --open` does the same with nothing to clone." Right: pill
+8. **Quick start** (wash): H2 "Running in two commands"; "Needs Node.js 20 or newer, and nothing else: no Python,
+   no Graphviz, no native build." Ink terminal: `npx diagrammar init` / `npx diagrammar serve --open` /
+   `→ editor on http://127.0.0.1:5178` (sky 300). Note: the first-run AWS / Google Cloud icon download, and from
+   source (`git clone`, `pnpm install && pnpm -r build`, `node packages/cli/dist/cli.js serve`). Right: pill
    tabs Claude Code (active, ink) · Codex · Cursor · Claude Desktop · HTTP; cards with the README's exact configs
    (Claude Code command; `.cursor/mcp.json` / Claude Desktop JSON; `~/.codex/config.toml`), and the line
    "Then ask: *"Draw our checkout flow as a Diagrammar diagram"*. Any client can also use

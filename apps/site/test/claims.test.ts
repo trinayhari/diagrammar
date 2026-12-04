@@ -24,11 +24,19 @@ describe('the page tells the truth', () => {
     expect(heading && words[heading]).toBe(html.match(/data-copy-line>/g)?.length);
   });
 
-  it('gives agent configs that run from a clone (diagrammar is not on npm yet)', () => {
-    const panels = [...html.matchAll(/<pre tabindex="0" data-copy-src>([\s\S]*?)<\/pre>/g)].map((m) => m[1]);
+  it('gives agent configs that run the npm package (npx -y diagrammar), with from-source as a note', () => {
+    const panels = [...html.matchAll(/<pre tabindex="0" data-copy-src>([\s\S]*?)<\/pre>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
     expect(panels).toHaveLength(5);
-    for (const p of panels) expect(p, p).not.toMatch(/npx/);
-    expect(panels.filter((p) => p.includes('packages/cli/dist/cli.js'))).toHaveLength(4);
+    for (const p of panels) expect(p, p).not.toMatch(/cli\.js/);
+    const npx = panels.filter((p) => /npx -y diagrammar mcp|"npx"[\s\S]*"-y", "diagrammar", "mcp"/.test(p));
+    expect(npx).toHaveLength(4);
+    expect(html).toContain('packages/cli/dist/cli.js'); // the from-source note
+  });
+
+  it('names the npm package the CLI publishes', () => {
+    const pkg = JSON.parse(readFileSync(join(root, 'packages/cli/package.json'), 'utf8')) as { name: string; private?: boolean };
+    expect(pkg.name).toBe('diagrammar');
+    expect(pkg.private).toBeUndefined();
   });
 
   it('says the Node version the CLI asks for', () => {
