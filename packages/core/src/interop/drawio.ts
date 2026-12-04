@@ -6,6 +6,7 @@
 import { parse } from '../parser.js';
 import { applyEdit, isValidId } from '../edits.js';
 import { layoutBounds, nodeGeometry } from '../layout.js';
+import type { ArrowOp } from '../parser.js';
 import { SHAPES, type TableRow, type ArrowHead, type Attrs, type Box, type Diagram, type DiagramNode, type Direction, type EdgeStyle, type IconResolver, type Layout, type LayoutExtras, type Point, type Shape } from '../types.js';
 import {
   SourceBuilder,
@@ -36,6 +37,9 @@ import { BADGE_R, FRAME_LABEL_SIZE, FRAME_OP_SIZE, MSG_SIZE, NOTE_SIZE, messageL
 import { isGroupKind } from '../kinds.js';
 import { findAll, parseXml, type XmlElement } from './xml.js';
 import { TABLE_HEADER, TABLE_PAD_X, ROW_HEIGHT, isCrowsFoot, monoWidth, rowBadges, tableGeometry } from '../table.js';
+import { CLASS_FLAGS, MEMBER_SIZE, classGeometry, memberText, parseMember, relOf } from '../class.js';
+import { PSEUDO } from '../outline.js';
+import { isRegion } from '../render.js';
 
 export interface DrawioExportOptions {
   /** Resolve icons so icon nodes embed their SVG (`image=data:image/svg+xml,...`). Without it they become labelled boxes. */
@@ -107,6 +111,8 @@ const DRAWIO_ARROW: Record<ArrowHead, [string, string]> = {
   many: ['ERmany', '0'],
   'one-or-many': ['ERoneToMany', '0'],
   'zero-or-many': ['ERzeroToMany', '0'],
+  triangle: ['block', '0'],
+  'hollow-diamond': ['diamond', '0'],
 };
 
 /** draw.io's AWS group shapes for the AWS kinds (its group icons, in its `mxgraph.aws4` stencils). */
@@ -148,6 +154,8 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
     const box = layout.groups[g.id];
     if (!box) continue;
     const c = groupColors(g, groupDepth(diagram.groups, g.id), theme);
+    // A state machine's concurrent region is dashed and unfilled, as the SVG draws it.
+    if (diagram.kind === 'state' && isRegion(diagram, g)) Object.assign(c, { dashed: true, fill: undefined });
     const p = parentBox(g.parent && layout.groups[g.parent] ? g.parent : null);
     const a = abs(box);
     const aws = AWS_GROUP_STYLE[c.kind ?? ''];
@@ -192,6 +200,14 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
       cellBox.set(id, { x: a.x, y: a.y, w: box.w, h: box.h });
       return;
     }
+    if (n.shape === 'class') {
+      const parent = n.parent && layout.groups[n.parent] ? n.parent : null;
+      const p = parentBox(parent);
+      const a = abs(box);
+      cells.push(...drawioClass(n, { x: a.x - p.x, y: a.y - p.y, w: box.w, h: box.h }, parent ?? '1', theme, taken));
+      cellBox.set(id, { x: a.x, y: a.y, w: box.w, h: box.h });
+      return;
+    }
     const c = nodeColors(n, theme);
     const parent = n.parent && layout.groups[n.parent] ? n.parent : null;
     const p = parentBox(parent);
@@ -219,6 +235,23 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
     } else if (n.shape === 'person') {
       style = { ...shapeStyle('person'), ...colorStyle };
       geo = { x: a.x + box.w / 2 - 16, y: a.y, w: 32, h: 44 };
+    } else if (n.shape === 'start' || n.shape === 'final' || n.shape === 'bar') {
+      // A state machine's start dot, final bullseye (draw.io's UML endState) and fork/join bar, filled in ink.
+      const ink = opaque(c.colored ? c.stroke : c.theme.text);
+      style =
+        n.shape === 'bar'
+          ? { rounded: 0, html: 1, fillColor: ink, strokeColor: ink }
+          : n.shape === 'final'
+            ? { ellipse: '\u0001', shape: 'endState', html: 1, fillColor: ink, strokeColor: ink, aspect: 'fixed' }
+            : { ellipse: '\u0001', html: 1, fillColor: ink, strokeColor: ink, aspect: 'fixed' };
+      if (n.shape === 'start') geo = { x: a.x + 2, y: a.y + 2, w: box.w - 4, h: box.h - 4 };
+    } else if (n.shape === 'history' || n.shape === 'deep-history') {
+      style = { ellipse: '\u0001', aspect: 'fixed', html: 1, fontStyle: 1, ...colorStyle };
+    } else if (n.shape === 'choice') {
+      // A small diamond with its label beside it (or above it, for a diagram flowing sideways), as Diagrammar draws it.
+      const side = n.labelSide === 'top' ? { verticalLabelPosition: 'top', verticalAlign: 'bottom' } : { labelPosition: 'right', align: 'left', verticalAlign: 'bottom' };
+      style = { rhombus: '\u0001', html: 1, ...side, labelBackgroundColor: 'none', ...colorStyle };
+      geo = { x: a.x + (box.w - PSEUDO.choice) / 2, y: a.y + (box.h - PSEUDO.choice) / 2, w: PSEUDO.choice, h: PSEUDO.choice };
     } else {
       style = { ...shapeStyle(n.shape), ...(n.shape === 'text' ? { fontColor: opaque(c.text) } : colorStyle) };
       if (iconData && (n.shape === 'rounded' || n.shape === 'rect' || n.shape === 'stadium')) {
@@ -233,7 +266,10 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
     if (n.width) style.fdWidth = n.width;
     if (n.height) style.fdHeight = n.height;
     cellBox.set(id, geo);
-    const value = escapeXml(escapeHtml(n.label).replace(/\n/g, '<br>'));
+    const shown = n.shape === 'history' ? 'H' : n.shape === 'deep-history' ? 'H*' : n.shape === 'choice' && n.label === n.id ? '' : n.label;
+    // A state's activity lines (entry / exit / do) go under its name, below a rule, as the SVG draws them.
+    const activities = n.rows?.length ? `<hr size="1"><div style="text-align: left; font-size: 11px;">${n.rows.map((r) => escapeHtml(r.name)).join('<br>')}</div>` : '';
+    const value = escapeXml(escapeHtml(shown).replace(/\n/g, '<br>') + activities);
     const geomXml = `<mxGeometry x="${fmt(geo.x - p.x)}" y="${fmt(geo.y - p.y)}" width="${fmt(geo.w)}" height="${fmt(geo.h)}" as="geometry"/>`;
     const st = styleString(style);
     if (n.note || n.link) {
@@ -309,6 +345,10 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
       style.dashed = 1;
       style.dashPattern = '1 3';
     }
+    // UML heads read at draw.io's usual size for them; the relationship itself survives the round trip.
+    if (['triangle', 'hollow-diamond', 'diamond'].includes(e.arrowEnd) && e.rel) style.endSize = 12;
+    if (['triangle', 'hollow-diamond', 'diamond'].includes(e.arrowStart) && e.rel) style.startSize = 14;
+    if (e.rel) style.fdRel = e.rel;
     // Crow's feet need more room than draw.io's 5 px heads to read.
     if (DRAWIO_ARROW[e.arrowEnd][0].startsWith('ER')) style.endSize = 10;
     if (DRAWIO_ARROW[e.arrowStart][0].startsWith('ER')) style.startSize = 10;
@@ -337,6 +377,14 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
     cells.push(
       `<mxCell id="${escapeXml(e.id)}" value="${value}" style="${styleString(style)}" edge="1" parent="${escapeXml(container ?? '1')}" source="${escapeXml(fromRow?.id ?? e.from)}" target="${escapeXml(toRow?.id ?? e.to)}"><mxGeometry relative="1" as="geometry">${points}</mxGeometry></mxCell>`,
     );
+    // Multiplicities and role names: draw.io's edge labels at the source (x=-1) and target (x=1) ends.
+    for (const [end, text, x] of [['from', e.fromLabel, -1], ['to', e.toLabel, 1]] as const) {
+      if (!text) continue;
+      const st = styleString({ edgeLabel: '\u0001', resizable: 0, html: 1, align: x < 0 ? 'left' : 'right', verticalAlign: 'bottom', fontSize: 11, fontColor: opaque(bg.edgeLabelText), labelBackgroundColor: 'none', fdEnd: end });
+      cells.push(
+        `<mxCell id="${escapeXml(`${e.id}~${end}`)}" value="${escapeXml(escapeHtml(text))}" style="${st}" connectable="0" vertex="1" parent="${escapeXml(e.id)}"><mxGeometry x="${x}" relative="1" as="geometry"><mxPoint x="${x < 0 ? 8 : -8}" y="-4" as="offset"/></mxGeometry></mxCell>`,
+      );
+    }
   }
 
   return mxfile(cells, b, titleH, opts.name ?? diagram.title ?? 'Page-1', bg.background);
@@ -448,6 +496,112 @@ function drawioTable(n: DiagramNode, box: Box, parent: string, theme: string, ta
     cell('name', escapeHtml(r.name) + note, keyW, nameW, { ...v, align: 'left', spacingLeft: keyW ? 2 : TABLE_PAD_X - 2, fontSize: 12, fontStyle: r.pk ? 1 : 0, fontColor: opaque(c.text), fdName: 1 });
     if (typeW)
       cell('type', escapeHtml(g.type), keyW + nameW, box.w - keyW - nameW, { ...v, align: 'right', spacingRight: TABLE_PAD_X - 2, fontSize: TYPE_SIZE, fontFamily: 'monospace', fontColor: opaque(t.mutedText), fdType: 1 });
+  });
+  return out;
+}
+
+/**
+ * A UML class as draw.io's own (its UML palette's "Class"): a swimlane whose title is the «stereotype» and name, a
+ * stackLayout of one text cell per member (static underlined, abstract in italics), and a line cell between the
+ * fields and the methods. Same box as the layout's, members at the same y. `fdShape=class` and `fdMember` keep the
+ * round trip exact; draw.io's own UML classes import as classes too.
+ */
+function drawioClass(n: DiagramNode, box: Box, parent: string, theme: string, taken: Set<string>): string[] {
+  const geo = classGeometry(n);
+  const c = nodeColors(n, theme);
+  const t = c.theme;
+  const cellId = (raw: string) => {
+    let id = raw;
+    for (let k = 2; taken.has(id); k++) id = `${raw}#${k}`;
+    taken.add(id);
+    return id;
+  };
+  const abstract = n.stereotype === 'abstract';
+  const name = abstract ? `<i>${escapeHtml(n.label)}</i>` : escapeHtml(n.label);
+  const label = geo.stereotype ? `<span style="font-weight: normal; font-size: 11px;">«${escapeHtml(geo.stereotype)}»</span><br>${name}` : name;
+  const style = styleString({
+    swimlane: '\u0001',
+    fontStyle: 1,
+    align: 'center',
+    verticalAlign: 'middle',
+    childLayout: 'stackLayout',
+    horizontal: 1,
+    startSize: geo.header,
+    horizontalStack: 0,
+    resizeParent: 1,
+    resizeParentMax: 0,
+    resizeLast: 0,
+    collapsible: 0,
+    marginBottom: 0,
+    html: 1,
+    whiteSpace: 'wrap',
+    rounded: 1,
+    arcSize: 4,
+    absoluteArcSize: 1,
+    fillColor: opaque(c.colored || n.fill ? c.fill : t.tileFill),
+    swimlaneFillColor: opaque(n.fill ? c.fill : t.nodeFill),
+    strokeColor: opaque(c.stroke),
+    fontColor: opaque(c.text),
+    fontSize: 13,
+    strokeWidth: 1.25,
+    fdShape: 'class',
+    fdStereotype: n.stereotype,
+    fdIcon: n.icon,
+    fdWidth: n.width,
+    fdHeight: n.height,
+  });
+  const geomXml = `<mxGeometry x="${fmt(box.x)}" y="${fmt(box.y)}" width="${fmt(box.w)}" height="${fmt(box.h)}" as="geometry"/>`;
+  const out: string[] = [];
+  const value = escapeXml(label);
+  if (n.note || n.link) {
+    const extra = (n.note ? ` tooltip="${escapeXml(n.note)}"` : '') + (n.link ? ` link="${escapeXml(n.link)}"` : '');
+    out.push(`<UserObject label="${value}"${extra} id="${escapeXml(n.id)}"><mxCell style="${style}" vertex="1" parent="${escapeXml(parent)}">${geomXml}</mxCell></UserObject>`);
+  } else out.push(`<mxCell id="${escapeXml(n.id)}" value="${value}" style="${style}" vertex="1" parent="${escapeXml(parent)}">${geomXml}</mxCell>`);
+  // Members fill their compartment edge to edge (stackLayout stacks cells with no gaps): the compartment's padding
+  // goes to its first and last member. A line cell, 8 tall, sits on the divider between fields and methods.
+  const LINE = 8;
+  const sectionOf = (y: number) => {
+    let k = 0;
+    while (k + 1 < geo.dividers.length && y >= geo.dividers[k + 1]) k++;
+    return k;
+  };
+  const top = (k: number) => (k === 0 ? geo.dividers[0] : geo.dividers[k] + LINE / 2);
+  const bottom = (k: number) => (k + 1 < geo.dividers.length ? geo.dividers[k + 1] - LINE / 2 : box.h);
+  geo.members.forEach((m, i) => {
+    const k = sectionOf(m.y);
+    const first = i === 0 || sectionOf(geo.members[i - 1].y) !== k;
+    const last = i === geo.members.length - 1 || sectionOf(geo.members[i + 1].y) !== k;
+    if (first && k > 0)
+      out.push(
+        `<mxCell id="${escapeXml(cellId(`${n.id}~line${k}`))}" value="" style="${styleString({ line: '\u0001', strokeWidth: 1, fillColor: 'none', align: 'left', verticalAlign: 'middle', spacingTop: -1, spacingLeft: 3, spacingRight: 3, rotatable: 0, labelPosition: 'right', points: '[]', portConstraint: 'eastwest', strokeColor: opaque(c.stroke) })}" vertex="1" parent="${escapeXml(n.id)}"><mxGeometry y="${fmt(geo.dividers[k] - LINE / 2)}" width="${fmt(box.w)}" height="${LINE}" as="geometry"/></mxCell>`,
+      );
+    const y0 = first ? top(k) : m.y;
+    const y1 = last ? bottom(k) : m.y + m.h;
+    const txt = memberText(m.row);
+    const text = `${m.row.visibility ? m.row.visibility + ' ' : ''}${txt.name}${txt.rest}`;
+    const note = m.row.note ? `<br><font style="font-size: 11px;" color="${opaque(t.mutedText)}">${escapeHtml(m.row.note).replace(/\n/g, '<br>')}</font>` : '';
+    out.push(
+      `<mxCell id="${escapeXml(cellId(`${n.id}.${m.row.name}`))}" value="${escapeXml(escapeHtml(text) + note)}" style="${styleString({
+        text: '\u0001',
+        strokeColor: 'none',
+        fillColor: 'none',
+        align: 'left',
+        verticalAlign: 'top',
+        spacingLeft: 8,
+        spacingRight: 4,
+        spacingTop: Math.max(0, Math.round(m.y - y0)),
+        overflow: 'hidden',
+        rotatable: 0,
+        points: '[[0,0.5],[1,0.5]]',
+        portConstraint: 'eastwest',
+        whiteSpace: 'wrap',
+        html: 1,
+        fontSize: MEMBER_SIZE,
+        fontColor: opaque(c.text),
+        fontStyle: (m.row.static ? 4 : 0) + (m.row.abstract ? 2 : 0) || undefined,
+        fdMember: 1,
+      })}" vertex="1" parent="${escapeXml(n.id)}"><mxGeometry y="${fmt(y0)}" width="${fmt(box.w)}" height="${fmt(y1 - y0)}" as="geometry"/></mxCell>`,
+    );
   });
   return out;
 }
@@ -857,18 +1011,73 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     }
   }
 
+  // UML classes: our own (fdShape=class) and draw.io's UML palette's (a stackLayout swimlane of member text cells,
+  // with a line between fields and methods). Each becomes a class node; its member cells aren't shapes of their own.
+  const classes = new Map<string, { rows: Omit<TableRow, 'line'>[]; stereotype?: string; label: string }>();
+  {
+    const kids = new Map<string, Cell[]>();
+    for (const c of cells) if (c.vertex) kids.set(c.parent, [...(kids.get(c.parent) ?? []), c]);
+    for (const k of cells) {
+      if (!k.vertex || inTable.has(k.id) || tables.has(k.id)) continue;
+      const children = (kids.get(k.id) ?? []).sort((a, c) => finite(a.geo?.y) - finite(c.geo?.y));
+      const stack = k.base === 'swimlane' && k.style.childLayout === 'stackLayout';
+      const ours = k.style.fdShape === 'class';
+      const parts = children.filter((c) => c.base === 'text' || c.style.fdMember === '1');
+      const lines = children.filter((c) => c.base === 'line' || c.style.shape === 'line');
+      // draw.io's own UML class has a line between its fields and methods, or a «stereotype» title; a List shape
+      // (also a stacked swimlane of texts) has neither, and stays a list whatever its items say.
+      const stereoTitle = /(^|\n)\s*(«[^»]+»|<<[^>]+>>)\s*(\n|$)/.test(text(k));
+      if (!ours && !(stack && parts.length + lines.length === children.length && (lines.length > 0 || stereoTitle))) continue;
+      const rows: Omit<TableRow, 'line'>[] = [];
+      for (const c of parts) {
+        const fs = Number(c.style.fontStyle ?? 0);
+        // Ours: the member, then its note on the lines under it. draw.io's: one member per line.
+        const ls = text(c).split('\n').map((l) => l.trim()).filter(Boolean);
+        const members = c.style.fdMember === '1' ? ls.slice(0, 1) : ls;
+        for (const l of members) {
+          const res = parseMember(l.replace(/^([+\-#~])\s+/, '$1'), 1);
+          if (!res.row) {
+            warnings.push(`Skipped member "${l}" of class "${text(k).split('\n').pop()}": ${res.error?.message ?? 'unreadable'}.`);
+            continue;
+          }
+          if (members.length === 1 && fs & 4) res.row.static = true;
+          if (members.length === 1 && fs & 2) res.row.abstract = true;
+          if (c.style.fdMember === '1' && ls.length > 1) res.row.note = ls.slice(1).join(' ');
+          rows.push(res.row);
+        }
+      }
+      for (const c of children) inTable.set(c.id, [k.id, undefined]);
+      // The title: «stereotype» on its own line(s), then the name; an italic name is an abstract class.
+      const title = text(k).split('\n').map((l) => l.trim()).filter(Boolean);
+      let stereotype = k.style.fdStereotype;
+      const nameLines = title.filter((l) => {
+        const m = /^(?:«(.+)»|<<(.+)>>)$/.exec(l);
+        if (m) stereotype ??= (m[1] ?? m[2]).trim();
+        return !m;
+      });
+      if (!stereotype && (/<i>/i.test(k.value) || Number(k.style.fontStyle ?? 0) & 2)) stereotype = 'abstract';
+      if (stereotype?.toLowerCase() === 'enumeration') stereotype = 'enum';
+      classes.set(k.id, { rows, stereotype, label: nameLines.join(' ') || k.id });
+    }
+  }
+
   // Title
   const titleCell = cells.find((c) => c.style.fdTitle === '1');
   if (titleCell) b.title = text(titleCell);
   else if (pageName && !/^Page-\d+$/i.test(pageName)) b.title = pageName;
 
-  // Edge labels (vertices parented to an edge)
+  // Edge labels (vertices parented to an edge); those at an end (x = -1 or 1, as UML multiplicities are) are the
+  // edge's from / to labels.
   const edgeLabels = new Map<string, string[]>();
+  const endLabels = new Map<string, { from?: string; to?: string }>();
   for (const c of cells) {
     const p = byId.get(c.parent);
     if (c.vertex && p?.edge) {
       const t = text(c);
-      if (t) edgeLabels.set(p.id, [...(edgeLabels.get(p.id) ?? []), t]);
+      if (!t) continue;
+      const end = c.style.fdEnd ?? (c.geo?.relative && c.geo.x <= -0.9 ? 'from' : c.geo?.relative && c.geo.x >= 0.9 ? 'to' : undefined);
+      if (end === 'from' || end === 'to') endLabels.set(p.id, { ...endLabels.get(p.id), [end]: t });
+      else edgeLabels.set(p.id, [...(edgeLabels.get(p.id) ?? []), t]);
     }
   }
 
@@ -1008,6 +1217,24 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
   for (const v of nodeCells) {
     const info = shapes.get(v.id) ?? {};
     const attrs: Attrs = {};
+    const cls = classes.get(v.id);
+    if (cls) {
+      const header = normalizeColor(v.style.fillColor);
+      Object.assign(attrs, dropDefaultColors(colorAttrs({ fill: header && !['#f0efef', '#262324', '#ffffff'].includes(header) ? header : undefined, stroke: v.style.strokeColor }), 'node'));
+      if (cls.stereotype) {
+        const flag = (CLASS_FLAGS as readonly string[]).find((f) => f === cls.stereotype!.toLowerCase());
+        if (flag) attrs[flag] = 'true';
+        else attrs.stereotype = cls.stereotype;
+      }
+      if (v.style.fdIcon) attrs.icon = v.style.fdIcon;
+      if (v.style.fdWidth) attrs.width = v.style.fdWidth;
+      if (v.style.fdHeight) attrs.height = v.style.fdHeight;
+      if (v.tooltip) attrs.note = v.tooltip;
+      if (v.link && !/^data:/.test(v.link)) attrs.link = v.link;
+      const p = effectiveParent(v);
+      b.node(fdId.get(v.id)!, cls.label, attrs, p && fdId.has(p.id) ? fdId.get(p.id)! : null).rows = cls.rows;
+      continue;
+    }
     const rows = tables.get(v.id);
     if (rows) {
       // The header's fill is the table's color; Diagrammar's own plain header gray isn't one.
@@ -1041,6 +1268,8 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     if (v.style.fdHeight) attrs.height = v.style.fdHeight;
     if (v.tooltip) attrs.note = v.tooltip;
     if (v.link && !/^data:/.test(v.link)) attrs.link = v.link;
+    // In a class diagram a node is a class unless it says what else it is.
+    if (classes.size) attrs.shape ??= info.shape ?? (attrs.icon ? 'icon' : 'rounded');
     const p = effectiveParent(v);
     const id = fdId.get(v.id)!;
     b.node(id, text(v) || iconLabel(info.icon) || info.name || '', attrs, p && fdId.has(p.id) ? fdId.get(p.id)! : null);
@@ -1079,9 +1308,12 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
       continue;
     }
     const s = e.style;
-    const head = (v: string | undefined, dflt: ArrowHead): ArrowHead => {
+    const head = (v: string | undefined, dflt: ArrowHead, fill?: string): ArrowHead => {
       if (v === undefined || v === '') return dflt;
       if (v === 'none') return 'none';
+      // UML's hollow heads: an unfilled block (inheritance, realization) and an unfilled diamond (aggregation).
+      if (/^block/.test(v) && fill === '0') return 'triangle';
+      if (/^diamond/.test(v) && fill === '0') return 'hollow-diamond';
       // draw.io's ER (crow's foot) ends
       if (/^ER(mandOne|one)$/i.test(v)) return 'one';
       if (/^ERzeroToOne$/i.test(v)) return 'zero-or-one';
@@ -1095,10 +1327,52 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     };
     const style: EdgeStyle = s.dashed === '1' ? (/^\s*[0-2](\s|$)/.test(s.dashPattern ?? '') ? 'dotted' : 'dashed') : 'solid';
     const width = Number(s.strokeWidth ?? 1);
-    const o = orient(from, to, { style, start: head(s.startArrow, 'none'), end: head(s.endArrow, 'arrow'), thick: width >= 2.5 && style === 'solid' });
-    const { op: plainOp, attrs } = edgeOperator(o.sem);
-    // Crow's feet at both ends are a relationship, not a two-way arrow: `a -> b [start: …, arrow: …]` reads better.
-    const op = isCrowsFoot(o.sem.start) && isCrowsFoot(o.sem.end) && !o.sem.thick ? (style === 'solid' ? '->' : '..>') : plainOp;
+    const sem = { style, start: head(s.startArrow, 'none', s.startFill), end: head(s.endArrow, 'arrow', s.endFill), thick: width >= 2.5 && style === 'solid' };
+    // A UML relationship (ours carry fdRel; draw.io's own are recognised by their heads) stays written child -> parent
+    // and whole -> part, with `rel` drawing the heads.
+    const rel =
+      relOf(s.fdRel) ??
+      (!classes.size
+        ? undefined
+        : sem.end === 'triangle' && sem.start === 'none'
+          ? style === 'solid'
+            ? 'extends'
+            : 'implements'
+          : sem.start === 'none' && (sem.end === 'hollow-diamond' || sem.end === 'diamond')
+            ? sem.end === 'diamond'
+              ? 'composes!'
+              : 'aggregates!'
+            : (sem.start === 'hollow-diamond' || sem.start === 'diamond') && (sem.end === 'none' || sem.end === 'open')
+              ? sem.start === 'diamond'
+                ? 'composes'
+                : 'aggregates'
+              : undefined);
+    let o: { from: string; to: string; sem: typeof sem };
+    let op: ArrowOp;
+    let attrs: Attrs;
+    if (rel && rel !== 'associates') {
+      // `diamond at the target` (draw.io's usual way to draw `Part -- ◆Whole`) is the same relation turned round.
+      const flip = rel.endsWith('!');
+      o = flip ? { from: to, to: from, sem } : { from, to, sem };
+      op = '->';
+      attrs = { rel: rel.replace('!', '') };
+    } else {
+      o = orient(from, to, sem);
+      const plain = edgeOperator(o.sem);
+      attrs = plain.attrs;
+      // Crow's feet at both ends are a relationship, not a two-way arrow: `a -> b [start: …, arrow: …]` reads better.
+      op = isCrowsFoot(o.sem.start) && isCrowsFoot(o.sem.end) && !o.sem.thick ? (style === 'solid' ? '->' : '..>') : plain.op;
+      if (rel === 'associates') attrs.rel = 'associates';
+      // A class diagram's lines are associations, drawn with open heads already.
+      if (classes.size && attrs.arrow === 'open') delete attrs.arrow;
+      if (classes.size && attrs.start === 'open') delete attrs.start;
+    }
+    const ends = endLabels.get(e.id);
+    const swapped = o.from !== from;
+    const fromLabel = swapped ? ends?.to : ends?.from;
+    const toLabel = swapped ? ends?.from : ends?.to;
+    if (fromLabel) attrs.from = fromLabel;
+    if (toLabel) attrs.to = toLabel;
     const color = normalizeColor(s.strokeColor);
     if (color && !/^#(000|000000|64748b|8b8e98|9a9596|8e898a)$/.test(color)) attrs.color = paletteName(color)!;
     if (width >= 2 && width < 2.5) attrs.thickness = String(width);
@@ -1113,6 +1387,8 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
       vectors.push({ x: pb.x + cb.geo.w / 2 - (pa.x + ca.geo.w / 2), y: pb.y + cb.geo.h / 2 - (pa.y + ca.geo.h / 2) });
     }
   }
+  // UML classes make it a class diagram (their bodies are members, not table rows).
+  if (classes.size) b.kind = 'class';
   if (dangling) warnings.push(`Skipped ${dangling} edge${dangling > 1 ? 's' : ''} not connected at both ends.`);
   if (inner) warnings.push(`Skipped ${inner} edge${inner > 1 ? 's' : ''} between parts of the same shape.`);
   b.direction = guessDirection(vectors);

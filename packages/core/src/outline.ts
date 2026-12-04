@@ -15,6 +15,10 @@ export const TILE_RADIUS = 10;
 /** Corner radius of the default rounded node. */
 export const NODE_RADIUS = 12;
 export const HEX_INSET = 22;
+/** State machine pseudo-states: the start dot, the final bullseye, a history circle, a choice diamond. */
+export const PSEUDO = { start: 22, final: 26, history: 30, choice: 30 };
+/** Corner radius of a UML class box. */
+export const CLASS_RADIUS = 4;
 export const SKEW = 16;
 export const NOTE_FOLD = 12;
 /** A cylinder's lid and a queue's end cap. */
@@ -161,6 +165,20 @@ export function nodeOutline(n: DiagramNode, w: number, h: number, labelWidth: nu
     }
     case 'text':
       return label(0);
+    case 'start':
+    case 'final':
+    case 'history':
+    case 'deep-history':
+      return [arc(w / 2, h / 2, w / 2, h / 2, 0, 2 * P, 48)];
+    case 'choice': {
+      // The diamond, centered in the box; the label beside or above it isn't what lines reach.
+      const s = PSEUDO.choice / 2;
+      return [[{ x: w / 2, y: h / 2 - s }, { x: w / 2 + s, y: h / 2 }, { x: w / 2, y: h / 2 + s }, { x: w / 2 - s, y: h / 2 }]];
+    }
+    case 'bar':
+      return [roundedRect(0, 0, w, h, 2)];
+    case 'class':
+      return [roundedRect(0, 0, w, h, CLASS_RADIUS)];
     default:
       return [roundedRect(0, 0, w, h, NODE_RADIUS)];
   }

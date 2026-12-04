@@ -89,7 +89,8 @@ describe('Mermaid round trip', () => {
       expect(edgeIds(b)).toEqual(edgeIds(a));
       for (const n of a.nodes) {
         const m = b.nodes.find((x) => x.id === n.id)!;
-        expect(m.label, n.id).toBe(n.label);
+        // Mermaid's choice is a bare diamond: its label doesn't survive.
+        if (n.shape !== 'choice') expect(m.label, n.id).toBe(n.label);
         if (a.kind !== 'sequence') expect(m.parent, n.id).toBe(n.parent);
       }
       for (const e of a.edges) {
@@ -235,8 +236,8 @@ describe('importMermaid corpus', () => {
   it('warns clearly for other diagram types and non-Mermaid text', () => {
     const gantt = importMermaid('gantt\n  title Plan');
     expect(gantt.source).toBe('');
-    expect(gantt.warnings[0]).toMatch(/"gantt" diagrams aren't supported yet; Diagrammar imports: flowchart, erDiagram, sequenceDiagram/);
-    expect(importMermaid('classDiagram\n  A <|-- B').warnings[0]).toMatch(/classDiagram/);
+    expect(gantt.warnings[0]).toMatch(/"gantt" diagrams aren't supported yet; Diagrammar imports: flowchart, erDiagram, sequenceDiagram, classDiagram, stateDiagram/);
+    expect(importMermaid('pie\n  "a": 1').warnings[0]).toMatch(/"pie" diagrams/);
     expect(importMermaid('hello world').warnings[0]).toMatch(/Not a Mermaid flowchart/);
   });
 

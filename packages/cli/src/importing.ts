@@ -14,6 +14,7 @@ import {
   importKubernetes,
   importMermaid,
   importSql,
+  importStepFunctions,
   importTerraform,
   parse,
   type Direction,
@@ -23,8 +24,8 @@ import {
 import { DiagrammarError } from './errors.js';
 import { DATA_DIRS, env } from './names.js';
 
-export type ImportFormat = 'mermaid' | 'dot' | 'drawio' | 'kubernetes' | 'helm' | 'terraform' | 'compose' | 'sql';
-export const IMPORT_FORMATS: ImportFormat[] = ['mermaid', 'dot', 'drawio', 'kubernetes', 'helm', 'terraform', 'compose', 'sql'];
+export type ImportFormat = 'mermaid' | 'dot' | 'drawio' | 'kubernetes' | 'helm' | 'terraform' | 'compose' | 'sql' | 'stepfunctions';
+export const IMPORT_FORMATS: ImportFormat[] = ['mermaid', 'dot', 'drawio', 'kubernetes', 'helm', 'terraform', 'compose', 'sql', 'stepfunctions'];
 
 /** Names people also use for the formats (CLI and HTTP accept them). */
 const ALIASES: Record<string, ImportFormat> = {
@@ -45,6 +46,12 @@ const ALIASES: Record<string, ImportFormat> = {
   mysql: 'sql',
   sqlite: 'sql',
   migrations: 'sql',
+  'step-functions': 'stepfunctions',
+  'step functions': 'stepfunctions',
+  stepfunction: 'stepfunctions',
+  sfn: 'stepfunctions',
+  asl: 'stepfunctions',
+  states: 'stepfunctions',
 };
 
 export function parseImportFormat(s: string): ImportFormat | undefined {
@@ -61,6 +68,7 @@ export const FORMAT_LABEL: Record<ImportFormat, string> = {
   terraform: 'Terraform',
   compose: 'Docker Compose',
   sql: 'SQL',
+  stepfunctions: 'Step Functions',
 };
 
 /** File names each format reads. Anything else is refused, so a path can't pull a key file or a .env into a diagram. */
@@ -72,6 +80,7 @@ const FILE_PATTERNS: Record<Exclude<ImportFormat, 'helm'>, RegExp> = {
   terraform: /\.tf(\.json)?$/i,
   compose: /\.ya?ml$/i,
   sql: /\.sql$/i,
+  stepfunctions: /\.(json|ya?ml)$/i,
 };
 const EXTENSIONS_TEXT: Record<Exclude<ImportFormat, 'helm'>, string> = {
   mermaid: '.mmd or .mermaid',
@@ -81,6 +90,7 @@ const EXTENSIONS_TEXT: Record<Exclude<ImportFormat, 'helm'>, string> = {
   terraform: '.tf or .tf.json',
   compose: '.yaml or .yml',
   sql: '.sql',
+  stepfunctions: '.asl.json, .json, .yaml or .yml',
 };
 /** Formats that read a whole folder (recursively). */
 const FOLDER_FORMATS = new Set<ImportFormat>(['kubernetes', 'terraform', 'sql']);
@@ -572,6 +582,9 @@ export async function convertImport(format: ImportFormat, input: { text: string 
     case 'sql':
       res = importSql(files ?? text, o);
       break;
+    case 'stepfunctions':
+      res = importStepFunctions(text, o);
+      break;
   }
   // Mermaid, DOT and draw.io take no options: apply title/direction on top.
   if ((opts.title || opts.direction) && ['mermaid', 'dot', 'drawio'].includes(format) && res.source.trim()) res = { ...res, source: setDirectives(res.source, opts) };
@@ -602,7 +615,7 @@ export function isEmptyImport(res: ImportResult): boolean {
 }
 
 /** Folder names that say what's in them but not whose it is: "terraform" alone would clash across projects. */
-const GENERIC_DIRS = /^(terraform|tf|infra|infrastructure|iac|k8s|kube|kubernetes|kubernetes-manifests|manifests|deploy|deployment|deployments|helm|helm-chart|helm-charts|chart|charts|compose|docker|ops|devops|migrations|migrate|sql)$/;
+const GENERIC_DIRS = /^(terraform|tf|infra|infrastructure|iac|k8s|kube|kubernetes|kubernetes-manifests|manifests|deploy|deployment|deployments|helm|helm-chart|helm-charts|chart|charts|compose|docker|ops|devops|migrations|migrate|sql|statemachines?|state-machines?|stepfunctions|workflows?)$/;
 
 /**
  * A diagram name for an import, from the file or folder name ("infra/main.tf" → "infra"). A generic
@@ -620,7 +633,8 @@ export function suggestName(format: ImportFormat, path?: string, chart?: string)
   const file = basename(abs);
   const inFolder = /^(main\.tf|compose\.ya?ml|docker-compose\.ya?ml|chart\.ya?ml)$/i.test(file) || /\.tf$/i.test(file);
   const dir = inFolder ? dirname(abs) : abs;
-  const base = clean(inFolder ? basename(dir) : file.replace(/\.[^.]+$/, ''));
+  // `order.asl.json` (Step Functions' convention) is "order".
+  const base = clean(inFolder ? basename(dir) : file.replace(/\.[^.]+$/, '').replace(/\.asl$/i, ''));
   const parent = clean(basename(dirname(dir)));
   if (base && GENERIC_DIRS.test(base) && parent && (inFolder || !/\.[^./]+$/.test(file))) return `${parent}/${base}`;
   return base || `imported-${format}`;

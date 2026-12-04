@@ -2,26 +2,38 @@
  * Import other diagram formats in the browser with core's interop module (no server needed, so it works in
  * local mode too): format detection from file names and content, running the importer, and a name to save as.
  */
-import { importDockerCompose, importDot, importDrawio, importKubernetes, importMermaid, importSql, importTerraform, type ImportResult, type SourceFile } from '@diagrammar/core';
+import {
+  importDockerCompose,
+  importDot,
+  importDrawio,
+  importKubernetes,
+  importMermaid,
+  importSql,
+  importStepFunctions,
+  importTerraform,
+  type ImportResult,
+  type SourceFile,
+} from '@diagrammar/core';
 import { baseName, normalizeDiagramName } from './util';
 
-export type ImportFormat = 'mermaid' | 'dot' | 'drawio' | 'kubernetes' | 'compose' | 'terraform' | 'sql' | 'diagrammar';
+export type ImportFormat = 'mermaid' | 'dot' | 'drawio' | 'kubernetes' | 'compose' | 'terraform' | 'sql' | 'stepfunctions' | 'diagrammar';
 
 export const FORMATS: Array<{ id: ImportFormat; label: string; ext: string }> = [
-  { id: 'mermaid', label: 'Mermaid (flowchart, erDiagram, sequenceDiagram)', ext: '.mmd' },
+  { id: 'mermaid', label: 'Mermaid (flowchart, erDiagram, sequenceDiagram, classDiagram, stateDiagram)', ext: '.mmd' },
   { id: 'drawio', label: 'draw.io', ext: '.drawio' },
   { id: 'dot', label: 'Graphviz DOT', ext: '.dot' },
   { id: 'kubernetes', label: 'Kubernetes YAML', ext: '.yaml' },
   { id: 'compose', label: 'Docker Compose', ext: 'compose.yml' },
   { id: 'terraform', label: 'Terraform', ext: '.tf' },
   { id: 'sql', label: 'SQL (CREATE TABLE)', ext: '.sql' },
+  { id: 'stepfunctions', label: 'AWS Step Functions', ext: '.asl.json' },
   { id: 'diagrammar', label: 'Diagrammar', ext: '.dg' }, // also reads pre-rename .fd files
 ];
 
 export const formatLabel = (f: ImportFormat) => FORMATS.find((x) => x.id === f)?.label ?? f;
 
 /** What the file picker offers. */
-export const ACCEPT = '.mmd,.mermaid,.dot,.gv,.drawio,.xml,.yaml,.yml,.tf,.sql,.dg,.fd,.txt';
+export const ACCEPT = '.mmd,.mermaid,.dot,.gv,.drawio,.xml,.yaml,.yml,.json,.tf,.sql,.dg,.fd,.txt';
 
 const isYaml = (p: string) => /\.ya?ml$/i.test(p);
 const isComposeName = (p: string) => /(^|\/)(docker-)?compose(\.[\w-]+)?\.ya?ml$/i.test(p);
@@ -37,6 +49,13 @@ const MERMAID_OTHER =
 const SQL_SNIFF_CHARS = 200_000;
 /** SQL DDL: a CREATE TABLE / ALTER TABLE statement at the start of a line. */
 const SQL_DDL = /^\s*(create\s+(or\s+replace\s+)?((global|local)\s+)?(temp(orary)?\s+|unlogged\s+)?table|alter\s+table)\b/im;
+
+/**
+ * AWS Step Functions: Amazon States Language (`"StartAt"` and `"States"`, as JSON or YAML keys), or a SAM /
+ * CloudFormation template that defines a state machine.
+ */
+const isStepFunctions = (t: string) =>
+  /AWS::(StepFunctions|Serverless)::StateMachine\b/.test(t) || (/(^|[{,])\s*["']?StartAt["']?\s*:/m.test(t) && /(^|[{,])\s*["']?States["']?\s*:/m.test(t));
 
 /** Detect a format from text alone (pasted content, or a file whose extension says nothing). */
 export function sniffFormat(text: string): ImportFormat | null {
@@ -57,6 +76,7 @@ export function sniffFormat(text: string): ImportFormat | null {
   if (MERMAID_OTHER.test(firstLine)) return 'mermaid';
   if (/^\s*(strict\s+)?(di)?graph\b[^{\n]*\{/im.test(head) && !/^\s*(flowchart|graph)\s+(LR|RL|TB|TD|BT)/im.test(head)) return 'dot';
   if (/^\s*(resource|module|data|provider|variable|terraform)\s+("[^"]*"\s*)*\{/m.test(head)) return 'terraform';
+  if (isStepFunctions(sqlHead)) return 'stepfunctions';
   if (/^\s*apiVersion\s*:/m.test(head) && /^\s*kind\s*:/m.test(head)) return 'kubernetes';
   if (/^services\s*:/m.test(head)) return 'compose';
   if (SQL_DDL.test(sqlHead)) return 'sql';
@@ -86,7 +106,7 @@ export function detectFileFormat(file: SourceFile): ImportFormat | null {
   if (isYaml(p)) {
     if (isComposeName(p)) return 'compose';
     const s = sniffFormat(file.content);
-    return s === 'compose' || s === 'kubernetes' ? s : /^services\s*:/m.test(file.content) ? 'compose' : 'kubernetes';
+    return s === 'compose' || s === 'kubernetes' || s === 'stepfunctions' ? s : /^services\s*:/m.test(file.content) ? 'compose' : 'kubernetes';
   }
   return sniffFormat(file.content);
 }
@@ -164,6 +184,9 @@ export async function runImport(format: ImportFormat, files: SourceFile[], opts:
       case 'sql':
         res = importSql(pick);
         break;
+      case 'stepfunctions':
+        res = importStepFunctions(text);
+        break;
       case 'diagrammar':
         res = { source: text.endsWith('\n') ? text : text + '\n', warnings: [] };
         break;
@@ -185,7 +208,7 @@ export function suggestImportName(files: SourceFile[], source: string, existing:
   const named = files.find((f) => f.path && f.path !== 'pasted');
   let stem = '';
   if (named) {
-    const b = baseName(named.path).replace(/\.(drawio\.xml|[a-z0-9]+)$/i, '');
+    const b = baseName(named.path).replace(/\.(drawio\.xml|asl\.json|asl\.ya?ml|[a-z0-9]+)$/i, '');
     // Generic file names say little: prefer the diagram's title.
     if (!/^(main|index|docker-compose|compose|deployment|manifest|diagram|untitled)$/i.test(b) && !(format === 'sql' && isMigrationName(b))) stem = b;
   }
@@ -193,7 +216,7 @@ export function suggestImportName(files: SourceFile[], source: string, existing:
     const title = /^title\s+"([^"]+)"/m.exec(source)?.[1];
     if (title && !/^(Terraform infrastructure)$/.test(title)) stem = title.replace(/^Kubernetes:\s*/, 'k8s-');
   }
-  if (!stem) stem = format === 'kubernetes' ? 'kubernetes' : format === 'terraform' ? 'terraform' : format === 'compose' ? 'compose' : format === 'sql' ? 'schema' : 'imported';
+  if (!stem) stem = format === 'kubernetes' ? 'kubernetes' : format === 'terraform' ? 'terraform' : format === 'compose' ? 'compose' : format === 'sql' ? 'schema' : format === 'stepfunctions' ? 'state-machine' : 'imported';
   const base = normalizeDiagramName(stem.replace(/\//g, '-')).slice(0, 60) || 'imported';
   let n = base;
   for (let i = 2; existing.includes(n); i++) n = `${base}-${i}`;
@@ -210,8 +233,11 @@ export async function readFiles(list: Iterable<File & { relPath?: string }>): Pr
   return out;
 }
 
-/** Files with an extension we can import (used to filter folder drops). */
-export const importable = (path: string) => /\.(mmd|mermaid|dot|gv|drawio|xml|ya?ml|tf|sql|dg|fd)$/i.test(path);
+/**
+ * Files with an extension we can import (used to filter folder drops). Of JSON files only `.asl.json` (Step
+ * Functions): a folder's other JSON (package.json, tsconfig, lock files) would only add noise.
+ */
+export const importable = (path: string) => /\.(mmd|mermaid|dot|gv|drawio|xml|ya?ml|asl\.json|tf|sql|dg|fd)$/i.test(path);
 
 /** Files from a drop, walking dropped folders (e.g. a Terraform module tree). */
 export async function filesFromDrop(dt: DataTransfer): Promise<SourceFile[]> {

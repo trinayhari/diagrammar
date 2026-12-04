@@ -10,6 +10,7 @@ import {
   dropTargetGroup,
   movedMessageId,
   movedPositions,
+  isPseudoState,
   renameOps,
   reparentOps,
   sequenceMove,
@@ -76,6 +77,8 @@ export interface CanvasProps {
   tool?: 'select' | 'connect';
   /** Called when a connector tool gesture ends (the tool goes back to select). */
   onToolDone?: () => void;
+  /** The row (a table's column, a class's member, a state's activity) a click picked out of its node, or null. */
+  onRowSelect?: (row: { table: string; row: string } | null) => void;
   /** Elements an agent just changed: a pink ring and name badge while `fresh`, then a dot until looked at. */
   agent?: { keys: Selection; fresh: boolean; label: string } | null;
   /** Nodes with a problem (unknown icon): node id → message, drawn as a dashed red ring and a pill. */
@@ -108,6 +111,8 @@ type Gesture =
   | { kind: 'marquee'; start: Point; cur: Point; additive: boolean; base: Selection }
   | null;
 
+/** Shapes too small for the connection handles to sit on their border. */
+const SMALL_SHAPES = new Set(['start', 'final', 'choice', 'bar', 'history', 'deep-history']);
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 4;
 
@@ -118,6 +123,17 @@ function parseViewBox(svg: string): Box | null {
 
 /** Height of a table's header band (core's TABLE_HEADER): double-clicking it renames the table. */
 const TABLE_HEADER = 36;
+/** Height of a class's name compartment (core's classGeometry): 36, or 50 with a «stereotype» line. */
+const classHeader = (n: { stereotype?: string }) => (n.stereotype ? 50 : 36);
+/** Corner radius of what's drawn for a node, for the selection ring: tables 6, classes 4, round pseudo-states their own. */
+function nodeRadius(n: { shape: string } | undefined, b: { w: number; h: number }, fallback: number): number {
+  if (!n) return fallback;
+  if (n.shape === 'table') return 6;
+  if (n.shape === 'class') return 4;
+  if (n.shape === 'bar') return 2;
+  if (n.shape === 'start' || n.shape === 'final' || n.shape === 'history' || n.shape === 'deep-history') return Math.min(b.w, b.h) / 2;
+  return fallback;
+}
 
 /** A table row's band inside its table (y and height from the rendered row's hit rect), for highlighting and editing. */
 function rowBand(target: EventTarget | null): { y: number; h: number } | null {
@@ -159,7 +175,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
   // The row stops being active once its table leaves the selection (so selecting the table again some other way
   // doesn't bring the tint, and Delete, back to that row).
   useEffect(() => {
-    if (rowSel && !props.selection.includes(`node:${rowSel.table}`)) setRowSel(null);
+    if (rowSel && !props.selection.includes(`node:${rowSel.table}`)) {
+      setRowSel(null);
+      propsRef.current.onRowSelect?.(null);
+    }
   }, [props.selection, rowSel]);
   const raf = useRef(0);
   /** Puts the original SVG back if a group drop's edit never re-renders (refused); cleared by the next drag. */
@@ -254,10 +273,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       let box: Box | null = null;
       if (r.kind === 'node') {
         const n = v.diagram.nodes.find((x) => x.id === r.id);
+        // A state machine's `[*]` start or end has no label to edit.
+        if (isPseudoState(n)) return;
         value = n?.label ?? '';
         box = v.layout.nodes[r.id] ?? null;
-        // A table's name is in its header band.
+        // A table's name is in its header band, as a class's is in its name compartment.
         if (box && n?.shape === 'table') box = { ...box, h: Math.min(box.h, TABLE_HEADER) };
+        if (box && n?.shape === 'class') box = { ...box, h: Math.min(box.h, classHeader(n)) };
       } else if (r.kind === 'group') {
         value = v.diagram.groups.find((g) => g.id === r.id)?.label ?? '';
         const gb = v.layout.groups[r.id];
@@ -551,6 +573,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
     const row = hitRow(e.target);
     const band = row && rowBand(e.target);
     setRowSel(row && band && view ? { ...row, ...band, source: view.source } : null);
+    props.onRowSelect?.(row && band && view ? row : null);
     // Connector tool: a drag from anywhere on a node draws an edge from it.
     if (key && props.tool === 'connect' && !readOnly && key.startsWith('node:') && view?.layout.nodes[parseRefKey(key).id]) {
       const b = view.layout.nodes[parseRefKey(key).id];
@@ -823,13 +846,17 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       }
       const b = r.kind === 'node' ? layout.nodes[r.id] : layout.groups[r.id];
       if (!b) return null;
-      // Tables have tighter corners (6 px) than other nodes.
-      const radius = r.kind === 'group' ? 12 : props.view?.diagram.nodes.find((n) => n.id === r.id)?.shape === 'table' ? 6 : NODE_R;
+      // Tables (6 px) and classes (4 px) have tighter corners than other nodes; pseudo-states are round.
+      const radius = r.kind === 'group' ? 12 : nodeRadius(props.view?.diagram.nodes.find((n) => n.id === r.id), b, NODE_R);
       return <rect key={cls + key} className={cx(cls, r.kind === 'group' && 'group')} x={b.x - pad} y={b.y - pad} width={b.w + pad * 2} height={b.h + pad * 2} rx={radius + pad} />;
     };
     const ports = (id: string, out: number, key: string) => {
       const b = layout.nodes[id];
       if (!b) return null;
+      // A pseudo-state (a 22 px start dot, a bar) is smaller than the handles' hit circles: they sit further out,
+      // so a click on the node itself selects it instead of starting a connection.
+      const shape = props.view?.diagram.nodes.find((n) => n.id === id)?.shape;
+      if (shape && SMALL_SHAPES.has(shape)) out = Math.max(out, 15 / s - Math.min(b.w, b.h) / 2);
       const pts = [
         { x: b.x + b.w + out, y: b.y + b.h / 2, side: 'r' },
         { x: b.x + b.w / 2, y: b.y + b.h + out, side: 'b' },
@@ -994,7 +1021,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
             box={editing.box}
             initial={editing.value}
             multiline={editing.key.startsWith('node:') && !editing.row}
-            kind={editing.row || view?.diagram.nodes.find((n) => `node:${n.id}` === editing.key)?.shape === 'table' ? 'group' : parseRefKey(editing.key).kind}
+            kind={editing.row || ['table', 'class'].includes(view?.diagram.nodes.find((n) => `node:${n.id}` === editing.key)?.shape ?? '') ? 'group' : parseRefKey(editing.key).kind}
             onDone={commitEdit}
           />
         )}

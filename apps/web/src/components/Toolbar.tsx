@@ -11,6 +11,20 @@ export type Tool = 'select' | 'connect';
 
 const QUICK: Shape[] = ['rounded', 'cylinder', 'person', 'diamond'];
 const MORE: Shape[] = SHAPES.filter((s) => !QUICK.includes(s) && s !== 'icon' && s !== 'text');
+/**
+ * Kinds whose diagrams have shapes of their own offer only those (and notes): a class diagram's boxes are classes,
+ * a state machine's are states and pseudo-states. Start and final states come from `[*]` transitions, so neither
+ * is offered anywhere; the other graph kinds offer every generic shape.
+ */
+const KIND_SHAPES: Record<string, { quick: Shape[]; more: Shape[] }> = {
+  class: { quick: ['rounded'], more: ['class', 'note'] },
+  state: { quick: ['rounded'], more: ['choice', 'bar', 'history', 'deep-history', 'note'] },
+};
+const OWN_SHAPES = new Set<Shape>(['class', 'start', 'final', 'choice', 'bar', 'history', 'deep-history']);
+/** The toolbar's own buttons for a diagram kind ("Add node" first). */
+export const quickShapes = (kind = 'graph'): Shape[] => KIND_SHAPES[kind]?.quick ?? QUICK;
+/** The More shapes menu for a diagram kind (after the quick shapes that moved into it). */
+export const moreShapes = (kind = 'graph'): Shape[] => KIND_SHAPES[kind]?.more ?? MORE.filter((s) => !OWN_SHAPES.has(s));
 
 function ToolButton(props: { label: string; shortcut?: string; on?: boolean; pressed?: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode; testId?: string; className?: string }) {
   return (
@@ -39,6 +53,8 @@ export function Toolbar(props: {
   onAutoLayout: () => void;
   hasPins: boolean;
   direction: string;
+  /** The diagram's kind: the More shapes menu offers its own (pseudo-states in a state machine). */
+  kind?: string;
   onDirection: (d: string) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -63,7 +79,7 @@ export function Toolbar(props: {
         <MousePointer2 />
       </ToolButton>
       <span className="tb-sep" />
-      {QUICK.map((s) => (
+      {quickShapes(props.kind).map((s) => (
         // On a narrow canvas only "Add node" stays in the bar; the other quick shapes move into More shapes.
         <ToolButton key={s} label={s === 'rounded' ? 'Add node' : `Add ${SHAPE_LABELS[s].toLowerCase()}`} onClick={() => props.onAddNode(s)} disabled={ro} className={s === 'rounded' ? undefined : 'tb-wide'}>
           <ShapeIcon shape={s} size={17} />
@@ -81,7 +97,7 @@ export function Toolbar(props: {
           <div className="tool-menu">
             <MenuLabel>Shapes</MenuLabel>
             <div className="tool-menu-grid">
-              {[...QUICK.slice(1), ...MORE].map((s) => (
+              {[...quickShapes(props.kind).slice(1), ...moreShapes(props.kind)].map((s) => (
                 <button
                   type="button"
                   role="menuitem"

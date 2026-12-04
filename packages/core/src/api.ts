@@ -3,7 +3,7 @@ import { describeSequence } from './sequence/describe.js';
 import { layoutDiagram } from './layout.js';
 import { renderSvg, type RenderOptions } from './render.js';
 import type { Diagnostic, Diagram, Layout } from './types.js';
-import { printCardinality, printRow } from './table.js';
+import { printBodyRow, printCardinality } from './table.js';
 
 export interface RenderResult {
   svg: string;
@@ -59,11 +59,31 @@ export function describe(d: Diagram): string {
       inGroup(g.id, depth + 1);
     }
     for (const n of d.nodes.filter((x) => x.parent === parent)) {
+      if (n.shape === 'class') {
+        // A class: its stereotype and members as they're written.
+        const extra = [n.stereotype ?? '', n.icon ? `icon ${n.icon}` : '', d.positions[n.id] ? 'pinned' : ''].filter(Boolean).join(', ');
+        const rows = n.rows ?? [];
+        lines.push(`${'  '.repeat(depth)}class ${n.id} "${q(n.label)}"${extra ? ` (${extra})` : ''}${rows.length ? ':' : ' (no members)'}`);
+        for (const r of rows) lines.push(`${'  '.repeat(depth + 1)}${q(printBodyRow(r, d.kind))}`);
+        continue;
+      }
+      if (n.rows && n.shape !== 'table') {
+        // A state with activity lines (entry / exit / do).
+        const extra = [n.shape !== 'rounded' ? n.shape : '', n.icon ? `icon ${n.icon}` : '', d.positions[n.id] ? 'pinned' : ''].filter(Boolean).join(', ');
+        lines.push(`${'  '.repeat(depth)}node ${n.id} "${q(n.label)}"${extra ? ` (${extra})` : ''}:`);
+        for (const r of n.rows) lines.push(`${'  '.repeat(depth + 1)}${q(printBodyRow(r, d.kind))}`);
+        continue;
+      }
+      if (d.kind === 'state' && (n.shape === 'start' || n.shape === 'final')) {
+        // `[*]`: written as [*] in edges, listed so edge ends resolve.
+        lines.push(`${'  '.repeat(depth)}${n.shape} ${n.id} ([*]${n.parent ? ` in ${n.parent}` : ''})`);
+        continue;
+      }
       if (n.rows) {
         // A table: its rows as they're written, one per line.
         const extra = [n.icon ? `icon ${n.icon}` : '', d.positions[n.id] ? 'pinned' : ''].filter(Boolean).join(', ');
         lines.push(`${'  '.repeat(depth)}table ${n.id} "${q(n.label)}"${extra ? ` (${extra})` : ''}${n.rows.length ? ':' : ' (no rows)'}`);
-        for (const r of n.rows) lines.push(`${'  '.repeat(depth + 1)}${q(printRow(r))}`);
+        for (const r of n.rows) lines.push(`${'  '.repeat(depth + 1)}${q(printBodyRow(r, d.kind))}`);
         continue;
       }
       const extra = [n.shape !== 'rounded' ? n.shape : '', n.icon ? `icon ${n.icon}` : '', d.positions[n.id] ? 'pinned' : ''].filter(Boolean).join(', ');
@@ -75,7 +95,8 @@ export function describe(d: Diagram): string {
   lines.push(`Edges (${d.edges.length}):`);
   for (const e of d.edges) {
     const card = printCardinality(e.arrowStart, e.arrowEnd);
-    const notes = [e.style !== 'solid' ? e.style : '', card ? `card ${card}` : ''].filter(Boolean).join(', ');
+    const ends = [e.fromLabel ? `from "${q(e.fromLabel)}"` : '', e.toLabel ? `to "${q(e.toLabel)}"` : ''];
+    const notes = [e.rel ?? '', e.style !== 'solid' && !e.rel ? e.style : '', card ? `card ${card}` : '', ...ends].filter(Boolean).join(', ');
     lines.push(`  ${e.id}${e.label ? ` "${q(e.label)}"` : ''}${notes ? ` (${notes})` : ''}`);
   }
   return lines.join('\n');

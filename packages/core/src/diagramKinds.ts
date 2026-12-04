@@ -31,6 +31,16 @@ export const DIAGRAM_KIND_INFO: DiagramKindInfo[] = [
     title: 'Sequence diagram',
     when: "How parts interact over time: a request's path through services, API call chains, login/OAuth/payment handshakes, retries and timeouts, who calls whom in what order. Messages are drawn top to bottom in line order, with alt/loop/par frames, notes and activations; from code, logs or traces of one flow, or a Mermaid sequenceDiagram.",
   },
+  {
+    name: 'class',
+    title: 'Class diagram (UML)',
+    when: 'Object-oriented and domain models: classes, interfaces and enums with their fields and methods, and how they relate: inheritance (extends), implementation, composition and aggregation, dependencies and associations with multiplicities ("1", "0..*"). "Draw the domain model", "how do these classes fit together", design patterns. Import a Mermaid classDiagram with import_diagram. For database tables and foreign keys pick er instead.',
+  },
+  {
+    name: 'state',
+    title: 'State machine',
+    when: 'Lifecycles and state machines: the statuses something moves through (an order, a job, a subscription, a ticket) and the events, guards and actions that move it, UI and protocol states, retries and failure paths. "What states can an order be in", "draw the job lifecycle". Import AWS Step Functions (Amazon States Language JSON, or a SAM/CloudFormation template) with import_diagram (from: "stepfunctions"), or a Mermaid stateDiagram. For a process of steps and decisions without states, a graph flowchart is simpler.',
+  },
 ];
 
 export const DIAGRAM_KINDS: string[] = DIAGRAM_KIND_INFO.map((k) => k.name);

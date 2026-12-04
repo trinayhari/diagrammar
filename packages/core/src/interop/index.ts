@@ -19,3 +19,5 @@ export { parseXml } from './xml.js';
 export type { XmlElement } from './xml.js';
 export { importSql } from './sql.js';
 export type { SqlImportOptions } from './sql.js';
+export { importStepFunctions, looksLikeStepFunctions } from './stepfunctions.js';
+export type { StepFunctionsImportOptions } from './stepfunctions.js';

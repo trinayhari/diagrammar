@@ -27,6 +27,41 @@ const EDGE_KEYS: Array<[string, string]> = [
   ['arrow', 'end head'],
   ['start', 'start head'],
   ['card', 'cardinality, e.g. "0..n:1" (many-to-one)'],
+  ['rel', 'UML relationship: extends, implements, composes…'],
+  ['from', 'text by the start: a multiplicity ("1") or role'],
+  ['to', 'text by the end: a multiplicity ("0..*") or role'],
+];
+/** UML relationships (`[rel: …]`), each written child → parent / whole → part. */
+export const RELS: Array<[string, string]> = [
+  ['extends', 'inheritance: child -> parent (hollow triangle)'],
+  ['implements', 'realization: class -> interface (dashed, hollow triangle)'],
+  ['composes', 'composition: whole -> part (filled diamond)'],
+  ['aggregates', 'aggregation: whole -> part (hollow diamond)'],
+  ['depends', 'dependency: user -> used (dashed, open arrow)'],
+  ['associates', 'association (open arrow; the default in a class diagram)'],
+];
+/** Attribute words a node of a kind takes alone (`Shape [abstract]`, `check [choice]`), and keys only that kind has. */
+export const KIND_NODE_FLAGS: Record<string, Array<[string, string]>> = {
+  class: [
+    ['interface', '«interface»'],
+    ['abstract', 'abstract class (name in italics)'],
+    ['enum', '«enumeration»'],
+  ],
+  state: [
+    ['choice', 'a choice pseudo-state (small diamond)'],
+    ['fork', 'a fork bar'],
+    ['join', 'a join bar'],
+    ['history', 'shallow history (H)'],
+    ['deep-history', 'deep history (H*)'],
+  ],
+};
+/** Types offered after `name:` in a class body. */
+export const MEMBER_TYPES = ['string', 'number', 'int', 'boolean', 'void', 'Date', 'List<>', 'Map<>', 'Promise<void>'];
+/** Member flags offered after `[` in a class body. */
+export const MEMBER_FLAG_OPTIONS: Array<[string, string]> = [
+  ['static', 'drawn underlined'],
+  ['abstract', 'drawn in italics'],
+  ['note', 'a comment drawn under the member'],
 ];
 const GROUP_KEYS: Array<[string, string]> = [
   ['kind', 'aws-cloud, region, vpc, private-subnet, k8s-cluster, namespace…'],
@@ -41,6 +76,9 @@ const HEAD_INFO: Record<string, string> = {
   many: "crow's foot: many",
   'one-or-many': "crow's foot: one or more",
   'zero-or-many': "crow's foot: zero or more",
+  triangle: 'UML: hollow triangle (inheritance)',
+  'hollow-diamond': 'UML: hollow diamond (aggregation)',
+  diamond: 'filled diamond (UML composition)',
 };
 /** Arrow heads, the plain ones first, then the crow's feet (core's list). */
 const HEADS = ['arrow', ...ARROW_HEADS.filter((h) => h !== 'arrow')];
@@ -140,11 +178,13 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
     const c = completionContext(before, isInLayout(doc, line.number), inTable);
     if (!c) return null;
     const from = line.from + c.from;
-    const sequence = () => parseCached(ctx.state.doc.toString()).diagram.kind === 'sequence';
+    const kindNow = () => parseCached(ctx.state.doc.toString()).diagram.kind;
+    const sequence = () => kindNow() === 'sequence';
     const ids = () => {
       const d = parseCached(ctx.state.doc.toString()).diagram;
       return [
-        ...d.nodes.map((n): Completion => ({ label: n.id, type: 'variable', detail: n.label !== n.id ? n.label : undefined, boost: 1 })),
+        // A state machine's start and final states are written [*], never by their ids.
+        ...d.nodes.filter((n) => n.explicit || (n.shape !== 'start' && n.shape !== 'final')).map((n): Completion => ({ label: n.id, type: 'variable', detail: n.label !== n.id ? n.label : undefined, boost: 1 })),
         ...d.groups.map((g): Completion => ({ label: g.id, type: 'namespace', detail: `group · ${g.label}` })),
       ];
     };
@@ -158,9 +198,19 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
     switch (c.kind) {
       case 'rowType':
         if (!c.prefix && !ctx.explicit && !before.trimEnd().endsWith(':')) return null;
+        // A state's activity lines are free text; a class's members take the language's types.
+        if (kindNow() === 'state') return null;
+        if (kindNow() === 'class') return { from, options: MEMBER_TYPES.map((t, i) => ({ label: t, type: 'type', boost: -i })), validFor: /^[\w<>[\]]*$/ };
         // In the order given (the most used first), not alphabetically.
         return { from, options: SQL_TYPES.map((t, i) => ({ label: t, type: 'type', boost: -i })), validFor: /^[\w()[\]]*$/ };
       case 'rowFlag':
+        if (kindNow() === 'state') return null;
+        if (kindNow() === 'class')
+          return {
+            from,
+            options: MEMBER_FLAG_OPTIONS.filter(([k]) => !c.used.includes(k)).map(([k, info], i) => ({ label: k, type: k === 'note' ? 'property' : 'keyword', detail: info, boost: -i, ...(k === 'note' ? { apply: 'note: "' } : {}) })),
+            validFor: /^[\w-]*$/,
+          };
         return {
           from,
           options: ROW_FLAG_OPTIONS.filter(([k]) => !c.used.includes(k)).map(([k, info], i) => ({ label: k, type: k === 'note' ? 'property' : 'keyword', detail: info, boost: -i, ...(k === 'note' ? { apply: 'note: "' } : {}) })),
@@ -168,11 +218,13 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
         };
       case 'attrKey': {
         const keys = c.target === 'edge' ? EDGE_KEYS : c.target === 'group' ? GROUP_KEYS : NODE_KEYS;
-        const flags = c.target === 'edge' && sequence() ? FLAG_KEYS : [];
+        const kind = kindNow();
+        const flags = c.target === 'edge' && kind === 'sequence' ? FLAG_KEYS : c.target === 'node' ? (KIND_NODE_FLAGS[kind] ?? []) : [];
+        const own: Array<[string, string]> = c.target === 'node' && kind === 'class' ? [['stereotype', 'any other stereotype, e.g. entity']] : [];
         return {
           from,
           options: [
-            ...keys.filter(([k]) => !c.used.includes(k)).map(([k, info]) => ({ label: k, type: 'property', detail: info, apply: `${k}: ` })),
+            ...[...keys, ...own].filter(([k]) => !c.used.includes(k)).map(([k, info]) => ({ label: k, type: 'property', detail: info, apply: `${k}: ` })),
             ...flags.filter(([k]) => !c.used.includes(k)).map(([k, info]) => ({ label: k, type: 'property', detail: info, apply: k })),
           ],
           validFor: /^[\w-]*$/,
@@ -180,11 +232,17 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
       }
       case 'attrValue': {
         let values: Completion[] = [];
-        if (c.key === 'shape') values = SHAPES.map((s) => ({ label: s, type: 'enum' }));
+        if (c.key === 'shape') {
+          // Pseudo-states are state machine shapes, a class box a class diagram's (core rejects them elsewhere).
+          const k = kindNow();
+          const state = ['start', 'final', 'choice', 'bar', 'history', 'deep-history'];
+          values = SHAPES.filter((s) => (state.includes(s) ? k === 'state' : s === 'class' ? k === 'class' : true)).map((s) => ({ label: s, type: 'enum' }));
+        }
         else if (c.key === 'kind') values = GROUP_KINDS.map((k) => ({ label: k, type: 'enum', detail: GROUP_KIND_INFO[k] }));
         else if (['color', 'fill', 'stroke', 'text'].includes(c.key))
           values = PALETTE_NAMES.map((n) => ({ label: n, type: 'constant', detail: PALETTE[n].accent, info: () => colorSwatch(n) }));
         else if (c.key === 'style') values = ['solid', 'dashed', 'dotted'].map((s) => ({ label: s, type: 'enum' }));
+        else if (c.key === 'rel' && c.target === 'edge') values = RELS.map(([r, info]) => ({ label: r, type: 'enum', detail: info }));
         else if (c.key === 'arrow' || c.key === 'start') values = HEADS.map((s) => ({ label: s, type: 'enum', detail: HEAD_INFO[s] }));
         else if (c.key === 'card')
           return { from, options: CARDINALITIES.map(([v, info], i) => ({ label: v, type: 'enum', detail: info, boost: -i, apply: quotedApply(v) })), validFor: /^"?[\w.:*-]*"?$/ };
@@ -214,6 +272,14 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
       case 'ref':
         // Notes and activations name participants only, never boxes.
         if (/^\s*(note|activate|deactivate)\s/.test(before)) return { from, options: ids().filter((o) => o.type === 'variable'), validFor: /^[\w.-]*$/ };
+        // A state machine's edge ends include [*] (start as a source, final state as a target); its own start/end
+        // nodes are written [*], never by id.
+        if (kindNow() === 'state')
+          return {
+            from,
+            options: [{ label: '[*]', type: 'keyword', detail: 'start / final state', boost: 2 }, ...ids()],
+            validFor: /^[\w.*[\]-]*$/,
+          };
         return rowRef(c.prefix) ?? { from, options: ids(), validFor: /^[\w.-]*$/ };
       case 'notePosition':
         if (!sequence()) return null;
@@ -228,6 +294,12 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
           { label: 'group', type: 'keyword', apply: 'group ', detail: 'id "Label" {' },
           ...(c.indented ? [] : ['kind', 'title', 'direction', 'theme', 'spacing'].map((k) => ({ label: k, type: 'keyword', apply: `${k} ` }))),
         ];
+        if (kindNow() === 'class')
+          kw.push(
+            { label: 'interface', type: 'keyword', apply: 'interface ', detail: 'Name { +method(): void }' },
+            { label: 'enum', type: 'keyword', apply: 'enum ', detail: 'Name { A; B }' },
+            { label: 'abstract class', type: 'keyword', apply: 'abstract class ', detail: 'Name { … }' },
+          );
         if (sequence()) {
           kw.push(...SEQUENCE_STARTS.map(([label, detail, apply]): Completion => ({ label, type: 'keyword', detail, apply })));
           if (!c.indented) kw.push({ label: 'autonumber', type: 'keyword', detail: 'number the messages' }, { label: 'mirror', type: 'keyword', apply: 'mirror ', detail: 'on | off | auto' });

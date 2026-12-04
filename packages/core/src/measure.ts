@@ -46,7 +46,8 @@ export function textWidth(text: string, fontSize: number, bold = false): number 
 export function wrapText(text: string, fontSize: number, maxWidth: number, bold = false): string[] {
   const out: string[] = [];
   for (const para of text.split('\n')) {
-    const words = para.split(/\s+/).filter(Boolean);
+    // A no-break space (U+00A0) keeps the words on each side together.
+    const words = para.split(/[ \t\r\f\v]+/).filter(Boolean);
     if (!words.length) {
       out.push('');
       continue;

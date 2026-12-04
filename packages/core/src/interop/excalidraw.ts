@@ -3,7 +3,7 @@
  * to their containers, arrows bound to the shapes they connect, and groups as rectangles (or frames). A layout with
  * extras (a sequence diagram) also gets its lifelines, bars, frames, notes and badges, with free (unbound) arrows.
  */
-import { INLINE_ICON, INLINE_ICON_GAP, nodeGeometry, layoutBounds } from '../layout.js';
+import { INLINE_ICON, INLINE_ICON_GAP, choiceGeometry, nodeGeometry, layoutBounds } from '../layout.js';
 import type { ArrowHead, Box, Diagram, DiagramNode, IconResolver, Layout, LayoutExtras, Point } from '../types.js';
 import { textWidth } from '../measure.js';
 import { TABLE_HEADER, TABLE_PAD_X, monoWidth, tableGeometry } from '../table.js';
@@ -11,6 +11,9 @@ import { paletteColor } from '../colors.js';
 import { edgeColor, guideColor, lineColor, type Theme } from '../style.js';
 import { BADGE_R, FRAME_LABEL_SIZE, FRAME_OP_SIZE, MSG_SIZE, NOTE_SIZE, messageLines } from '../sequence/layout.js';
 import { base64Encode, cssOr, groupColors, groupDepth, hash32, iconSvgDocument, nodeColors, opaque } from './common.js';
+import { CLASS_PAD_X, VIS_W, classGeometry, memberText } from '../class.js';
+import { PSEUDO } from '../outline.js';
+import { isRegion } from '../render.js';
 
 export interface ExcalidrawExportOptions {
   /** Embed icons as images: icon nodes become an image with a label below, shaped nodes get a small one beside their label. */
@@ -49,6 +52,8 @@ const ARROWHEADS: Record<ArrowHead, string | null> = {
   many: 'crowfoot_many',
   'one-or-many': 'crowfoot_one_or_many',
   'zero-or-many': 'crowfoot_many',
+  triangle: 'triangle_outline',
+  'hollow-diamond': 'diamond_outline',
 };
 
 /** Key badge text colors (light, dark), as Diagrammar draws them. */
@@ -146,10 +151,12 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
       continue;
     }
     const top = topGroup(diagram, g.id);
+    // A state machine's concurrent region is dashed and unfilled, as the SVG draws it.
+    const region = diagram.kind === 'state' && isRegion(diagram, g);
     base(id, 'rectangle', { x: p.x, y: p.y, w: box.w, h: box.h }, {
       strokeColor: opaque(c.stroke),
-      backgroundColor: c.fill ? opaque(c.fill) : 'transparent',
-      strokeStyle: c.dashed ? 'dashed' : 'solid',
+      backgroundColor: c.fill && !region ? opaque(c.fill) : 'transparent',
+      strokeStyle: c.dashed || region ? 'dashed' : 'solid',
       roundness: c.radius ? { type: 3 } : null,
       frameId: top && frameOf.get(top) ? frameOf.get(top) : null,
     });
@@ -205,6 +212,68 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
         }
         if (r.noteLines.length) free(`rownote-${k}`, r.noteLines.join('\n'), p.x + TABLE_PAD_X, cy + 14, { size: 11, color: muted });
       });
+      return id;
+    }
+    if (n.shape === 'class') {
+      // A UML class: the box (arrows bind to it), the name compartment and its «stereotype» and name, a divider
+      // over each compartment, a text per member; one group, so it moves as one.
+      const g = classGeometry(n);
+      const gid = 'g-' + id;
+      const muted = opaque(c.theme.mutedText);
+      const own = { groupIds: [gid], frameId };
+      base(id, 'rectangle', { x: p.x, y: p.y, w: box.w, h: box.h }, { ...style, backgroundColor: opaque(n.fill ? c.fill : c.theme.nodeFill), strokeWidth: 1, groupIds: [gid] });
+      base(uid('header', n.id), 'rectangle', { x: p.x, y: p.y, w: box.w, h: Math.min(g.header, box.h) }, { ...style, backgroundColor: opaque(c.colored || n.fill ? c.fill : c.theme.tileFill), strokeWidth: 1, link: null, groupIds: [gid] });
+      const free = (key: string, content: string, x: number, cy: number, o: { size: number; color: string; align?: 'left' | 'center' }) => {
+        const w = Math.ceil(textWidth(content, o.size) + 2);
+        const el = text(uid(key, n.id), content, { x: 0, y: 0 }, { size: o.size, color: o.color, align: o.align ?? 'left', topLeft: { x: o.align === 'center' ? x - w / 2 : x, y: cy - (o.size * 1.25) / 2 } });
+        Object.assign(el, own);
+        return el;
+      };
+      const nameCy = p.y + g.header - 18;
+      if (g.stereotype) free('stereotype', `«${g.stereotype}»`, p.x + box.w / 2, nameCy - 16, { size: 11, color: muted, align: 'center' });
+      free('classname', n.label, p.x + box.w / 2, nameCy, { size: 14, color: opaque(c.text), align: 'center' });
+      g.dividers.forEach((y, k) => {
+        if (k === 0 && y === g.header) return; // the header's own border
+        base(uid(`divider-${k}`, n.id), 'line', { x: p.x, y: p.y + y, w: box.w, h: 0 }, { ...own, strokeColor: opaque(c.stroke), points: [[0, 0], [box.w, 0]], lastCommittedPoint: null, startBinding: null, endBinding: null, startArrowhead: null, endArrowhead: null, roundness: null });
+      });
+      const anyVis = g.members.some((m) => m.row.visibility);
+      g.members.forEach((m, i) => {
+        const t = memberText(m.row);
+        const line = `${m.row.visibility ? m.row.visibility + ' ' : anyVis ? '  ' : ''}${t.name}${t.rest}`;
+        const el = free(`member-${i}-${m.row.name}`, line, p.x + CLASS_PAD_X, p.y + m.cy, { size: 13, color: opaque(c.text) });
+        // Excalidraw has no underline: a static member is marked with "$" (Mermaid's notation), abstract with "*".
+        if (m.row.static || m.row.abstract) el.text = el.originalText = line + (m.row.static ? ' $' : '') + (m.row.abstract ? ' *' : '');
+        if (m.noteLines.length) free(`membernote-${i}`, m.noteLines.join('\n'), p.x + CLASS_PAD_X + (anyVis ? VIS_W : 0), p.y + m.cy + 14, { size: 11, color: muted });
+      });
+      return id;
+    }
+    if (n.shape === 'start' || n.shape === 'final' || n.shape === 'history' || n.shape === 'deep-history' || n.shape === 'bar') {
+      // Pseudo-states: a filled dot, a ring around a dot, an "H" circle, a filled bar.
+      const ink = opaque(c.colored ? c.stroke : c.theme.text);
+      const fill = { ...style, strokeColor: ink, backgroundColor: ink, strokeWidth: 1 };
+      if (n.shape === 'bar') return base(id, 'rectangle', { x: p.x, y: p.y, w: box.w, h: box.h }, fill).id;
+      if (n.shape === 'start') return base(id, 'ellipse', { x: p.x + 2, y: p.y + 2, w: box.w - 4, h: box.h - 4 }, fill).id;
+      if (n.shape === 'final') {
+        const gid = 'g-' + id;
+        base(id, 'ellipse', { x: p.x, y: p.y, w: box.w, h: box.h }, { ...style, strokeColor: ink, backgroundColor: 'transparent', groupIds: [gid] });
+        base(uid('dot', key), 'ellipse', { x: p.x + 6, y: p.y + 6, w: box.w - 12, h: box.h - 12 }, { ...fill, groupIds: [gid] });
+        return id;
+      }
+      base(id, 'ellipse', { x: p.x, y: p.y, w: box.w, h: box.h }, style);
+      text(uid('label', key), n.shape === 'deep-history' ? 'H*' : 'H', { x: p.x + box.w / 2, y: p.y + box.h / 2 }, { size: 13, color: opaque(c.text), container: id }).frameId = frameId;
+      return id;
+    }
+    if (n.shape === 'choice') {
+      // A small diamond, its label (when it has one) beside or above it, as Diagrammar draws it.
+      const k = PSEUDO.choice;
+      const gid = 'g-' + id;
+      const cg = choiceGeometry(n);
+      base(id, 'diamond', { x: p.x + box.w / 2 - k / 2, y: p.y + box.h / 2 - k / 2, w: k, h: k }, { ...style, roundness: { type: 2 }, groupIds: [gid] });
+      if (label) {
+        const tw = Math.max(...geo.lines.map((l) => textWidth(l, 13)));
+        const cx = cg.anchor === 'start' ? p.x + cg.labelX + tw / 2 : p.x + cg.labelX;
+        text(uid('label', key), label, { x: cx, y: p.y + cg.labelTop + (geo.lines.length * 16) / 2 }, { size: 13, color: opaque(c.text) }).groupIds = [gid];
+      }
       return id;
     }
     const iconData = n.icon && n.shape !== 'person' ? opts.icons?.(n.icon) : undefined;
@@ -307,6 +376,17 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
         const center = route.label ? abs({ x: route.label.x + route.label.w / 2, y: route.label.y + route.label.h / 2 }) : midpoint(pts);
         text(uid('edgelabel', e.id), e.label, center, { size: 14, color: opaque(bgTheme.mutedText), container: id });
       }
+      // Multiplicities and role names by the ends, as free text beside the line.
+      const endText = (which: 'from' | 'to', t: string | undefined, tip: Point, next: Point) => {
+        if (!t) return;
+        const d = Math.hypot(next.x - tip.x, next.y - tip.y) || 1;
+        const u = { x: (next.x - tip.x) / d, y: (next.y - tip.y) / d };
+        const vertical = Math.abs(u.y) >= Math.abs(u.x);
+        const at = { x: tip.x + u.x * 22 + (vertical ? 6 + textWidth(t, 12) / 2 : 0), y: tip.y + u.y * 22 - (vertical ? 0 : 10) };
+        text(uid(`end${which}`, e.id), t, at, { size: 12, color: opaque(bgTheme.edgeLabelText) });
+      };
+      endText('from', e.fromLabel, pts[0], pts[1]);
+      endText('to', e.toLabel, pts[pts.length - 1], pts[pts.length - 2]);
     }
   };
 

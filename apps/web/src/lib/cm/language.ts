@@ -34,6 +34,10 @@ interface State {
   branch: boolean;
   /** Sequence diagrams: a note line (`note over a, b: …`), whose commas separate ids. */
   isNote: boolean;
+  /** The diagram kind from the `kind` line read so far ("graph" before one): class members and state activities read differently. */
+  kind: string;
+  /** Class members: inside a method's `( … )`. */
+  inParams: boolean;
 }
 
 interface Block {
@@ -48,6 +52,12 @@ const FRAME_START = /^(alt|opt|loop|par|break|critical)(?=\s*["{\[]|\s+[^\s:\-<.
 const NODE_OR_EDGE = /^\w+\s*(:|->|<-|--|\.\.|=>|==|&|\[)/;
 
 const ARROW = /^(<\.\.>|<->|<=>|\.\.>|<\.\.|->|<-|--|\.\.|=>|==)/;
+/** Edge attributes: in a state machine's transition label a "[" starts attributes only with one of these keys (else it's a guard). */
+const EDGE_ATTR_KEYS = ['style', 'color', 'thickness', 'arrow', 'start', 'card', 'rel', 'from', 'to', 'activate', 'deactivate', 'async', 'create', 'destroy'];
+/** Attribute words a class or a state machine's node takes alone: `Shape [abstract]`, `check [choice]`. */
+const KIND_FLAGS = ['abstract', 'interface', 'enum', 'choice', 'fork', 'join', 'history', 'deep-history'];
+/** In a class body, `#name` is a protected member, not a comment. */
+const PROTECTED_MEMBER = /^#[A-Za-z_$"]/;
 const ID = /^[A-Za-z_][A-Za-z0-9_]*(?:[-.][A-Za-z0-9_]+)*/;
 
 function startLine(state: State, stream: StringStream) {
@@ -63,12 +73,14 @@ function startLine(state: State, stream: StringStream) {
   const body = stream.string.slice(indent);
   const code = stripTrailingComment(body);
   state.commentAt = code.length < body.length ? indent + code.length : -1;
-  const line = (state.commentAt >= 0 ? stream.string.slice(0, state.commentAt) : stream.string).replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  // `[*]` (a state machine's start or end) is an edge end, not an attribute list.
+  const line = (state.commentAt >= 0 ? stream.string.slice(0, state.commentAt) : stream.string).replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/\[\*\]/g, '_');
   const head = line.split(/[:[]/)[0];
   state.isEdge = /(<\.\.>|<->|<=>|\.\.>|<\.\.|->|<-|--|\.\.|=>|==)/.test(head);
   state.row = null;
   state.inlineBody = false;
   state.closesTable = false;
+  state.inParams = false;
   const t = code.trim();
   if (state.inTable) {
     // Like the parser: a line ending in "{" means the table was never closed (it's read as what it is), and only
@@ -77,7 +89,7 @@ function startLine(state: State, stream: StringStream) {
       state.inTable = false;
       state.blocks.pop();
     } else if (t === '}') state.closesTable = true;
-    else if (!t.startsWith('#') && !t.startsWith('//')) state.row = 'name';
+    else if ((!t.startsWith('#') || (state.kind === 'class' && PROTECTED_MEMBER.test(t))) && !t.startsWith('//')) state.row = 'name';
   }
   // Remember where lines inside the innermost block start (not its closing brace, nor comments and blank lines).
   const top = state.blocks[state.blocks.length - 1];
@@ -109,6 +121,8 @@ export const diagrammarStreamParser: StreamParser<State> = {
     blocks: [],
     branch: false,
     isNote: false,
+    kind: 'graph',
+    inParams: false,
   }),
   copyState: (s) => ({ ...s, blocks: s.blocks.map((b) => ({ ...b })) }),
   token(stream, state) {
@@ -145,7 +159,7 @@ function tokenCode(stream: StringStream, state: State): string | null {
   const first = state.first;
   state.first = false;
 
-  if (first && (stream.match('#') || stream.match('//'))) {
+  if (first && !(state.row && state.kind === 'class' && PROTECTED_MEMBER.test(stream.string.slice(stream.pos))) && (stream.match('#') || stream.match('//'))) {
     stream.skipToEnd();
     return 'comment';
   }
@@ -203,7 +217,12 @@ function tokenCode(stream: StringStream, state: State): string | null {
     }
     if (!state.expectValue) {
       // A row's flags (pk, fk, unique, null) read as modifiers; `note:` is a key like any attribute's.
-      if (stream.match(/^[A-Za-z][\w-]*/)) return state.row && !/^\s*[:=]/.test(stream.string.slice(stream.pos)) ? 'modifier' : 'propertyName';
+      // A row's flags (pk, null, static…) and a class's or state's flags ([interface], [choice]) read as modifiers.
+      if (stream.match(/^[A-Za-z][\w-]*/)) {
+        const rest = stream.string.slice(stream.pos);
+        const bare = !/^\s*[:=]/.test(rest);
+        return bare && (state.row || (KIND_FLAGS.includes(stream.current().toLowerCase()) && /^\s*(,|\]|$)/.test(rest))) ? 'modifier' : 'propertyName';
+      }
       if (stream.eat(':') || stream.eat('=')) {
         state.expectValue = true;
         return 'punctuation';
@@ -221,6 +240,12 @@ function tokenCode(stream: StringStream, state: State): string | null {
   }
 
   if (state.inLabel) {
+    // A state machine's transition label keeps its guard: `error [retries > 3] / page`.
+    if (stream.peek() === '[' && state.kind === 'state' && state.isEdge && !isAttrStart(stream.string.slice(stream.pos))) {
+      stream.next();
+      stream.match(/^[^\]]*\]?/);
+      return 'labelName';
+    }
     if (stream.peek() === '[') {
       stream.next();
       state.inLabel = false;
@@ -238,6 +263,10 @@ function tokenCode(stream: StringStream, state: State): string | null {
   }
 
   if (state.directive) {
+    if (state.directive === 'kind') {
+      const v = /^[A-Za-z][\w-]*/.exec(stream.string.slice(stream.pos));
+      if (v) state.kind = v[0].toLowerCase();
+    }
     stream.skipToEnd();
     return state.directive === 'title' ? 'string' : 'atom';
   }
@@ -257,6 +286,8 @@ function tokenCode(stream: StringStream, state: State): string | null {
       state.isGroup = true;
       return 'keyword';
     }
+    // Class diagrams: `interface Drawable {`, `abstract class Shape`, `enum Color`, `class Circle`.
+    if (state.kind === 'class' && !NODE_OR_EDGE.test(stream.string.slice(stream.pos)) && stream.match(/^(abstract\s+class|class|interface|enum)(?=\s+[A-Za-z_])/)) return 'keyword';
     // Sequence diagrams: frames, their sections, notes, activations and numbering.
     const rest = stream.string.slice(stream.pos);
     if (!NODE_OR_EDGE.test(rest)) {
@@ -292,6 +323,8 @@ function tokenCode(stream: StringStream, state: State): string | null {
     if (stream.eat(',')) return 'punctuation';
   }
 
+  // `[*]`: a state machine's start (as a source) or final state (as a target).
+  if (stream.match('[*]')) return 'atom';
   if (stream.match(ARROW)) return 'operator';
   if (stream.eat('&')) return 'operator';
   if (stream.eat('{')) {
@@ -331,6 +364,45 @@ function openBody(stream: StringStream, state: State) {
   }
 }
 
+/**
+ * A class member, `+static name(params): type [flags]`: visibility as an operator, static/abstract as modifiers, the
+ * name like a property, parameters and types like types. Returns undefined for the parts the table row rules read
+ * (the type after ":", the flags).
+ */
+function tokenMember(stream: StringStream, state: State): string | null | undefined {
+  if (state.inParams) {
+    if (stream.eat(')')) {
+      state.inParams = false;
+      return 'punctuation';
+    }
+    if (stream.match(/^[^)]+/)) return 'typeName';
+    stream.next();
+    return null;
+  }
+  if (state.row === 'name') {
+    if (stream.match(/^[+\-#~](?![+\-#~])/)) return 'operator';
+    if (stream.match(/^(\{static\}|\{abstract\}|static|abstract)(?=[\s{]|$)/)) return 'modifier';
+    if (stream.peek() === '"') {
+      state.row = 'sep';
+      eatQuoted(stream);
+      return 'propertyName';
+    }
+    if (stream.match(/^[A-Za-z_$][\w$]*(?:<[^>]*>)?/)) {
+      state.row = 'sep';
+      return 'propertyName';
+    }
+    return undefined;
+  }
+  if (state.row === 'sep') {
+    if (stream.eat('(')) {
+      state.inParams = true;
+      return 'punctuation';
+    }
+    if (stream.match(/^[$*]/)) return 'modifier';
+  }
+  return undefined;
+}
+
 function eatQuoted(stream: StringStream) {
   stream.next();
   let escaped = false;
@@ -340,9 +412,15 @@ function eatQuoted(stream: StringStream) {
   }
 }
 
+/** Whether `text` (from a "[") starts an attribute list: its first key is an edge attribute followed by ":". */
+function isAttrStart(text: string): boolean {
+  const m = /^\[\s*([A-Za-z][\w-]*)\s*([:=,\]])/.exec(text);
+  return !!m && EDGE_ATTR_KEYS.includes(m[1].toLowerCase()) && (m[2] === ':' || m[2] === '=' || ['activate', 'deactivate', 'async', 'create', 'destroy'].includes(m[1].toLowerCase()));
+}
+
 /** One table row, `name: type [flags]`: the name like a property, the type like a type; flags go through the attribute rules. */
 function tokenRow(stream: StringStream, state: State): string | null {
-  if (state.inlineBody) {
+  if (state.inlineBody && !state.inParams) {
     if (stream.eat(';')) {
       state.row = 'name';
       return 'punctuation';
@@ -353,6 +431,21 @@ function tokenRow(stream: StringStream, state: State): string | null {
       state.blocks.pop();
       return 'brace';
     }
+  }
+  // A state's activity line (`entry / start timer`) is text, up to the end (or the next row of a one-line body).
+  if (state.kind === 'state') {
+    state.row = 'after';
+    if (stream.peek() === '"') {
+      eatQuoted(stream);
+      return 'labelName';
+    }
+    if (stream.match(state.inlineBody ? /^[^;}]+/ : /^.+/)) return 'labelName';
+    stream.next();
+    return null;
+  }
+  if (state.kind === 'class') {
+    const m = tokenMember(stream, state);
+    if (m !== undefined) return m;
   }
   if (stream.peek() === '[' && stream.string[stream.pos + 1] !== ']') {
     stream.next();

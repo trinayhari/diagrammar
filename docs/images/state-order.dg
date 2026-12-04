@@ -1,0 +1,28 @@
+kind state
+title "Order lifecycle"
+
+[*] -> cart
+cart -> checkout: checkout
+checkout -> cart: back
+checkout -> payment_check: submit
+payment_check: "Payment OK?" [choice]
+payment_check -> paid: [authorized]
+payment_check -> payment_failed: [declined]
+payment_failed: Payment failed {
+  entry / email customer
+}
+payment_failed -> checkout: retry [attempts < 3]
+payment_failed -> cancelled: give up
+
+group fulfilment "Fulfilment" {
+  [*] -> picking
+  picking -> packed: all items picked
+  packed -> shipped: carrier pickup
+  shipped -> delivered: delivered scan
+  delivered -> [*]
+}
+paid -> fulfilment
+fulfilment -> completed
+paid -> cancelled: cancel / refund
+cancelled -> [*]
+completed -> [*]

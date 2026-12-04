@@ -34,7 +34,7 @@ Commands:
   render <file>    Render a .dg file to PNG, SVG, draw.io, Mermaid or Excalidraw
   export <file>    Same as render: export a .dg file (-o out.svg|png|drawio|mmd|excalidraw)
   import <from> <path>
-                   Turn Terraform, Kubernetes, Helm, Compose, SQL, Mermaid, DOT or draw.io into a .dg file
+                   Turn Terraform, Kubernetes, Helm, Compose, SQL, Step Functions, Mermaid, DOT or draw.io into a .dg file
   check <files>    Check .dg files for errors (exit code 1 if any)
   init             Create a diagrams folder with an example and print MCP config snippets
   icons <status|install|clear>
@@ -98,7 +98,9 @@ Convert existing infrastructure or diagrams to Diagrammar source. <from> is one 
   helm         a chart folder (with Chart.yaml) or .tgz, rendered with "helm template" (needs helm)
   compose      a compose file, or a folder with compose.yaml / docker-compose.yml
   sql          SQL DDL (CREATE TABLE …, .sql), or a folder of migrations applied in file-name order → an ER diagram
-  mermaid      a Mermaid flowchart, erDiagram or sequenceDiagram (.mmd)
+  stepfunctions  AWS Step Functions: a state machine definition (.asl.json), or a SAM / CloudFormation
+               template (.yaml/.json) with AWS::StepFunctions::StateMachine → a state machine (also: sfn, asl)
+  mermaid      a Mermaid flowchart, erDiagram, sequenceDiagram, classDiagram or stateDiagram (.mmd)
   dot          a Graphviz file (.dot/.gv)
   drawio       a draw.io file (.drawio/.xml)
 "-" reads from stdin. Without -o or --name the source is printed to stdout; notes go to stderr.
@@ -124,6 +126,7 @@ Examples:
   diagrammar import terraform ./infra -o infra.dg
   diagrammar import helm ./charts/web -f values-prod.yaml --name k8s/web
   diagrammar import sql ./db/migrations -o schema.dg
+  diagrammar import stepfunctions statemachine/order.asl.json -o order-flow.dg
   kubectl get deploy,svc,ing -o yaml | diagrammar import kubernetes - -o cluster.dg`,
   check: `Usage: diagrammar check [files or folders...]
 

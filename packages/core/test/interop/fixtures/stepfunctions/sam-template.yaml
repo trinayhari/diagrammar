@@ -1,0 +1,56 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Nightly report generation
+
+Resources:
+  ReportFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: report.handler
+      Runtime: nodejs20.x
+
+  ReportStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Name: nightly-report
+      DefinitionSubstitutions:
+        ReportFunctionArn: !GetAtt ReportFunction.Arn
+      Policies:
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ReportFunction
+      Definition:
+        Comment: Build and publish the nightly report
+        StartAt: GatherData
+        States:
+          GatherData:
+            Type: Task
+            Resource: arn:aws:states:::athena:startQueryExecution.sync
+            Parameters:
+              QueryString: SELECT * FROM sales
+            Next: BuildReport
+          BuildReport:
+            Type: Task
+            Resource: arn:aws:states:::lambda:invoke
+            Parameters:
+              FunctionName: ${ReportFunctionArn}
+              Payload.$: $
+            Retry:
+              - ErrorEquals: [States.ALL]
+                MaxAttempts: 2
+            Next: IsEmpty
+          IsEmpty:
+            Type: Choice
+            Choices:
+              - Variable: $.rows
+                NumericEquals: 0
+                Next: NothingToSend
+            Default: Publish
+          NothingToSend:
+            Type: Succeed
+          Publish:
+            Type: Task
+            Resource: arn:aws:states:::sns:publish
+            Parameters:
+              TopicArn: !Ref ReportTopic
+              Message.$: $.summary
+            End: true

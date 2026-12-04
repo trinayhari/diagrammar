@@ -1,6 +1,6 @@
 ---
 name: diagramming
-description: Draw and edit diagrams (architecture, infrastructure, flowcharts, data flows, org charts, database schemas / ER diagrams, sequence diagrams of who calls whom) with the Diagrammar MCP server, so they render cleanly and stay editable by people in the Diagrammar editor. Use whenever a task asks for a diagram, a picture of a system, or a visual explanation of how parts connect.
+description: Draw and edit diagrams (architecture, infrastructure, flowcharts, data flows, org charts, database schemas / ER diagrams, sequence diagrams of who calls whom, UML class diagrams, state machines and lifecycles) with the Diagrammar MCP server, so they render cleanly and stay editable by people in the Diagrammar editor. Use whenever a task asks for a diagram, a picture of a system, or a visual explanation of how parts connect.
 ---
 
 # Diagramming with Diagrammar
@@ -15,7 +15,7 @@ drag, rename and restyle what you made. Write diagrams so a person can keep edit
 | `diagram_syntax` | Read the language (do this once per session before your first diagram). `example: "aws-serverless"` returns a full example. |
 | `search_icons` | Find icon names: the official cloud icons (`aws:lambda`, `azure:functions`, `gcp:bigquery`, `k8s:pod`), product logos (`logos:postgresql`) and generic icons (`lucide:user`). Never guess icon names. |
 | `create_diagram` | Make a new diagram. Returns diagnostics, a summary, the editor link and a PNG to check. |
-| `import_diagram` | Start from what exists: Terraform, Kubernetes manifests, Helm charts, Docker Compose, SQL DDL or migrations (an ER diagram), Mermaid, DOT or draw.io (`source` text or a `path` to a file or folder). Saves and renders it like `create_diagram`, with notes on what was approximated. |
+| `import_diagram` | Start from what exists: Terraform, Kubernetes manifests, Helm charts, Docker Compose, SQL DDL or migrations (an ER diagram), AWS Step Functions (a state machine), Mermaid, DOT or draw.io (`source` text or a `path` to a file or folder). Saves and renders it like `create_diagram`, with notes on what was approximated. |
 | `edit_diagram` | Change an existing diagram with operations (`add_node`, `update_node`, `add_edge`, `remove_node`, `add_group`, `add_row`/`update_row`/`remove_row` for tables, …). **Prefer this for changes**: it keeps the human's layout, comments and formatting. |
 | `read_diagram` | Read a diagram's current source before editing it — a person may have changed it. |
 | `update_diagram` | Replace the whole source (only for rewrites; pass `baseVersion` from `read_diagram`). |
@@ -27,7 +27,8 @@ drag, rename and restyle what you made. Write diagrams so a person can keep edit
    ("Choosing a kind"). Things and how they connect is a graph (the default, no kind line); for any other kind,
    start the source with `kind <name>` and read `diagram_syntax` with `kind: "<name>"` once. A request's path through
    services, a login/OAuth/payment handshake, retries and timeouts, "who calls whom in what order" is
-   `kind sequence`, not a graph with numbered edge labels.
+   `kind sequence`, not a graph with numbered edge labels. Classes, interfaces and how they inherit or compose is
+   `kind class`; "what states can an order/job be in and what moves it" is `kind state`, not a flowchart.
 1. Plan the diagram first: the audience, the 5–25 things that matter, the boundaries (groups), and the
    main flow direction. One idea per diagram; split big systems into an overview plus detail diagrams.
 2. `diagram_syntax` (first time), `search_icons` for any product logos you want.
@@ -45,7 +46,9 @@ another diagram tool, import it instead of retyping it, then edit the result int
    `{"from": "kubernetes", "path": "deploy/k8s"}`, `{"from": "helm", "path": "charts/web", "values": ["charts/web/values-prod.yaml"]}`
    (needs `helm` installed; otherwise run `helm template` yourself and import the YAML as `kubernetes`),
    `{"from": "compose", "path": "."}`, `{"from": "sql", "path": "db/migrations"}` (CREATE TABLE DDL, or a folder of
-   migrations applied in file-name order → a `kind er` schema), or `{"from": "mermaid", "source": "flowchart LR ..."}`.
+   migrations applied in file-name order → a `kind er` schema), `{"from": "stepfunctions", "path": "statemachine/order.asl.json"}`
+   (Amazon States Language, or a SAM/CloudFormation template → a `kind state` machine), or
+   `{"from": "mermaid", "source": "flowchart LR ..."}` (also classDiagram, stateDiagram, erDiagram, sequenceDiagram).
    For an overview of a microservices app, add `"foldServices": true` (each Service drawn as its workload).
    `path` must be inside the folder the server runs in or the workspace; for other files, pass their text as `source`.
 2. Read the importer's notes (what it approximated or left out, objects defined twice) and look at the image.
@@ -99,5 +102,13 @@ fn ..> stripe: charge (async)
   `{"op": "add_edge", "from": "api", "to": "db", "label": "SELECT", "after": "user->api"}`, `move_edge`,
   `reorder_node`, `add_frame` with `around`, `add_note` (ids come from the summary: messages `from->to`, frames
   `alt1`, notes `note1`).
+- Class diagrams (`kind class`): one box per class with `{ … }` members (`+name: type`, `+area(): number`, `-x`,
+  `#y`, `static`), `[interface]` / `[enum]` / `[abstract]`, and every relationship written from the child, the whole
+  or the user: `Circle -> Shape [rel: extends]`, `Card -> PaymentMethod [rel: implements]`,
+  `Order -> Line [rel: composes, from: "1", to: "1..*"]`, `A -> B [rel: depends]`. Show the API and the fields that
+  carry the model, not getters/setters; 4–12 classes. Add members with `add_row` (`name: "+area(): number"`).
+- State machines (`kind state`): `[*] -> first`, transitions `a -> b: event [guard] / action`, `last -> [*]`,
+  `x [choice]` for a data-dependent branch, a `group` for a composite state (its own `[*]` inside). Name states as
+  statuses and transitions as events; include the failure and cancel paths.
 - Files are `.dg` (older workspaces may still have `.fd` files, which work the same); diagram names are paths
   without the extension (`payments/checkout`).

@@ -8,7 +8,7 @@ import type { ArrowOp } from '../parser.js';
 import { PALETTE, paletteEntry, tint } from '../colors.js';
 import { groupStyle, nodeColors as styleNodeColors, themeOf, type Theme } from '../style.js';
 import type { ArrowHead, Attrs, DiagramGroup, DiagramNode, Direction, EdgeStyle, Point, TableRow } from '../types.js';
-import { printRow } from '../table.js';
+import { printBodyRow } from '../table.js';
 
 /** What every importer returns: Diagrammar source plus human/agent-readable notes on what was approximated or skipped. */
 export interface ImportResult {
@@ -322,10 +322,14 @@ interface BEdge {
   op: ArrowOp;
   label?: string;
   attrs: Attrs;
+  /** The group the edge is written in (where a state machine's `[*]` is that group's start or end). */
+  scope?: string;
 }
 
 /** Builds Diagrammar source: directives, then top-level nodes, then groups with their members, then edges, then layout. */
 export class SourceBuilder {
+  /** The diagram kind (`kind class`), printed first; leave it out for a graph. */
+  kind?: string;
   title?: string;
   direction?: Direction;
   theme?: string;
@@ -374,12 +378,12 @@ export class SourceBuilder {
   }
 
   /** Add an edge. With `dedupe`, an identical from/to/op/label edge is added only once. */
-  edge(from: string, to: string, opts: { op?: ArrowOp; label?: string; attrs?: Attrs; dedupe?: boolean } = {}) {
+  edge(from: string, to: string, opts: { op?: ArrowOp; label?: string; attrs?: Attrs; dedupe?: boolean; scope?: string } = {}) {
     const op = opts.op ?? '->';
-    const key = `${from}\u0000${to}\u0000${op}\u0000${opts.label ?? ''}`;
+    const key = `${from}\u0000${to}\u0000${op}\u0000${opts.label ?? ''}\u0000${opts.scope ?? ''}`;
     if (opts.dedupe && this.edgeKeys.has(key)) return;
     this.edgeKeys.add(key);
-    this.edges.push({ from, to, op, label: opts.label || undefined, attrs: clean(opts.attrs ?? {}) });
+    this.edges.push({ from, to, op, label: opts.label || undefined, attrs: clean(opts.attrs ?? {}), ...(opts.scope ? { scope: opts.scope } : {}) });
   }
 
   hasEdge(from: string, to: string) {
@@ -418,6 +422,7 @@ export class SourceBuilder {
   /** The formatted Diagrammar source. */
   toString(): string {
     const out: string[] = [];
+    if (this.kind && this.kind !== 'graph') out.push(`kind ${this.kind}`);
     if (this.title) out.push(`title ${quoteAlways(this.title)}`);
     if (this.direction && this.direction !== 'right') out.push(`direction ${this.direction}`);
     else if (this.direction) out.push(`direction right`);
@@ -430,7 +435,8 @@ export class SourceBuilder {
     const topNodes = [...this.nodes.values()].filter(
       (n) => (!n.parent || !this.groups.has(n.parent)) && !(this.omitBareNodes && n.label === undefined && !Object.keys(n.attrs).length && !n.rows && inEdge.has(n.id)),
     );
-    if (topNodes.length) blocks.push(topNodes.map((n) => printNodeLine(n)));
+    const kind = this.kind ?? 'graph';
+    if (topNodes.length) blocks.push(topNodes.map((n) => printNodeLine(n, '', kind)));
     const membersOf = new Map<string, BNode[]>();
     for (const n of this.nodes.values()) if (n.parent && this.groups.has(n.parent)) membersOf.set(n.parent, [...(membersOf.get(n.parent) ?? []), n]);
     const subgroupsOf = new Map<string, BGroup[]>();
@@ -445,15 +451,18 @@ export class SourceBuilder {
       printing.add(g.id); // a parent cycle (g inside itself) prints each group once
       const members = membersOf.get(g.id) ?? [];
       const subgroups = (subgroupsOf.get(g.id) ?? []).filter((x) => !printing.has(x.id));
-      if (!members.length && !subgroups.length) return [`${indent}${head} {}`];
+      const inner = this.edges.filter((e) => e.scope === g.id);
+      if (!members.length && !subgroups.length && !inner.length) return [`${indent}${head} {}`];
       lines.push(`${indent}${head} {`);
-      for (const n of members) lines.push(printNodeLine(n, indent + '  '));
+      for (const n of members) lines.push(printNodeLine(n, indent + '  ', kind));
       for (const sg of subgroups) lines.push(...printGroup(sg, indent + '  '));
+      for (const e of inner) lines.push(indent + '  ' + printEdge([[e.from], [e.to]], [e.op], e.label, e.attrs));
       lines.push(`${indent}}`);
       return lines;
     };
     for (const g of this.groups.values()) if (!g.parent || !this.groups.has(g.parent)) blocks.push(printGroup(g, ''));
-    if (this.edges.length) blocks.push(this.edges.map((e) => printEdge([[e.from], [e.to]], [e.op], e.label, e.attrs)));
+    const outer = this.edges.filter((e) => !e.scope || !this.groups.has(e.scope));
+    if (outer.length) blocks.push(outer.map((e) => printEdge([[e.from], [e.to]], [e.op], e.label, e.attrs)));
     const pins = Object.entries(this.positions).filter(([id]) => this.nodes.has(id));
     if (pins.length) blocks.push(['layout {', ...pins.map(([id, p]) => `  ${id}: ${Math.round(p.x)}, ${Math.round(p.y)}`), '}']);
     const head = out.length ? [out.join('\n')] : [];
@@ -461,12 +470,12 @@ export class SourceBuilder {
   }
 }
 
-function printNodeLine(n: BNode, indent = ''): string {
+function printNodeLine(n: BNode, indent = '', kind = 'graph'): string {
   let s = indent + n.id;
   if (n.label !== undefined && n.label !== n.id) s += ': ' + printLabel(n.label);
   const a = printAttrs(n.attrs);
   if (a) s += ' ' + a;
-  if (n.rows) s += n.rows.length ? ` {\n${n.rows.map((r) => `${indent}  ${printRow(r)}\n`).join('')}${indent}}` : ' {}';
+  if (n.rows) s += n.rows.length ? ` {\n${n.rows.map((r) => `${indent}  ${printBodyRow(r, kind)}\n`).join('')}${indent}}` : ' {}';
   return s;
 }
 

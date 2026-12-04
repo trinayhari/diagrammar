@@ -2,7 +2,8 @@ import { layoutSequence, extrasBoxes } from './sequence/layout.js';
 import type ELKConstructor from 'elkjs/lib/elk.bundled.js';
 import type { Box, Diagram, DiagramGroup, DiagramNode, EdgeRoute, Layout, Point } from './types.js';
 import { textWidth, wrapText } from './measure.js';
-import { ICON_FIGURE, PERSON_BODY_Y, PERSON_FIGURE, nodeOutline, rayToOutline } from './outline.js';
+import { ICON_FIGURE, PERSON_BODY_Y, PERSON_FIGURE, PSEUDO, nodeOutline, rayToOutline } from './outline.js';
+import { CLASS_NAME_SIZE, classGeometry, isInheritance } from './class.js';
 import { groupHeader } from './style.js';
 import { TABLE_HEADER, TABLE_TITLE_SIZE, rowAnchor, tableGeometry } from './table.js';
 
@@ -60,12 +61,65 @@ function labelLines(text: string, size: number, maxW: number, fixed: boolean): s
   return lines;
 }
 
+/** A state's activity lines (`entry / start timer`): 11.5/400 on a 16 px line, under a divider 6 px below the label. */
+export const ACTIVITY_SIZE = 11.5;
+export const ACTIVITY_LINE = 16;
+const ACTIVITY_PAD = 6;
+
+/** The height a state's activity lines add under its label (0 without them). */
+export function activityHeight(n: DiagramNode): number {
+  if (!n.rows?.length || n.shape === 'table' || n.shape === 'class') return 0;
+  return ACTIVITY_PAD + n.rows.length * ACTIVITY_LINE + ACTIVITY_PAD;
+}
+
+/**
+ * A choice pseudo-state: a 30 px diamond in the middle of its box (edges attach at its points), and its label, when
+ * it isn't the id, beside the diamond's upper right (flowing up or down) or above it (flowing left or right), the box
+ * grown symmetrically so the diamond stays centered.
+ */
+export function choiceGeometry(n: DiagramNode): { w: number; h: number; lines: string[]; sub: string[]; labelX: number; labelTop: number; anchor: 'start' | 'middle' } {
+  const k = PSEUDO.choice;
+  const lines = n.label && n.label !== n.id ? labelLines(n.label, ICON_LABEL_SIZE, ICON_LABEL_MAX, false) : [];
+  const sub = n.sublabel ? wrapText(n.sublabel, SUB_SIZE, ICON_LABEL_MAX) : [];
+  const cw = Math.max(0, ...lines.map((l) => textWidth(l, ICON_LABEL_SIZE)), ...sub.map((l) => textWidth(l, SUB_SIZE)));
+  const th = lines.length * ICON_LINE_HEIGHT + (sub.length ? sub.length * SUB_LINE_HEIGHT + 1 : 0);
+  if (!th) return { w: n.width ?? k, h: n.height ?? k, lines, sub, labelX: 0, labelTop: 0, anchor: 'start' };
+  if (n.labelSide === 'top') {
+    const h = k + 2 * (th + 4);
+    return { w: Math.ceil(Math.max(k, cw + 8)), h, lines, sub, labelX: Math.ceil(Math.max(k, cw + 8)) / 2, labelTop: h / 2 - k / 2 - 4 - th, anchor: 'middle' };
+  }
+  const w = Math.ceil(k + 2 * (10 + cw));
+  const h = Math.ceil(Math.max(k, 2 * (th + 4)));
+  return { w, h, lines, sub, labelX: w / 2 + 12, labelTop: h / 2 - 4 - th, anchor: 'start' };
+}
+
 /** Size of a node and its wrapped label lines. Shared by layout and renderer. */
 export function nodeGeometry(n: DiagramNode): NodeGeometry {
   if (n.shape === 'table') {
     const t = tableGeometry(n);
     return { w: t.w, h: t.h, lines: [n.label], sub: [], fontSize: TABLE_TITLE_SIZE, lineHeight: LINE_HEIGHT };
   }
+  if (n.shape === 'class') {
+    const c = classGeometry(n);
+    return { w: c.w, h: c.h, lines: [n.label], sub: [], fontSize: CLASS_NAME_SIZE, lineHeight: LINE_HEIGHT };
+  }
+  if (n.shape === 'start' || n.shape === 'final' || n.shape === 'history' || n.shape === 'deep-history') {
+    const d = PSEUDO[n.shape === 'deep-history' ? 'history' : n.shape];
+    return { w: n.width ?? d, h: n.height ?? d, lines: [], sub: [], fontSize: FONT_SIZE, lineHeight: LINE_HEIGHT };
+  }
+  if (n.shape === 'bar') return { w: n.width ?? 64, h: n.height ?? 8, lines: [], sub: [], fontSize: FONT_SIZE, lineHeight: LINE_HEIGHT };
+  if (n.shape === 'choice') {
+    const c = choiceGeometry(n);
+    return { w: c.w, h: c.h, lines: c.lines, sub: c.sub, fontSize: ICON_LABEL_SIZE, lineHeight: ICON_LINE_HEIGHT };
+  }
+  const g = shapeGeometry(n);
+  const act = activityHeight(n);
+  if (!act) return g;
+  const rowsW = Math.max(...n.rows!.map((r) => textWidth(r.name, ACTIVITY_SIZE))) + 2 * PAD_X;
+  return { ...g, w: n.width ?? Math.ceil(Math.max(g.w, rowsW)), h: n.height ?? g.h + act };
+}
+
+function shapeGeometry(n: DiagramNode): NodeGeometry {
   const figure = figureNode(n);
   // Notes are written smaller and lighter, as annotations (12/400).
   const fontSize = figure ? ICON_LABEL_SIZE : n.shape === 'note' ? 12 : FONT_SIZE;
@@ -76,7 +130,8 @@ export function nodeGeometry(n: DiagramNode): NodeGeometry {
   const sub = n.sublabel ? wrapText(n.sublabel, SUB_SIZE, Math.max(maxW, 140)) : [];
   const subW = Math.max(0, ...sub.map((l) => textWidth(l, SUB_SIZE) * 0.975));
   const tw = Math.max(0, ...lines.map((l) => textWidth(l, fontSize))) + iconW;
-  const cw = Math.max(tw, subW);
+  // A sublabel sits beside the inline icon too, so it needs the icon's room as the label does.
+  const cw = Math.max(tw, subW + (sub.length ? iconW : 0));
   const subH = sub.length ? sub.length * SUB_LINE_HEIGHT + (figure ? 1 : 2) : 0;
   const th = lines.length * lineHeight + subH;
   let w: number;
@@ -203,7 +258,11 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
   // flow and enter the next one on the side facing back; top to bottom, both ends use the left side, so a line runs
   // down beside the tables instead of stepping each one further right.
   const tables = new Map(d.nodes.filter((n) => n.shape === 'table').map((n) => [n.id, n]));
-  const reversed = backEdges(d);
+  // A class diagram draws superclasses and interfaces above what extends them (left of it, flowing right): those
+  // edges are laid out upside down. Flowing up or left, an edge's target already comes first.
+  const flip = new Set(d.kind === 'class' && (d.direction === 'down' || d.direction === 'right') ? d.edges.filter((e) => isInheritance(e.rel)).map((e) => e.id) : []);
+  const back = backEdges(flip.size ? { ...d, edges: d.edges.map((e) => (flip.has(e.id) ? { ...e, from: e.to, to: e.from } : e)) } : d);
+  const reversed = flip.size ? new Set(d.edges.filter((e) => flip.has(e.id) !== back.has(e.id)).map((e) => e.id)) : back;
   const [outSide, inSide] = d.direction === 'left' ? (['W', 'E'] as const) : d.direction === 'right' ? (['E', 'W'] as const) : (['W', 'W'] as const);
   // Where each edge's ends attach: [elk source, elk target] as `table, row key, side` (undefined for a non-table end).
   type End = { node: string; key: string; side: 'W' | 'E' } | undefined;
@@ -229,8 +288,23 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
       sharing.get(k)!.push(`${id}\u241f${i}`);
     });
   const portOf = new Map<string, string>();
+  // A choice's lines meet its diamond's points: one port where the flow comes in, one where it goes on.
+  const choiceSides = { down: ['NORTH', 'SOUTH'], up: ['SOUTH', 'NORTH'], right: ['WEST', 'EAST'], left: ['EAST', 'WEST'] }[d.direction];
+  for (const e of d.edges) {
+    const [src, dst] = reversed.has(e.id) ? [e.to, e.from] : [e.from, e.to];
+    if (src !== dst && d.nodes.find((n) => n.id === src)?.shape === 'choice') portOf.set(`${e.id}\u241f0`, `${src}\u241fout`);
+    if (src !== dst && d.nodes.find((n) => n.id === dst)?.shape === 'choice') portOf.set(`${e.id}\u241f1`, `${dst}\u241fin`);
+  }
   for (const n of d.nodes) {
     const g = nodeGeometry(n);
+    if (n.shape === 'choice') {
+      const k = PSEUDO.choice / 2;
+      const at = (side: string) =>
+        side === 'NORTH' ? { x: g.w / 2, y: g.h / 2 - k } : side === 'SOUTH' ? { x: g.w / 2, y: g.h / 2 + k } : side === 'WEST' ? { x: g.w / 2 - k, y: g.h / 2 } : { x: g.w / 2 + k, y: g.h / 2 };
+      const ports = (['in', 'out'] as const).map((p, i) => ({ id: `${n.id}\u241f${p}`, ...at(choiceSides[i]), width: 0, height: 0, layoutOptions: { 'elk.port.side': choiceSides[i] } }));
+      push(n.parent, { id: n.id, width: g.w, height: g.h, ports, layoutOptions: { 'elk.portConstraints': 'FIXED_POS' } });
+      continue;
+    }
     if (!tables.has(n.id)) {
       push(n.parent, { id: n.id, width: g.w, height: g.h });
       continue;
@@ -286,6 +360,8 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
       'elk.layered.spacing.nodeNodeBetweenLayers': String(Math.round((d.kind === 'er' ? 90 : 70) * sp)),
       'elk.spacing.nodeNode': String(Math.round(40 * sp)),
       'elk.layered.spacing.edgeNodeBetweenLayers': String(Math.round(24 * sp)),
+      // Self-transitions and a class's association to itself loop wide enough for their labels.
+      ...(d.kind === 'state' || d.kind === 'class' ? { 'elk.spacing.nodeSelfLoop': String(Math.round(22 * sp)) } : {}),
       'elk.spacing.edgeNode': String(Math.round(20 * sp)),
       'elk.spacing.edgeEdge': String(Math.round(12 * sp)),
       'elk.spacing.edgeLabel': '6',
@@ -650,8 +726,8 @@ function straightenSteps(d: Diagram, layout: Layout, routes: EdgeRoute[]) {
     const box = layout.nodes[id];
     if (!box) return undefined;
     const n = nodeById.get(id)!;
-    // A line at a table stays on the row it attaches to.
-    if (n.shape === 'table') return undefined;
+    // A line at a table stays on the row it attaches to, one at a choice on its diamond's point.
+    if (n.shape === 'table' || n.shape === 'choice') return undefined;
     if (iconish(n)) return figureRange(n, box, horizontal);
     return horizontal ? [box.y + 6, box.y + box.h - 6] : [box.x + 6, box.x + box.w - 6];
   };

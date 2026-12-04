@@ -9,6 +9,8 @@ const KEYWORDS = new Set([
   // Mermaid sequence diagrams
   'sequenceDiagram', 'participant', 'actor', 'autonumber', 'activate', 'deactivate', 'alt', 'else', 'opt', 'loop', 'par',
   'and', 'critical', 'option', 'break', 'rect', 'box', 'Note', 'note', 'over', 'create', 'destroy',
+  // Mermaid class and state diagrams
+  'classDiagram', 'classDiagram-v2', 'namespace', 'stateDiagram', 'stateDiagram-v2', 'state',
   // DOT
   'digraph', 'strict', 'node', 'edge',
   // Terraform

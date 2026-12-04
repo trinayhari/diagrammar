@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse } from '@diagrammar/core';
 import { describe, expect, it } from 'vitest';
-import { detectFileFormat, detectFormat, drawioPages, runImport, sniffFormat, suggestImportName } from '../src/lib/importers';
+import { detectFileFormat, detectFormat, drawioPages, importable, runImport, sniffFormat, suggestImportName } from '../src/lib/importers';
 
 const FIX = fileURLToPath(new URL('../../../packages/core/test/interop/fixtures/', import.meta.url));
 const fixture = (p: string) => ({ path: p.split('/').pop()!, content: readFileSync(FIX + p, 'utf8') });
@@ -149,5 +149,45 @@ describe('SQL import', () => {
     expect(r.warnings).toEqual([expect.stringMatching(/Skipped 1 down migration/)]);
     expect(suggestImportName(files, r.source, [], 'sql')).toBe('schema');
     expect(suggestImportName([{ path: 'blog.sql', content: '' }], r.source, [], 'sql')).toBe('blog');
+  });
+});
+
+describe('Step Functions import', () => {
+  it('detects ASL JSON and SAM / CloudFormation templates by content, as files or pasted', () => {
+    const asl = fixture('stepfunctions/order-processing.asl.json');
+    const sam = fixture('stepfunctions/sam-template.yaml');
+    expect(detectFileFormat(asl)).toBe('stepfunctions');
+    expect(detectFileFormat(sam)).toBe('stepfunctions');
+    expect(sniffFormat(asl.content)).toBe('stepfunctions');
+    expect(sniffFormat(sam.content)).toBe('stepfunctions');
+    expect(sniffFormat('StartAt: A\nStates:\n  A:\n    Type: Pass\n    End: true\n')).toBe('stepfunctions');
+    expect(sniffFormat('{"Resources": {"M": {"Type": "AWS::StepFunctions::StateMachine"}}}')).toBe('stepfunctions');
+    // Minified ASL, on one line.
+    expect(sniffFormat('{"StartAt":"A","States":{"A":{"Type":"Pass","End":true}}}')).toBe('stepfunctions');
+    // A folder drop takes .asl.json but not every JSON file.
+    expect(importable('sfn/order.asl.json')).toBe(true);
+    expect(importable('package.json')).toBe(false);
+    expect(importable('tsconfig.json')).toBe(false);
+    // Kubernetes and Compose YAML stay what they are.
+    expect(detectFileFormat(fixture('k8s/deployment.yaml'))).toBe('kubernetes');
+    expect(sniffFormat('services:\n  web:\n    image: nginx\n')).toBe('compose');
+  });
+
+  it('imports into a kind state diagram, named after the file', async () => {
+    const files = [fixture('stepfunctions/order-processing.asl.json')];
+    expect(detectFormat(files)).toBe('stepfunctions');
+    const r = await runImport('stepfunctions', files);
+    expect(r.warnings).toEqual([]);
+    const { diagram } = parse(r.source);
+    expect(diagram.diagnostics).toEqual([]);
+    expect(diagram.kind).toBe('state');
+    expect(suggestImportName(files, r.source, [], 'stepfunctions')).toBe('order-processing');
+    expect(suggestImportName([{ path: 'pasted', content: '' }], 'kind state\n', [], 'stepfunctions')).toBe('state-machine');
+  });
+
+  it('says what it looked for on input without a state machine', async () => {
+    const r = await runImport('stepfunctions', [{ path: 'pasted', content: '{"a": 1}' }]);
+    expect(r.source).toBe('');
+    expect(r.warnings.join(' ')).toMatch(/No Step Functions state machine found/);
   });
 });
