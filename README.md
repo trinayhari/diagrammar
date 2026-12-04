@@ -5,102 +5,35 @@
   </picture>
 </h1>
 
-**Diagrams as code, drawn live. Like Overleaf, for architecture diagrams: a small text language, a live editor where
-you can type or drag, and an MCP server so your AI agent edits the same diagrams with you.**
+<p>
+  <a href="https://www.npmjs.com/package/diagrammar"><img alt="npm" src="https://img.shields.io/npm/v/diagrammar?color=1a84ae&label=npm"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-1a1718"></a>
+  <img alt="Node 20+" src="https://img.shields.io/badge/node-%E2%89%A520-1a1718">
+  <a href="https://modelcontextprotocol.io"><img alt="MCP server" src="https://img.shields.io/badge/MCP-server-c4519a"></a>
+</p>
 
-![The Diagrammar editor: source on the left, the live diagram on the right](docs/images/editor.png)
+**One open standard for how AI agents draw diagrams.** An MCP server your agent draws with, and a live editor
+where you fix the result by hand. Same file, both of you.
 
-A diagram is a short `.dg` text file that sits in your repo. Diagrammar lays it out (ELK), draws it with real
-product icons, and keeps it editable from both sides. Type in the code and the canvas updates as you type. Drag,
-rename, connect or regroup on the canvas, and Diagrammar writes small edits back into the source, keeping your
-comments and formatting. Agents get the same files through MCP, with structured edits, version checks and
-history, so a person and an agent can work on one diagram at once without losing each other's changes.
+Ask three agents for an architecture diagram today and you get three different things: a Mermaid block, ASCII
+art, a PNG nobody can edit. Diagrammar gives every agent one small diagram language (`.dg`), clean automatic
+layout with the official AWS, Azure, Google Cloud and Kubernetes icons, and an editor that shows the agent's
+changes live, marked and undoable.
 
-## Gallery
+![An agent draws a diagram over MCP, then a person drags a node and the code updates](docs/images/demo.gif)
 
-Rendered with `diagrammar render` (sources in [docs/images](docs/images)).
+## Get started
 
-| | |
-|---|---|
-| ![A three-tier web app on AWS](docs/images/aws-web-app.png) | ![A shop on Kubernetes](docs/images/k8s-shop.png) |
-| **AWS, three tiers.** `kind` boundaries (AWS Cloud › Region › VPC › public and private subnets), the official AWS icons, sublabels, labelled edges. | **Kubernetes.** A cluster and its namespaces (`kind: k8s-cluster`, `namespace`), the Kubernetes icons, kinds as sublabels. |
-| ![Refund decision flowchart](docs/images/refund-decision.png) | ![Terraform import, dark theme](docs/images/terraform-import.png) |
-| **Flowchart**, `direction down`: decisions, a note, coloured outcomes. | **Imported from Terraform**, `--theme dark`: VPC and subnet nesting, security groups, IAM, made by `diagrammar import terraform`. |
-| ![Serverless photo sharing on AWS](docs/images/aws-photo-sharing.png) | ![Flowchart, sketch theme](docs/images/flowchart-sketch.png) |
-| **AWS, serverless.** Nested groups, dashed async edges, fan-out (`api -> upload & feed`). | **Sketch theme**, `--theme sketch`: loops and edge labels. |
-
-<details>
-<summary>More screenshots: dark mode, connecting an agent</summary>
-
-![The AWS web app in the dark theme](docs/images/aws-web-app-dark.png)
-![The editor in dark mode](docs/images/editor-dark.png)
-![The Connect an agent dialog](docs/images/connect-agent.png)
-
-</details>
-
-## Quick start
-
-Needs Node.js 20 or newer. Nothing else at run time: no Python, no Graphviz, no native build.
-
-```bash
-npx diagrammar serve --open          # editor on http://127.0.0.1:5178, diagrams in ./diagrams (created if missing)
-```
-
-Or install it (`npm install -g diagrammar`) to get a `diagrammar` command. Other commands:
-
-```bash
-npx diagrammar init                                  # ./diagrams/example.dg, plus MCP configs for your agents
-npx diagrammar render diagrams/example.dg -o example.svg    # .png .svg .drawio .mmd .excalidraw; --theme dark
-npx diagrammar check diagrams                        # file:line:col diagnostics, exit 1 on errors (handy in CI)
-npx diagrammar import terraform ./infra -o diagrams/infra.dg
-npx diagrammar --help
-```
-
-**AWS and Google Cloud icons are downloaded on first use.** Their terms allow using the icons in diagrams but not
-redistributing them, so they aren't in the npm package: the first diagram that uses an `aws:` or `gcp:` icon
-downloads the vendor's own release (about 13 MB from AWS, 1 MB from Google; checked against a pinned SHA-256) and
-caches it in `~/.cache/diagrammar/icons`. Until then, and offline, those icons draw as placeholder tiles with their
-names. `npx diagrammar icons install` downloads them ahead of time, and `icons status` shows where each set comes
-from; `DIAGRAMMAR_ICONS_DIR` points at a folder with the vendors' zips for machines without internet. Azure and
-Kubernetes icons ship with the package.
-
-The editor also works without the server: served as static files (the build of `apps/web`), it keeps diagrams in
-the browser (AWS and Google Cloud icons then draw as placeholders, since only the server has them).
-
-### From source
-
-Building needs [pnpm](https://pnpm.io) (`corepack enable` turns on the version the repo asks for, or
-`npm install -g pnpm`):
-
-```bash
-git clone https://github.com/trinayhari/diagrammar && cd diagrammar
-pnpm install && pnpm -r build
-node packages/cli/dist/cli.js serve --dir ./diagrams --open
-cd packages/cli && npm link && cd ../..     # optional: a `diagrammar` command that runs this checkout
-```
-
-AWS's and Google's terms don't allow redistributing their icons, so they aren't in the repository: a checkout
-downloads them on first use like the published CLI, or ahead of time with `pnpm icons:fetch` (the tests and the
-landing page need them; `pnpm test` runs it for you).
-
-## Use with your agent
-
-`diagrammar mcp` is an MCP server over stdio. It also starts the editor in the same process, so every tool result
-includes a link (`http://127.0.0.1:5178/d/<name>`) where you watch the agent's changes arrive and make your own.
-Run it in your project, or pass `--dir`.
-
-The configs below use `npx -y diagrammar`. From a clone, start it with
-`node /absolute/path/to/diagrammar/packages/cli/dist/cli.js mcp` instead (desktop apps such as Claude Desktop may
-not see your shell's PATH, so prefer the full path there). Easiest: run `npx diagrammar init` (or `node …/cli.js
-init`) in your project; it prints every config below with the command that starts the copy you ran.
-
-**Claude Code**
+**1. Add it to your agent** (Node.js 20+, nothing else to install):
 
 ```bash
 claude mcp add diagrammar -- npx -y diagrammar mcp --dir ./diagrams
 ```
 
-**Claude Desktop** (Settings › Developer › Edit Config) and **Cursor** (`.cursor/mcp.json`):
+<details>
+<summary>Claude Desktop, Cursor, Codex, VS Code, any HTTP client</summary>
+
+Claude Desktop (Settings › Developer › Edit Config), Cursor (`.cursor/mcp.json`) and VS Code (`.vscode/mcp.json`, key `servers`):
 
 ```json
 {
@@ -113,7 +46,7 @@ claude mcp add diagrammar -- npx -y diagrammar mcp --dir ./diagrams
 }
 ```
 
-**Codex** (`~/.codex/config.toml`):
+Codex (`~/.codex/config.toml`):
 
 ```toml
 [mcp_servers.diagrammar]
@@ -121,14 +54,81 @@ command = "npx"
 args = ["-y", "diagrammar", "mcp", "--dir", "/absolute/path/to/diagrams"]
 ```
 
-**Any client over HTTP.** While `diagrammar serve` runs, the same server answers at `http://127.0.0.1:5178/mcp`
-(Streamable HTTP):
+Any client over HTTP, while `npx diagrammar serve` runs: `http://127.0.0.1:5178/mcp` (Streamable HTTP).
+
+</details>
+
+**2. Ask for a diagram:** *"Draw our checkout flow"*, *"Diagram the Terraform in ./infra"*, *"Add a Redis cache
+between the API and the database"*.
+
+**3. Watch and edit it:** tool results link to the editor at `http://127.0.0.1:5178`, which the MCP server
+starts for you. Or open it on its own:
 
 ```bash
-claude mcp add --transport http diagrammar http://127.0.0.1:5178/mcp
+npx diagrammar serve --open
 ```
 
-Then ask for a diagram: *"Draw our checkout flow as a Diagrammar diagram"* or *"Diagram the Terraform in ./infra"*.
+## What you get
+
+- **One format agents write well.** A short, declarative `.dg` file instead of Python, Mermaid or ASCII. Every
+  error comes back with a line number and a hint, so agents fix their own mistakes in one step.
+- **Diagrams that look designed.** Automatic layout, the vendors' current architecture icons, real AWS Cloud /
+  Region / VPC / subnet and Kubernetes boundaries, light, dark and sketch themes.
+- **Edit from either side.** Type in the code or drag, rename and connect on the canvas; each change is written
+  back into the source, keeping your comments. The agent keeps your layout on its next edit.
+- **People and agents at once.** Live updates, conflict handling, and a history of who changed what, with undo.
+- **Start from what you have.** Import Terraform, Kubernetes, Helm, Docker Compose, Mermaid, Graphviz and draw.io.
+  Export SVG, PNG, draw.io, Mermaid and Excalidraw.
+- **Lives in your repo.** A diagram is a text file you commit and review in diffs. `diagrammar check` runs in CI.
+
+## Gallery
+
+Rendered with `diagrammar render` from the sources in [docs/images](docs/images).
+
+| | |
+|---|---|
+| ![A three-tier web app on AWS](docs/images/aws-web-app.png) | ![A shop on Kubernetes](docs/images/k8s-shop.png) |
+| **AWS, three tiers.** AWS Cloud › Region › VPC › subnets, official icons, labelled edges. | **Kubernetes.** A cluster, its namespaces and the Kubernetes icons. |
+| ![Refund decision flowchart](docs/images/refund-decision.png) | ![Terraform import, dark theme](docs/images/terraform-import.png) |
+| **Flowchart**: decisions, a note, coloured outcomes. | **Imported from Terraform** (`diagrammar import terraform`), dark theme. |
+
+<details>
+<summary>More: serverless on AWS, sketch theme, the editor in dark mode, connecting an agent</summary>
+
+![Serverless photo sharing on AWS](docs/images/aws-photo-sharing.png)
+![Flowchart, sketch theme](docs/images/flowchart-sketch.png)
+![The editor](docs/images/editor.png)
+![The editor in dark mode](docs/images/editor-dark.png)
+![The Connect an agent dialog](docs/images/connect-agent.png)
+
+</details>
+
+## Command line
+
+```bash
+npx diagrammar serve --open                          # the editor on http://127.0.0.1:5178, diagrams in ./diagrams
+npx diagrammar init                                  # an example diagram, plus MCP configs for your agents
+npx diagrammar render diagrams/example.dg -o example.svg    # .png .svg .drawio .mmd .excalidraw; --theme dark
+npx diagrammar check diagrams                        # file:line:col diagnostics, exit 1 on errors (handy in CI)
+npx diagrammar import terraform ./infra -o diagrams/infra.dg
+npx diagrammar --help
+```
+
+**AWS and Google Cloud icons download on first use.** Their terms allow using the icons in diagrams but not
+redistributing them, so they aren't in the repo or the npm package. The first diagram that uses an `aws:` or
+`gcp:` icon downloads the vendor's own release (checked against a pinned SHA-256) into `~/.cache/diagrammar/icons`;
+until then, and offline, they draw as placeholder tiles. `npx diagrammar icons install` fetches them ahead of time.
+Azure and Kubernetes icons ship with the package.
+
+## How agents use it
+
+`diagrammar mcp` is an MCP server over stdio. It also starts the editor in the same process, so every tool result
+includes a link (`http://127.0.0.1:5178/d/<name>`) where you watch the agent's changes arrive and make your own.
+Run it in your project, or pass `--dir`.
+
+Configs for each client are in [Get started](#get-started); `npx diagrammar init` prints them with the command
+that starts the copy you ran (from a clone: `node /absolute/path/to/diagrammar/packages/cli/dist/cli.js mcp`).
+
 The [diagramming skill](skills/diagramming/SKILL.md) teaches an agent the workflow (plan, create, look at the
 picture, refine with structured edits) and what makes a diagram read well.
 
@@ -248,7 +248,7 @@ packages/core   @diagrammar/core   the language: parser, diagnostics, structured
 packages/cli    diagrammar         workspace store + history, HTTP API + SSE, MCP server (stdio and HTTP), icons, PNG, CLI (the npm package)
 packages/icons  @diagrammar/icons  the official AWS, Azure, Google Cloud and Kubernetes icon sets, and the converter that builds them
 apps/web        @diagrammar/web    the editor: Vite + React + CodeMirror 6, served by `diagrammar serve`
-apps/site       @diagrammar/site   the landing page (static, Vite), deployed to GitHub Pages by hand
+apps/site       @diagrammar/site   a landing page (static, Vite; not published)
 brand/                             the logo, app icons, imagery and the brand spec
 skills/         diagramming        an agent skill for drawing good diagrams with the MCP server
 ```
@@ -261,7 +261,10 @@ contract between the packages: the HTTP API, events, MCP behaviour and core expo
 
 ## Development
 
+Building from source needs [pnpm](https://pnpm.io) (`corepack enable`):
+
 ```bash
+git clone https://github.com/trinayhari/diagrammar && cd diagrammar
 pnpm install
 pnpm icons:fetch                       # once: the AWS and Google Cloud icons (not committed), into ~/.cache/diagrammar/icons
 pnpm -r build                          # core, editor, then the CLI (which bundles the editor)
