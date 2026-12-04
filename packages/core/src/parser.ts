@@ -15,6 +15,8 @@ import { isColor, PALETTE_NAMES } from './colors.js';
 import { closest } from './suggest.js';
 import { GROUP_KINDS, isGroupKind } from './kinds.js';
 import { DIAGRAM_KINDS, isDiagramKind } from './diagramKinds.js';
+import { CARD_HINT, CROWS_FOOT, parseCardinality, parseRow, splitInlineRows } from './table.js';
+import type { TableRow } from './types.js';
 
 /** A short "Did you mean" hint for a likely typo, or the fallback (usually the list of valid values). */
 function suggestOr(word: string, candidates: Iterable<string>, fallback: string): string {
@@ -50,6 +52,17 @@ export interface NodeStmt extends BaseStmt {
   id: string;
   label?: string;
   attrs: Attrs;
+  /**
+   * A table's rows, when the node has a `{ … }` body. Each row's `line` is its source line; `indent` its leading
+   * whitespace (one-line bodies, `t { a: int; b: text }`, have every row on the node's own line).
+   */
+  rows?: RowStmt[];
+  /** Line of the body's closing brace (same as line for a one-line body); only with rows. */
+  endLine?: number;
+}
+
+export interface RowStmt extends TableRow {
+  indent: string;
 }
 
 export interface EdgeStmt extends BaseStmt {
@@ -207,12 +220,12 @@ class Cursor {
         while (this.pos < this.text.length && this.text[this.pos] !== ',' && this.text[this.pos] !== ']') v += this.text[this.pos++];
         value = v.trim();
       }
-      if (!value) throw new ParseError(`Attribute "${m[0]}" has no value`, keyStart);
+      if (!value) throw new ParseError(`Attribute "${m[0]}" has no value`, keyStart, `Write a value after the colon, e.g. [${m[0]}: …], or remove "${m[0]}".`);
       attrs[m[0].toLowerCase()] = value;
       this.ws();
       if (this.eat(',')) continue;
       if (this.peek(']')) continue;
-      throw new ParseError('Expected "," or "]" in attribute list', this.col);
+      throw new ParseError('Expected "," or "]" in attribute list', this.col, 'Separate attributes with commas and close them with "]"; quote a value that contains "," or "]".');
     }
   }
 }
@@ -265,9 +278,17 @@ export function parseStatements(source: string): { statements: Statement[]; diag
   const root: Statement[] = [];
   const stack: GroupStmt[] = [];
   let layout: LayoutStmt | null = null;
+  /** The table whose `{ … }` body is open. */
+  let table: NodeStmt | null = null;
 
   const err = (line: number, col: number, message: string, hint?: string) =>
     diagnostics.push({ severity: 'error', line, col, message, hint });
+  const addRow = (st: NodeStmt, text: string, col: number, lineNo: number, indent: string) => {
+    const res = parseRow(text, col);
+    for (const w of res.warnings) diagnostics.push({ severity: 'warning', line: lineNo, col: w.col, message: w.message, hint: w.hint });
+    if (res.error) err(lineNo, res.error.col, res.error.message, res.error.hint);
+    else if (res.row) st.rows!.push({ ...res.row, line: lineNo, indent });
+  };
 
   const current = () => (stack.length ? stack[stack.length - 1].body : root);
   const scope = () => (stack.length ? stack[stack.length - 1].id : null);
@@ -282,6 +303,24 @@ export function parseStatements(source: string): { statements: Statement[]; diag
     /** Where this line's trailing comment starts (1-based column), or 0. */
     const commentCol = code.length < raw.length - indent.length ? indent.length + code.length + 1 : 0;
     const commentHint = ' A " #" or " //" outside quotes starts a comment; quote text that contains one, e.g. "# of users".';
+
+    if (table) {
+      if (text === '}') {
+        table.endLine = lineNo;
+        table = null;
+        continue;
+      }
+      if (text.startsWith('#') || text.startsWith('//')) continue;
+      if (/^layout\s*\{/.test(text) || /^group\s+\S.*\{$/.test(text) || /\{$/.test(text)) {
+        err(lineNo, indent.length + 1, `Table "${table.id}" is never closed`, `Close the table with "}" on its own line after its last row (line ${table.line} opens it).`);
+        table.endLine = lineNo - 1;
+        table = null;
+        // Read this line as what it is.
+      } else {
+        addRow(table, text, indent.length + 1, lineNo, indent);
+        continue;
+      }
+    }
 
     if (layout) {
       if (text === '}') {
@@ -317,7 +356,7 @@ export function parseStatements(source: string): { statements: Statement[]; diag
     try {
       // layout block
       if (/^layout\s*\{\s*$/.test(text) || /^layout\s*\{\s*\}$/.test(text)) {
-        if (stack.length) throw new ParseError('The layout block must be at the top level, not inside a group', 1);
+        if (stack.length) throw new ParseError('The layout block must be at the top level, not inside a group', 1, 'Move the layout block after the last group\'s closing "}" (it is usually the last thing in the file).');
         const st: LayoutStmt = { ...base, kind: 'layout', endLine: lineNo, entries: [] };
         root.push(st);
         if (!text.endsWith('}')) layout = st;
@@ -326,12 +365,13 @@ export function parseStatements(source: string): { statements: Statement[]; diag
 
       // directives
       const dm = /^(kind|title|direction|theme|spacing)(\s+|$)/.exec(text);
-      if (dm && !/^\w+\s*(:|->|<-|--|\.\.|=>|==|&|\[)/.test(text)) {
+      // A bare `kind` is a node of that name (as it was before kind lines existed), not a kind line missing its value.
+      if (dm && !/^\w+\s*(:|->|<-|--|\.\.|=>|==|&|\[)/.test(text) && text !== 'kind') {
         const name = dm[1] as DirectiveStmt['name'];
         c.pos = dm[0].length;
         const value = c.label('');
         if (!value) throw new ParseError(`"${name}" needs a value`, c.col, directiveHint(name));
-        if (stack.length && name !== 'title') throw new ParseError(`"${name}" must be at the top level`, 1);
+        if (stack.length && name !== 'title') throw new ParseError(`"${name}" must be at the top level`, 1, `Move the ${name} line to the top of the file, outside every group.`);
         current().push({ ...base, kind: 'directive', name, value });
         continue;
       }
@@ -355,7 +395,7 @@ export function parseStatements(source: string): { statements: Statement[]; diag
         const st: GroupStmt = { ...base, kind: 'group', id, label, attrs, endLine: lineNo, body: [] };
         current().push(st);
         if (c.eat('}')) {
-          if (!c.eol()) throw new ParseError('Unexpected text after "}"', c.col);
+          if (!c.eol()) throw new ParseError('Unexpected text after "}"', c.col, 'An empty group is "group id {}"; put what follows on its own line.');
           continue;
         }
         if (!c.eol()) throw new ParseError('Unexpected text after "{"', c.col, 'Put each group member on its own line.');
@@ -429,8 +469,32 @@ export function parseStatements(source: string): { statements: Statement[]; diag
               : `Attributes go at the end of an edge line, e.g. ${text.slice(0, attrsAt).trim()} ${rest} ${attrText}`,
           );
         }
+        if (c.peek('{') && ops.length === 0 && refs[0].length === 1) {
+          // A table: `users: Users {` opens a body of rows; `teams { id: uuid [pk] }` is a one-line body.
+          const openCol = c.col;
+          c.eat('{');
+          const st: NodeStmt = { ...base, kind: 'node', id: refs[0][0], label, attrs, rows: [], endLine: lineNo };
+          current().push(st);
+          const rest = c.rest();
+          if (!rest.trim()) {
+            table = st;
+            continue;
+          }
+          const close = closingBrace(rest);
+          if (close < 0)
+            throw new ParseError(
+              `Table "${st.id}" has rows after "{"`,
+              openCol,
+              `Put each row on its own line and close the table with "}" on its own line, or write a one-line table as ${st.id} { id: uuid [pk]; name: text }.`,
+            );
+          const bodyCol = c.col;
+          for (const r of splitInlineRows(rest.slice(0, close))) addRow(st, r.text, bodyCol + r.at, lineNo, indent);
+          if (rest.slice(close + 1).trim())
+            err(lineNo, bodyCol + close + 1, 'Unexpected text after "}"', `A one-line table ends at its "}": ${st.id} { id: uuid [pk]; name: text }. Put what follows on its own line.`);
+          continue;
+        }
         if (c.peek('{'))
-          throw new ParseError('Unexpected "{"', c.col, 'Use square brackets for attributes, e.g. api: API [shape: rounded]; use "group id {" for groups.');
+          throw new ParseError('Unexpected "{"', c.col, 'Use square brackets for attributes, e.g. api: API [shape: rounded]; use "group id {" for groups. Only a single node can have a { … } body of rows (a table).');
         throw new ParseError(`Unexpected "${c.rest()}"`, c.col, 'Quote labels that contain "[" or other special characters.');
       }
       if (ops.length === 0) {
@@ -445,9 +509,30 @@ export function parseStatements(source: string): { statements: Statement[]; diag
       else throw e;
     }
   }
+  if (table) {
+    err(table.line, table.indent.length + 1, `Table "${table.id}" is never closed`, 'Add a line with "}" after its last row.');
+    table.endLine = lines.length;
+  }
   for (const g of stack) err(g.line, g.indent.length + 1, `Group "${g.id}" is never closed`, 'Add a line with "}" after its members.');
   if (layout) err(layout.line, 1, 'The layout block is never closed', 'Add a line with "}" after the layout entries.');
   return { statements: root, diagnostics, lines };
+}
+
+/** Index of the `}` that closes a one-line table body: the first outside quotes and `[…]`, or -1. */
+function closingBrace(body: string): number {
+  let depth = 0;
+  let inQ = false;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (inQ) {
+      if (ch === '\\') i++;
+      else if (ch === '"') inQ = false;
+    } else if (ch === '"') inQ = true;
+    else if (ch === '[') depth++;
+    else if (ch === ']') depth = Math.max(0, depth - 1);
+    else if (ch === '}' && !depth) return i;
+  }
+  return -1;
 }
 
 function directiveHint(name: string) {
@@ -470,9 +555,9 @@ function directiveHint(name: string) {
 // ---------------------------------------------------------------------------
 
 const NODE_ATTRS = ['shape', 'icon', 'sublabel', 'color', 'fill', 'stroke', 'text', 'width', 'height', 'link', 'note'];
-const EDGE_ATTRS = ['style', 'color', 'thickness', 'arrow', 'start'];
+const EDGE_ATTRS = ['style', 'color', 'thickness', 'arrow', 'start', 'card'];
 const GROUP_ATTRS = ['kind', 'icon', 'color', 'fill', 'stroke'];
-const ARROW_HEADS: ArrowHead[] = ['none', 'arrow', 'open', 'diamond', 'circle'];
+export const ARROW_HEADS: ArrowHead[] = ['none', 'arrow', 'open', 'diamond', 'circle', ...CROWS_FOOT];
 export const THEMES = ['default', 'dark', 'mono', 'sketch'];
 
 const DIRECTION_ALIASES: Record<string, Direction> = {
@@ -516,6 +601,9 @@ export function parse(source: string): ParseResult {
 
   const nodes = new Map<string, DiagramNode>();
   const groups = new Map<string, DiagramGroup>();
+  // In `kind er` nodes are tables unless they say otherwise. Read ahead, so a node above the kind line is one too.
+  const firstKind = statements.find((s): s is DirectiveStmt => s.kind === 'directive' && s.name === 'kind');
+  const er = firstKind?.value.trim().toLowerCase() === 'er';
 
   const checkAttrs = (line: number, attrs: Attrs, allowed: string[], what: string) => {
     for (const k of Object.keys(attrs)) {
@@ -586,21 +674,79 @@ export function parse(source: string): ParseResult {
         continue;
       }
       checkAttrs(s.line, s.attrs, NODE_ATTRS, 'node');
-      nodes.set(s.id, makeNode(s.id, s.label, s.attrs, s.scope, s.line, true, (m, h) => err(s.line, m, h)));
+      const rows = s.rows?.map(({ indent: _, ...r }) => r);
+      if (rows && s.attrs.shape && s.attrs.shape.toLowerCase() !== 'table')
+        warn(s.line, `"${s.id}" has a { … } body, so it's drawn as a table, not a ${s.attrs.shape}`, `Remove [shape: ${s.attrs.shape}], or remove the body to draw a ${s.attrs.shape}.`);
+      // `a: A { shape: x }` is a table with a row "shape"; more likely attributes in the wrong brackets.
+      if (rows?.length && s.endLine === s.line && !er && rows.every((r) => NODE_ATTRS.includes(r.name.toLowerCase()) && r.type && !r.pk && !r.fk))
+        warn(
+          s.line,
+          `"${s.id}" is drawn as a table with a row "${rows[0].name}"`,
+          `Use square brackets for attributes, e.g. ${s.id}: ${s.label ?? s.id} [${rows.map((r) => `${r.name}: ${r.type}`).join(', ')}]; a { … } body lists a table's rows.`,
+        );
+      const seen = new Map<string, number>();
+      for (const r of rows ?? []) {
+        if (r.pk && r.nullable) warn(r.line, `Row "${r.name}" is a primary key and nullable`, `A primary key can't be null: drop "null" (or "pk") from ${s.id}.${r.name}.`);
+        if (seen.has(r.name)) warn(r.line, `Duplicate row "${r.name}" in table "${s.id}"`, `"${r.name}" is already on line ${seen.get(r.name)}; give each column of a table its own name.`);
+        else seen.set(r.name, r.line);
+      }
+      nodes.set(s.id, makeNode(s.id, s.label, s.attrs, s.scope, s.line, true, (m, h) => err(s.line, m, h), rows, er));
     } else if (s.kind === 'layout') {
       if (seenLayout) warn(s.line, 'More than one layout block', 'Merge them into one; later entries win.');
       seenLayout = true;
     }
   }
 
-  // Pass 2: edges (creating implicit nodes)
+  // Pass 2: edges (creating implicit nodes). An end written `table.row` is that row of a table, unless a node has
+  // exactly that id (ids may contain dots).
+  const tableRef = (id: string): { node: string; row: string } | undefined => {
+    if (nodes.has(id) || groups.has(id)) return undefined;
+    for (let i = id.lastIndexOf('.'); i > 0; i = id.lastIndexOf('.', i - 1)) {
+      const t = nodes.get(id.slice(0, i));
+      if (t?.rows) return { node: t.id, row: id.slice(i + 1) };
+    }
+    return undefined;
+  };
+  const ends = new Map<string, { node: string; row?: string }>();
   const pairCount = new Map<string, number>();
   for (const s of walk(statements)) {
     if (s.kind !== 'edge') continue;
     checkAttrs(s.line, s.attrs, EDGE_ATTRS, 'edge');
     for (const ref of s.refs)
       for (const id of ref) {
-        if (!nodes.has(id) && !groups.has(id)) nodes.set(id, makeNode(id, undefined, {}, s.scope, s.line, false, () => {}));
+        const t = tableRef(id);
+        if (t) {
+          const table = nodes.get(t.node)!;
+          if (table.rows!.some((r) => r.name === t.row)) ends.set(id, t);
+          else {
+            ends.set(id, { node: t.node });
+            const rowNames = table.rows!.map((r) => r.name);
+            const col = (lines[s.line - 1]?.indexOf(id) ?? -1) + 1 || 1;
+            err(
+              s.line,
+              `Table "${t.node}" has no row "${t.row}"`,
+              `${suggestOr(t.row, rowNames, '')} ${rowNames.length ? `Its rows: ${rowNames.slice(0, 30).join(', ')}.` : 'It has no rows yet.'} Add the row to the table's body, or point the edge at the table itself (${t.node}).`.trim(),
+              col,
+            );
+          }
+          continue;
+        }
+        if (!nodes.has(id) && !groups.has(id)) {
+          // In an ER diagram `user.id` is almost always a row of a mistyped table, not a new table named "user.id".
+          const tableIds = [...nodes.values()].filter((n) => n.rows && n.explicit).map((n) => n.id);
+          if (er && id.includes('.') && tableIds.length) {
+            const prefix = id.slice(0, id.lastIndexOf('.'));
+            const guess = closest(prefix, tableIds);
+            const col = (lines[s.line - 1]?.indexOf(id) ?? -1) + 1 || 1;
+            warn(
+              s.line,
+              `No table "${prefix}": "${id}" is drawn as a new table`,
+              `${guess ? `Did you mean ${guess}.${id.slice(prefix.length + 1)}? ` : ''}Edge ends are table ids or table.column; declare the table "${prefix}" with a { … } body, or fix the name.`,
+              col,
+            );
+          }
+          nodes.set(id, makeNode(id, undefined, {}, s.scope, s.line, false, () => {}, undefined, er));
+        }
       }
     for (let i = 0; i < s.ops.length; i++) {
       const op = s.ops[i];
@@ -611,10 +757,14 @@ export function parse(source: string): ParseResult {
           const key = `${from}->${to}`;
           const n = (pairCount.get(key) ?? 0) + 1;
           pairCount.set(key, n);
+          const fe = ends.get(from);
+          const te = ends.get(to);
           const edge: DiagramEdge = {
             id: n === 1 ? key : `${key}#${n}`,
-            from,
-            to,
+            from: fe?.node ?? from,
+            to: te?.node ?? to,
+            ...(fe?.row ? { fromRow: fe.row } : {}),
+            ...(te?.row ? { toRow: te.row } : {}),
             label: s.label || undefined,
             style: sem.style,
             arrowStart: sem.start,
@@ -624,6 +774,7 @@ export function parse(source: string): ParseResult {
             attrs: s.attrs,
           };
           applyEdgeAttrs(edge, s.attrs, (m, h) => err(s.line, m, h));
+          applyCardinality(edge, s.attrs, er, op, nodes, (m, h) => err(s.line, m, h));
           diagram.edges.push(edge);
         }
     }
@@ -676,9 +827,11 @@ function makeNode(
   line: number,
   explicit: boolean,
   onError: (msg: string, hint?: string) => void,
+  rows?: TableRow[],
+  er = false,
 ): DiagramNode {
-  let shape: Shape = attrs.icon ? 'icon' : 'rounded';
-  if (attrs.shape) {
+  let shape: Shape = rows || er ? 'table' : attrs.icon ? 'icon' : 'rounded';
+  if (attrs.shape && !rows) {
     const s = attrs.shape.toLowerCase();
     const resolved = (SHAPES as string[]).includes(s) ? (s as Shape) : SHAPE_ALIASES[s];
     if (resolved) shape = resolved;
@@ -708,6 +861,7 @@ function makeNode(
     height: num('height'),
     link: attrs.link,
     note: attrs.note,
+    ...(shape === 'table' ? { rows: rows ?? [] } : {}),
     explicit,
     line,
     attrs,
@@ -745,4 +899,35 @@ function applyEdgeAttrs(edge: DiagramEdge, attrs: Attrs, onError: (m: string, h?
     if (ARROW_HEADS.includes(v)) edge[prop] = v;
     else onError(`Unknown arrow head "${attrs[k]}"`, suggestOr(v, ARROW_HEADS, `Use one of: ${ARROW_HEADS.join(', ')}.`));
   }
+}
+
+/**
+ * Crow's-foot ends: a `card` attribute (any kind), or in `kind er` the default for a relationship. `a.fk -> b.pk`
+ * is many-to-one (zero or more at a, one at b): zero-or-one at b when the FK is nullable, zero-or-one at a when it's
+ * unique (one-to-one). Written the other way (`b.pk -> a.fk`) the ends swap. `<->` is many-to-many. arrow and start
+ * still override either end.
+ */
+function applyCardinality(edge: DiagramEdge, attrs: Attrs, er: boolean, op: ArrowOp, nodes: Map<string, DiagramNode>, onError: (m: string, h?: string) => void) {
+  let heads: { start: ArrowHead; end: ArrowHead } | undefined;
+  if (attrs.card) {
+    heads = parseCardinality(attrs.card);
+    if (!heads) onError(`Unknown cardinality "${attrs.card}"`, CARD_HINT);
+  }
+  if (!heads && er) {
+    const row = (id: string, name?: string) => (name ? nodes.get(id)?.rows?.find((r) => r.name === name) : undefined);
+    const a = row(edge.from, edge.fromRow);
+    const b = row(edge.to, edge.toRow);
+    const sem = arrowSemantics(op);
+    if (sem.start !== 'none' && sem.end !== 'none' && !sem.reverse) heads = { start: 'zero-or-many', end: 'zero-or-many' };
+    else {
+      // An FK that is the whole primary key (profiles.user_id [pk, fk]) is one-to-one; part of a composite key isn't.
+      const oneToOne = (id: string, r: TableRow) => r.unique || (r.pk && r.fk && nodes.get(id)!.rows!.filter((x) => x.pk).length === 1);
+      // Written parent to child (`users.id -> orders.user_id`): the foreign key is at the end, so the ends swap.
+      if (b?.fk && !a?.fk) heads = { start: b.nullable ? 'zero-or-one' : 'one', end: oneToOne(edge.to, b) ? 'zero-or-one' : 'zero-or-many' };
+      else heads = { start: a && oneToOne(edge.from, a) ? 'zero-or-one' : 'zero-or-many', end: a?.nullable ? 'zero-or-one' : 'one' };
+    }
+  }
+  if (!heads) return;
+  if (!attrs.start) edge.arrowStart = heads.start;
+  if (!attrs.arrow) edge.arrowEnd = heads.end;
 }

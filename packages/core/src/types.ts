@@ -32,7 +32,8 @@ export type Shape =
   | 'parallelogram'
   | 'stadium'
   | 'text'
-  | 'icon';
+  | 'icon'
+  | 'table';
 
 export const SHAPES: Shape[] = [
   'rect',
@@ -51,10 +52,32 @@ export const SHAPES: Shape[] = [
   'stadium',
   'text',
   'icon',
+  'table',
 ];
 
 export type EdgeStyle = 'solid' | 'dashed' | 'dotted';
-export type ArrowHead = 'none' | 'arrow' | 'open' | 'diamond' | 'circle';
+/**
+ * Line ends. The last five are crow's-foot (ER) cardinalities, drawn at the entity they describe: `one` (exactly one,
+ * two bars, Mermaid `||`), `zero-or-one` (bar and circle, `|o`), `many` (a crow's foot alone), `one-or-many` (`}|`) and
+ * `zero-or-many` (`}o`).
+ */
+export type ArrowHead = 'none' | 'arrow' | 'open' | 'diamond' | 'circle' | 'one' | 'zero-or-one' | 'many' | 'one-or-many' | 'zero-or-many';
+
+/** A row of a table node (a column of a database table): `email: text [unique, note: "login"]`. */
+export interface TableRow {
+  name: string;
+  /** The column's type as written (`uuid`, `varchar(255)`, `text[]`), or undefined. */
+  type?: string;
+  pk?: boolean;
+  fk?: boolean;
+  unique?: boolean;
+  /** Nullable (`[null]`). */
+  nullable?: boolean;
+  /** A short comment, drawn under the row. */
+  note?: string;
+  /** 1-based source line. */
+  line: number;
+}
 
 export type Attrs = Record<string, string>;
 
@@ -75,6 +98,11 @@ export interface DiagramNode {
   height?: number;
   link?: string;
   note?: string;
+  /**
+   * A table's rows, from the node's `{ … }` body (`users { id: uuid [pk] }`); set exactly when the shape is table.
+   * Edges reference a row as `table.row`.
+   */
+  rows?: TableRow[];
   /** Declared explicitly (true) or created by being referenced in an edge (false). */
   explicit: boolean;
   /** 1-based line of the declaration (or first reference). */
@@ -83,10 +111,17 @@ export interface DiagramNode {
 }
 
 export interface DiagramEdge {
-  /** Stable id: "from->to", with "#2", "#3"... for repeats of the same pair. */
+  /**
+   * Stable id: "from->to" as the ends are written, with "#2", "#3"... for repeats of the same pair. An edge between
+   * rows keeps them: "orders.user_id->users.id".
+   */
   id: string;
   from: string;
   to: string;
+  /** The row of `from` (a table) the edge starts at, when it was written `table.row`. */
+  fromRow?: string;
+  /** The row of `to` the edge ends at. */
+  toRow?: string;
   label?: string;
   style: EdgeStyle;
   arrowStart: ArrowHead;

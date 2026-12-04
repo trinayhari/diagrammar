@@ -3,6 +3,7 @@ import type { Box, Diagram, DiagramGroup, DiagramNode, EdgeRoute, Layout, Point 
 import { textWidth, wrapText } from './measure.js';
 import { ICON_FIGURE, PERSON_BODY_Y, PERSON_FIGURE, nodeOutline, rayToOutline } from './outline.js';
 import { groupHeader } from './style.js';
+import { TABLE_HEADER, TABLE_TITLE_SIZE, rowAnchor, tableGeometry } from './table.js';
 
 /** Node labels: 13/500 on an 18 px line. */
 export const FONT_SIZE = 13;
@@ -60,6 +61,10 @@ function labelLines(text: string, size: number, maxW: number, fixed: boolean): s
 
 /** Size of a node and its wrapped label lines. Shared by layout and renderer. */
 export function nodeGeometry(n: DiagramNode): NodeGeometry {
+  if (n.shape === 'table') {
+    const t = tableGeometry(n);
+    return { w: t.w, h: t.h, lines: [n.label], sub: [], fontSize: TABLE_TITLE_SIZE, lineHeight: LINE_HEIGHT };
+  }
   const figure = figureNode(n);
   // Notes are written smaller and lighter, as annotations (12/400).
   const fontSize = figure ? ICON_LABEL_SIZE : n.shape === 'note' ? 12 : FONT_SIZE;
@@ -184,9 +189,62 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
     if (!childrenOf.has(parent)) childrenOf.set(parent, []);
     childrenOf.get(parent)!.push(n);
   };
+  // Tables get a port on each side of every row (and of the header, for edges to the table itself), so an edge
+  // written `orders.user_id -> users.id` leaves and enters at those rows. Edges leave a table on the side facing the
+  // flow and enter the next one on the side facing back; top to bottom, both ends use the left side, so a line runs
+  // down beside the tables instead of stepping each one further right.
+  const tables = new Map(d.nodes.filter((n) => n.shape === 'table').map((n) => [n.id, n]));
+  const reversed = backEdges(d);
+  const [outSide, inSide] = d.direction === 'left' ? (['W', 'E'] as const) : d.direction === 'right' ? (['E', 'W'] as const) : (['W', 'W'] as const);
+  // Where each edge's ends attach: [elk source, elk target] as `table, row key, side` (undefined for a non-table end).
+  type End = { node: string; key: string; side: 'W' | 'E' } | undefined;
+  const endOf = (node: string, row: string | undefined, side: 'W' | 'E'): End => {
+    const t = tables.get(node);
+    if (!t) return undefined;
+    return { node, key: row && t.rows?.some((r) => r.name === row) ? row : '', side };
+  };
+  const ends = new Map<string, [End, End]>();
+  for (const e of d.edges) {
+    const [src, srcRow, dst, dstRow] = reversed.has(e.id) ? [e.to, e.toRow, e.from, e.fromRow] : [e.from, e.fromRow, e.to, e.toRow];
+    // A table's edge to itself (a self-referencing key) loops out and back on the same side.
+    const loop = src === dst && tables.has(src);
+    ends.set(e.id, [endOf(src, srcRow, outSide), endOf(dst, dstRow, loop ? outSide : inSide)]);
+  }
+  // Several lines at one row's side each get a port of their own, a little apart, so their crow's feet don't stack.
+  const sharing = new Map<string, string[]>();
+  for (const [id, pair] of ends)
+    pair.forEach((end, i) => {
+      if (!end) return;
+      const k = portId(end.node, end.key, end.side);
+      if (!sharing.has(k)) sharing.set(k, []);
+      sharing.get(k)!.push(`${id}\u241f${i}`);
+    });
+  const portOf = new Map<string, string>();
   for (const n of d.nodes) {
     const g = nodeGeometry(n);
-    push(n.parent, { id: n.id, width: g.w, height: g.h });
+    if (!tables.has(n.id)) {
+      push(n.parent, { id: n.id, width: g.w, height: g.h });
+      continue;
+    }
+    const ports: ElkNode[] = [];
+    for (const p of [{ y: TABLE_HEADER / 2, key: '', room: 22 }, ...tableGeometry(n).rows.map((r) => ({ y: r.cy, key: r.row.name, room: 18 }))])
+      for (const side of ['W', 'E'] as const) {
+        const id = portId(n.id, p.key, side);
+        const users = sharing.get(id) ?? [];
+        const elkSide = { 'elk.port.side': side === 'W' ? 'WEST' : 'EAST' };
+        if (users.length < 2) {
+          ports.push({ id, x: side === 'W' ? 0 : g.w, y: p.y, width: 0, height: 0, layoutOptions: elkSide });
+          for (const u of users) portOf.set(u, id);
+          continue;
+        }
+        const step = Math.min(10, p.room / (users.length - 1));
+        users.forEach((u, i) => {
+          const pid = `${id}\u241f${i}`;
+          ports.push({ id: pid, x: side === 'W' ? 0 : g.w, y: p.y + (i - (users.length - 1) / 2) * step, width: 0, height: 0, layoutOptions: elkSide });
+          portOf.set(u, pid);
+        });
+      }
+    push(n.parent, { id: n.id, width: g.w, height: g.h, ports, layoutOptions: { 'elk.portConstraints': 'FIXED_POS' } });
   }
   const groupIds = new Set(d.groups.map((g) => g.id));
   const build = (parent: string | null): ElkNode[] => {
@@ -205,7 +263,6 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
     return [...groups, ...own];
   };
 
-  const reversed = backEdges(d);
   // Network-simplex placement and model-order crossing minimization read best but grow steeply with size
   // (a 300-node graph takes minutes, and the editor lays out on every keystroke); big graphs use the fast ones.
   const big = d.nodes.length + d.groups.length > LARGE_GRAPH.nodes || d.edges.length > LARGE_GRAPH.edges;
@@ -216,7 +273,8 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
       'elk.direction': DIR[d.direction],
       'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
       'elk.edgeRouting': 'ORTHOGONAL',
-      'elk.layered.spacing.nodeNodeBetweenLayers': String(Math.round(70 * sp)),
+      // ER diagrams leave room between tables for crow's feet at both ends and a label between them.
+      'elk.layered.spacing.nodeNodeBetweenLayers': String(Math.round((d.kind === 'er' ? 90 : 70) * sp)),
       'elk.spacing.nodeNode': String(Math.round(40 * sp)),
       'elk.layered.spacing.edgeNodeBetweenLayers': String(Math.round(24 * sp)),
       'elk.spacing.edgeNode': String(Math.round(20 * sp)),
@@ -229,12 +287,15 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
       'elk.padding': '[top=12,left=12,bottom=12,right=12]',
     },
     children: build(null),
-    edges: d.edges.map((e) => ({
-      id: e.id,
-      sources: [reversed.has(e.id) ? e.to : e.from],
-      targets: [reversed.has(e.id) ? e.from : e.to],
-      labels: e.label ? [{ text: e.label, ...sizeOf(e.label) }] : [],
-    })),
+    edges: d.edges.map((e) => {
+      const [src, dst] = reversed.has(e.id) ? [e.to, e.from] : [e.from, e.to];
+      return {
+        id: e.id,
+        sources: [portOf.get(`${e.id}\u241f0`) ?? src],
+        targets: [portOf.get(`${e.id}\u241f1`) ?? dst],
+        labels: e.label ? [{ text: e.label, ...sizeOf(e.label) }] : [],
+      };
+    }),
   };
 
   let out: ElkNode;
@@ -279,8 +340,14 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
   collectEdges(out);
 
   const layout: Layout = { width: out.width ?? 0, height: out.height ?? 0, nodes, groups, edges };
-  // Missing routes (rare) get straight lines.
-  for (const e of d.edges) if (!layout.edges[e.id]) layout.edges[e.id] = straightRoute(d, layout, e.id);
+  // Missing routes (rare) get straight lines. ELK's loops hug the table too tightly for crow's feet: they loop wider.
+  for (const e of d.edges)
+    if (!layout.edges[e.id] || (e.from === e.to && tables.has(e.from))) layout.edges[e.id] = straightRoute(d, layout, e.id);
+  if (d.edges.some((e) => e.from === e.to && tables.has(e.from))) {
+    const bounds = layoutBounds(layout);
+    layout.width = Math.max(layout.width, bounds.w + 2 * ROOT_MARGIN);
+    layout.height = Math.max(layout.height, bounds.h + 2 * ROOT_MARGIN);
+  }
   snapToOutlines(d, layout, d.edges.map((e) => e.id));
   // Pills go on the lines as they are finally drawn, ends snapped onto the shapes.
   labelsOnLines(d, nodes, groups, edges);
@@ -405,8 +472,9 @@ export function snapToOutlines(d: Diagram, layout: Layout, edgeIds: Iterable<str
     if (!e || !route || route.points.length < 2) continue;
     const to = nodeById.get(e.to);
     const from = nodeById.get(e.from);
-    if (to && layout.nodes[to.id]) ends.push(edgeEnd(route, to, e.from, true));
-    if (from && layout.nodes[from.id]) ends.push(edgeEnd(route, from, e.to, false));
+    // A table's ends sit on its rows' ports, on its border already.
+    if (to && layout.nodes[to.id] && to.shape !== 'table') ends.push(edgeEnd(route, to, e.from, true));
+    if (from && layout.nodes[from.id] && from.shape !== 'table') ends.push(edgeEnd(route, from, e.to, false));
   }
   /** Unit direction in which the line enters the node at this end, or undefined for a degenerate segment. */
   const dir = (end: EdgeEnd) => {
@@ -573,6 +641,8 @@ function straightenSteps(d: Diagram, layout: Layout, routes: EdgeRoute[]) {
     const box = layout.nodes[id];
     if (!box) return undefined;
     const n = nodeById.get(id)!;
+    // A line at a table stays on the row it attaches to.
+    if (n.shape === 'table') return undefined;
     if (iconish(n)) return figureRange(n, box, horizontal);
     return horizontal ? [box.y + 6, box.y + box.h - 6] : [box.x + 6, box.x + box.w - 6];
   };
@@ -799,6 +869,24 @@ export function straightRoute(d: Diagram, layout: Layout, edgeId: string): EdgeR
   const a = boxOf(layout, e.from);
   const b = boxOf(layout, e.to);
   if (!a || !b) return { points: [] };
+  const na = d.nodes.find((x) => x.id === e.from);
+  const nb = d.nodes.find((x) => x.id === e.to);
+  if (na?.shape === 'table' || nb?.shape === 'table') {
+    // A table's loop to itself goes round the side fewer other lines use (its left, when nothing references it).
+    // Several loops on one table take turns, the side fewer lines use first, each further out than the last.
+    let left = false;
+    let lane = 0;
+    if (e.from === e.to) {
+      const loops = d.edges.filter((o) => o.from === e.from && o.to === e.from);
+      const k = loops.indexOf(e);
+      const at = (x: number) =>
+        d.edges.filter((o) => o.from !== o.to && (o.from === e.from || o.to === e.from)).flatMap((o) => layout.edges[o.id]?.points ?? []).filter((p) => Math.abs(p.x - x) < 1 && p.y >= a.y && p.y <= a.y + a.h).length;
+      const first = at(a.x) < at(a.x + a.w);
+      left = k % 2 === 0 ? first : !first;
+      lane = Math.floor(k / 2);
+    }
+    return tableRoute(e, a, b, na, nb, left, lane);
+  }
   if (e.from === e.to) {
     const x = a.x + a.w;
     const y = a.y + a.h / 2;
@@ -825,6 +913,42 @@ export function straightRoute(d: Diagram, layout: Layout, edgeId: string): EdgeR
   const p2 = clip(b, cb, ca);
   const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
   return { points: [p1, p2], label: e.label ? labelBox(e.label, mid) : undefined };
+}
+
+function portId(node: string, row: string, side: 'W' | 'E') {
+  return `${node}\u241f${row}\u241f${side}`;
+}
+
+/**
+ * A route for an edge at a table whose ends were moved by hand: out of the side of each table facing the other, at
+ * the row's height (the header's for the table itself), with one vertical jog between; around the right side when
+ * the two overlap side to side (and for a table's edge to itself).
+ */
+function tableRoute(e: { label?: string; fromRow?: string; toRow?: string }, a: Box, b: Box, na?: DiagramNode, nb?: DiagramNode, loopLeft = false, lane = 0): EdgeRoute {
+  const yOf = (n: DiagramNode | undefined, box: Box, row?: string) =>
+    box.y + (n?.shape === 'table' ? (rowAnchor(n, row) ?? TABLE_HEADER / 2) : box.h / 2);
+  let ya = yOf(na, a, e.fromRow);
+  let yb = yOf(nb, b, e.toRow);
+  // A loop from a row (or the header) to itself leaves and comes back a little apart.
+  if (a === b && Math.abs(ya - yb) < 1) [ya, yb] = [ya - 7, yb + 7];
+  const GAP = 24;
+  let pts: Point[];
+  if (a.x + a.w + GAP <= b.x) {
+    const mx = (a.x + a.w + b.x) / 2;
+    pts = [{ x: a.x + a.w, y: ya }, { x: mx, y: ya }, { x: mx, y: yb }, { x: b.x, y: yb }];
+  } else if (b.x + b.w + GAP <= a.x) {
+    const mx = (b.x + b.w + a.x) / 2;
+    pts = [{ x: a.x, y: ya }, { x: mx, y: ya }, { x: mx, y: yb }, { x: b.x + b.w, y: yb }];
+  } else if (loopLeft) {
+    const mx = Math.min(a.x, b.x) - 2 * GAP - 14 * lane;
+    pts = [{ x: a.x, y: ya }, { x: mx, y: ya }, { x: mx, y: yb }, { x: b.x, y: yb }];
+  } else {
+    const mx = Math.max(a.x + a.w, b.x + b.w) + 2 * GAP + 14 * lane;
+    pts = [{ x: a.x + a.w, y: ya }, { x: mx, y: ya }, { x: mx, y: yb }, { x: b.x + b.w, y: yb }];
+  }
+  const points = simplifyRoute(pts);
+  const mid = points.length >= 4 ? { x: points[1].x, y: (points[1].y + points[2].y) / 2 } : { x: (points[0].x + points[points.length - 1].x) / 2, y: points[0].y };
+  return { points, label: e.label ? labelBox(e.label, mid) : undefined };
 }
 
 const overlaps = (a: Box, b: Box, m = 0) => a.x < b.x + b.w + m && b.x < a.x + a.w + m && a.y < b.y + b.h + m && b.y < a.y + a.h + m;

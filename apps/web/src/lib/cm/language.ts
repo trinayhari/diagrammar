@@ -1,5 +1,7 @@
 /** Diagrammar syntax highlighting for CodeMirror 6 (a StreamLanguage tokenizer). */
-import { HighlightStyle, StreamLanguage, syntaxHighlighting, type StreamParser, type StringStream } from '@codemirror/language';
+import { HighlightStyle, StreamLanguage, getIndentation, syntaxHighlighting, type StreamParser, type StringStream } from '@codemirror/language';
+import type { EditorState, TransactionSpec } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 import { stripTrailingComment } from '@diagrammar/core';
 
@@ -15,6 +17,26 @@ interface State {
   first: boolean;
   /** Column where the line's trailing comment starts (the parser's own rule), or -1. */
   commentAt: number;
+  /** A table's multi-line `{ … }` body is open: each line is a row until a lone "}". */
+  inTable: boolean;
+  /** The part of a table row the tokenizer is in on this line (null outside rows). */
+  row: 'name' | 'sep' | 'type' | 'after' | null;
+  /** This line has a one-line table body (`teams { id: uuid [pk]; name: text }`): ";" and "}" end rows. */
+  inlineBody: boolean;
+  /** This table body line is exactly "}" (the parser's rule for where a body ends). */
+  closesTable: boolean;
+  /**
+   * Open blocks (groups, table bodies, the layout block), innermost last: the column of the line that opened each
+   * and of the last line read inside it, for indenting new lines and a typed "}".
+   */
+  blocks: Block[];
+}
+
+interface Block {
+  /** Indentation (columns) of the line with the "{". */
+  open: number;
+  /** Indentation of the last line inside the block (rows, members), or null before the first. */
+  inner: number | null;
 }
 
 const ARROW = /^(<\.\.>|<->|<=>|\.\.>|<\.\.|->|<-|--|\.\.|=>|==)/;
@@ -34,6 +56,27 @@ function startLine(state: State, stream: StringStream) {
   const line = (state.commentAt >= 0 ? stream.string.slice(0, state.commentAt) : stream.string).replace(/"(?:[^"\\]|\\.)*"/g, '""');
   const head = line.split(/[:[]/)[0];
   state.isEdge = /(<\.\.>|<->|<=>|\.\.>|<\.\.|->|<-|--|\.\.|=>|==)/.test(head);
+  state.row = null;
+  state.inlineBody = false;
+  state.closesTable = false;
+  const t = code.trim();
+  if (state.inTable) {
+    // Like the parser: a line ending in "{" means the table was never closed (it's read as what it is), and only
+    // a line that is exactly "}" closes it.
+    if (t.endsWith('{')) {
+      state.inTable = false;
+      state.blocks.pop();
+    } else if (t === '}') state.closesTable = true;
+    else if (!t.startsWith('#') && !t.startsWith('//')) state.row = 'name';
+  }
+  // Remember where lines inside the innermost block start (not its closing brace, nor comments and blank lines).
+  const top = state.blocks[state.blocks.length - 1];
+  if (top && t && !t.startsWith('}') && !t.startsWith('#') && !t.startsWith('//')) top.inner = stream.indentation();
+}
+
+/** A "{" opened a block on this line (its "}" may follow on the same line, which pops it again). */
+function pushBlock(stream: StringStream, state: State) {
+  state.blocks.push({ open: stream.indentation(), inner: null });
 }
 
 /** The tokenizer itself, exported for tests. */
@@ -49,8 +92,13 @@ export const diagrammarStreamParser: StreamParser<State> = {
     isEdge: false,
     first: true,
     commentAt: -1,
+    inTable: false,
+    row: null,
+    inlineBody: false,
+    closesTable: false,
+    blocks: [],
   }),
-  copyState: (s) => ({ ...s }),
+  copyState: (s) => ({ ...s, blocks: s.blocks.map((b) => ({ ...b })) }),
   token(stream, state) {
     if (stream.sol()) startLine(state, stream);
     if (state.commentAt >= 0 && stream.pos >= state.commentAt) {
@@ -62,7 +110,19 @@ export const diagrammarStreamParser: StreamParser<State> = {
     if (state.commentAt >= 0 && stream.pos > state.commentAt) stream.backUp(stream.pos - state.commentAt);
     return style;
   },
-  languageData: { commentTokens: { line: '#' } },
+  /**
+   * Inside a block: a line starting with "}" lines up with the line that opened it; other lines line up with the
+   * block's previous line, or one unit in from its opener (Enter between `{` and `}` gives `{\n  |\n}`). At the top
+   * level, null: CodeMirror keeps the line's indentation, as before.
+   */
+  indent(state, textAfter, cx) {
+    const top = state.blocks[state.blocks.length - 1];
+    if (!top) return null;
+    if (textAfter.startsWith('}')) return top.open;
+    return top.inner ?? top.open + cx.unit;
+  },
+  // A typed "}" alone on its line re-indents it (indentOnInput) to its block's opener.
+  languageData: { commentTokens: { line: '#' }, indentOnInput: /^\s*\}$/ },
   tokenTable: { labelName: t.labelName, color: t.color, brace: t.brace, squareBracket: t.squareBracket },
 };
 
@@ -78,9 +138,28 @@ function tokenCode(stream: StringStream, state: State): string | null {
     return 'comment';
   }
 
+  if (state.closesTable && first && stream.peek() === '}') {
+    stream.next();
+    state.inTable = false;
+    state.closesTable = false;
+    state.blocks.pop();
+    return 'brace';
+  }
+
+  if (state.row && !state.inAttrs) return tokenRow(stream, state);
+
   if (state.inLayout) {
     if (first && stream.match(/^\}/)) {
       state.inLayout = false;
+      state.blocks.pop();
+      return 'brace';
+    }
+    if (stream.eat('{')) {
+      // `layout {`: its entries are a block (`layout {}` closes it on the same line).
+      if (/^\s*\}/.test(stream.string.slice(stream.pos))) {
+        stream.match(/^\s*\}/);
+        state.inLayout = false;
+      } else pushBlock(stream, state);
       return 'brace';
     }
     if (stream.match(/^-?\d+(\.\d+)?/)) return 'number';
@@ -103,6 +182,7 @@ function tokenCode(stream: StringStream, state: State): string | null {
   if (state.inAttrs) {
     if (stream.eat(']')) {
       state.inAttrs = false;
+      if (state.row) state.row = 'after';
       return 'squareBracket';
     }
     if (stream.eat(',')) {
@@ -110,7 +190,8 @@ function tokenCode(stream: StringStream, state: State): string | null {
       return 'punctuation';
     }
     if (!state.expectValue) {
-      if (stream.match(/^[A-Za-z][\w-]*/)) return 'propertyName';
+      // A row's flags (pk, fk, unique, null) read as modifiers; `note:` is a key like any attribute's.
+      if (stream.match(/^[A-Za-z][\w-]*/)) return state.row && !/^\s*[:=]/.test(stream.string.slice(stream.pos)) ? 'modifier' : 'propertyName';
       if (stream.eat(':') || stream.eat('=')) {
         state.expectValue = true;
         return 'punctuation';
@@ -137,6 +218,7 @@ function tokenCode(stream: StringStream, state: State): string | null {
     if (stream.peek() === '{') {
       stream.next();
       state.inLabel = false;
+      openBody(stream, state);
       return 'brace';
     }
     stream.match(/^[^[{"]+/);
@@ -167,7 +249,14 @@ function tokenCode(stream: StringStream, state: State): string | null {
 
   if (stream.match(ARROW)) return 'operator';
   if (stream.eat('&')) return 'operator';
-  if (stream.eat('{') || stream.eat('}')) return 'brace';
+  if (stream.eat('{')) {
+    openBody(stream, state);
+    return 'brace';
+  }
+  if (stream.eat('}')) {
+    state.blocks.pop();
+    return 'brace';
+  }
   if (stream.eat('[')) {
     state.inAttrs = true;
     state.expectValue = false;
@@ -185,6 +274,78 @@ function tokenCode(stream: StringStream, state: State): string | null {
   return 'invalid';
 }
 
+/** After a node's `{`: a table body opens, on the next lines or (with rows after it) on this one. */
+function openBody(stream: StringStream, state: State) {
+  pushBlock(stream, state);
+  if (state.isGroup || state.isEdge) return;
+  const end = state.commentAt >= 0 ? state.commentAt : stream.string.length;
+  if (!stream.string.slice(stream.pos, end).trim()) state.inTable = true;
+  else {
+    state.inlineBody = true;
+    state.row = 'name';
+  }
+}
+
+function eatQuoted(stream: StringStream) {
+  stream.next();
+  let escaped = false;
+  for (let ch = stream.next(); ch != null; ch = stream.next()) {
+    if (ch === '"' && !escaped) break;
+    escaped = !escaped && ch === '\\';
+  }
+}
+
+/** One table row, `name: type [flags]`: the name like a property, the type like a type; flags go through the attribute rules. */
+function tokenRow(stream: StringStream, state: State): string | null {
+  if (state.inlineBody) {
+    if (stream.eat(';')) {
+      state.row = 'name';
+      return 'punctuation';
+    }
+    if (stream.eat('}')) {
+      state.row = null;
+      state.inlineBody = false;
+      state.blocks.pop();
+      return 'brace';
+    }
+  }
+  if (stream.peek() === '[' && stream.string[stream.pos + 1] !== ']') {
+    stream.next();
+    state.inAttrs = true;
+    state.expectValue = false;
+    return 'squareBracket';
+  }
+  switch (state.row) {
+    case 'name':
+      state.row = 'sep';
+      if (stream.peek() === '"') {
+        eatQuoted(stream);
+        return 'propertyName';
+      }
+      if (stream.match(/^[A-Za-z_][A-Za-z0-9_$-]*/)) return 'propertyName';
+      stream.next();
+      return 'invalid';
+    case 'sep':
+      state.row = 'type';
+      if (stream.eat(':')) return 'punctuation';
+    // `name type` (no colon): falls through to the type.
+    case 'type': {
+      state.row = 'after';
+      if (stream.peek() === '"') {
+        eatQuoted(stream);
+        return 'typeName';
+      }
+      // Up to the flags or (in a one-line body) the row's end; `text[]` and `numeric(10, 2)` are whole types.
+      if (stream.match(state.inlineBody ? /^(?:\[\]|[^\s[;}])+(?:[ \t]+(?:\[\]|[^\s[;}])+)*/ : /^(?:\[\]|[^\s[])+(?:[ \t]+(?:\[\]|[^\s[])+)*/)) return 'typeName';
+      stream.next();
+      return 'invalid';
+    }
+    default:
+      stream.next();
+      return 'invalid';
+  }
+}
+
 /** Syntax colours (docs/DESIGN.md, section B): CSS variables, so light and dark switch with the app. */
 export const diagrammarHighlight = HighlightStyle.define([
   { tag: t.comment, color: 'var(--syn-comment)', fontStyle: 'italic' },
@@ -194,9 +355,35 @@ export const diagrammarHighlight = HighlightStyle.define([
   { tag: t.string, color: 'var(--syn-string)' },
   { tag: t.labelName, color: 'var(--syn-label)' },
   { tag: t.propertyName, color: 'var(--syn-key)' },
+  { tag: t.typeName, color: 'var(--syn-value)', fontStyle: 'italic' },
+  { tag: t.modifier, color: 'var(--syn-keyword)' },
   { tag: [t.atom, t.color, t.number], color: 'var(--syn-value)' },
   { tag: [t.brace, t.squareBracket, t.punctuation], color: 'var(--syn-punct)' },
   { tag: t.invalid, color: 'var(--syn-invalid)' },
 ]);
 
-export const diagrammar = () => [diagrammarLanguage, syntaxHighlighting(diagrammarHighlight)];
+/**
+ * Typing "}" on a blank line whose block is already closed by the "}" on the next line (the one closeBrackets put
+ * there when "{" was typed) moves onto that brace instead of adding a second one, which the parser would report as
+ * an unexpected "}". Only when that brace is where the typed one would go: an unclosed inner block still gets its own.
+ */
+export function closeBraceOver(state: EditorState, pos: number): TransactionSpec | null {
+  const line = state.doc.lineAt(pos);
+  if (line.text.trim() || line.number >= state.doc.lines) return null;
+  const next = state.doc.line(line.number + 1);
+  if (next.text.trim() !== '}') return null;
+  // The indent a "}" typed here would get (indentOnInput), compared with the brace below.
+  const typed = state.update({ changes: { from: line.from, to: line.to, insert: '}' } }).state;
+  if (getIndentation(typed, line.from) !== /^[ \t]*/.exec(next.text)![0].length) return null;
+  return { changes: { from: line.from, to: next.from }, selection: { anchor: line.from + next.text.length }, scrollIntoView: true, userEvent: 'input.type' };
+}
+
+const closeBraceInput = EditorView.inputHandler.of((view, from, to, text) => {
+  if (text !== '}' || from !== to || view.state.selection.ranges.length > 1) return false;
+  const spec = closeBraceOver(view.state, from);
+  if (!spec) return false;
+  view.dispatch(spec);
+  return true;
+});
+
+export const diagrammar = () => [diagrammarLanguage, syntaxHighlighting(diagrammarHighlight), closeBraceInput];

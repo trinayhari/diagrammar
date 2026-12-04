@@ -500,6 +500,14 @@ export function summarizeChange(prev: string | undefined, next: string): string 
   diff('node', a.nodes.map((n) => n.id), b.nodes.map((n) => n.id));
   diff('edge', a.edges.map((e) => e.id), b.edges.map((e) => e.id));
   diff('group', a.groups.map((g) => g.id), b.groups.map((g) => g.id));
+  // Table rows ("added row orders.user_id", "changed row users.email"), for tables in both versions.
+  const rows = (d: typeof a) => new Map(d.nodes.flatMap((n) => (n.rows ?? []).map((r) => [`${n.id}.${r.name}`, JSON.stringify({ ...r, line: 0 })] as const)));
+  const ra = rows(a);
+  const rb = rows(b);
+  const both = (k: string) => a.nodes.some((n) => n.rows && k.startsWith(n.id + '.')) && b.nodes.some((n) => n.rows && k.startsWith(n.id + '.'));
+  diff('row', [...ra.keys()].filter(both), [...rb.keys()].filter(both));
+  const changedRows = [...rb].filter(([k, v]) => ra.has(k) && ra.get(k) !== v).map(([k]) => k);
+  if (changedRows.length) parts.push(`changed row${changedRows.length > 1 ? 's' : ''} ${list(changedRows)}`);
   const relabeled = b.nodes.filter((n) => {
     const o = a.nodes.find((x) => x.id === n.id);
     return o && o.label !== n.label;

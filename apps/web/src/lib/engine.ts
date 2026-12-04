@@ -36,12 +36,21 @@ export interface View {
 
 /** Everything that affects ELK's result (not colors, styles, or pinned positions). */
 export function layoutSignature(d: Diagram): string {
+  // Declaration order (not the line numbers themselves, which shift with every edit above): which edges close a
+  // cycle (backEdges) follows the order elements were written in.
+  const order = [...d.nodes.map((n) => [n.line, n.id] as const), ...d.groups.map((g) => [g.line, g.id] as const)].sort((a, b) => a[0] - b[0]).map((x) => x[1]);
   return JSON.stringify([
+    // The kind changes spacing (kind er lays tables out wider apart).
+    d.kind,
     d.direction,
     d.spacing,
-    d.nodes.map((n) => [n.id, n.label, n.parent, n.shape, n.icon ? 1 : 0, n.width, n.height]),
-    d.groups.map((g) => [g.id, g.label, g.parent, g.icon ? 1 : 0]),
-    d.edges.map((e) => [e.id, e.from, e.to, e.label]),
+    order,
+    // A table's rows set its size (and where its edges attach), so they're structure too; a sublabel sizes a node.
+    d.nodes.map((n) => [n.id, n.label, n.sublabel, n.parent, n.shape, n.icon ? 1 : 0, n.width, n.height, n.rows?.map((r) => [r.name, r.type, r.pk, r.fk, r.unique, r.nullable, r.note])]),
+    // A group's kind sets its header (its title's room).
+    d.groups.map((g) => [g.id, g.label, g.parent, g.kind, g.icon ? 1 : 0]),
+    // Row-to-row edges attach at their rows.
+    d.edges.map((e) => [e.id, e.from, e.to, e.fromRow, e.toRow, e.label]),
   ]);
 }
 

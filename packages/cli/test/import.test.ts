@@ -547,3 +547,54 @@ describe('POST /api/import', () => {
     expect((await res.json()).error).toMatch(/"foldServices" must be true or false/);
   });
 });
+
+describe('import sql', () => {
+  it('import_diagram reads a migrations folder in file-name order into an ER diagram, skipping down migrations', async () => {
+    const r = await call('import_diagram', { from: 'sql', path: fixture('sql-migrations'), name: 'db/blog' });
+    expect(r.isError).toBe(false);
+    expect(r.text).toMatch(/^Imported "db\/blog" from the SQL folder .*sql-migrations\/ \(4 files\)/);
+    expect(r.text).toMatch(/Skipped 1 down migration/);
+    expectPng(r.images);
+    const { diagram } = await saved('db/blog');
+    expect(diagram.diagnostics).toEqual([]);
+    expect(diagram.kind).toBe('er');
+    expect(diagram.nodes.map((n) => n.id)).toEqual(['users', 'posts', 'comments', 'tags', 'post_tags']);
+    expect(diagram.nodes[0].rows!.map((r) => r.name)).toEqual(['id', 'email', 'username', 'password_hash', 'created_at', 'avatar_url']);
+    expect(diagram.edges.map((e) => `${e.from}.${e.fromRow}->${e.to}.${e.toRow}`)).toContain('post_tags.tag_id->tags.id');
+  });
+
+  it('import_diagram takes SQL source and lists sql as a format', async () => {
+    const { tools } = await client.listTools();
+    const tool = tools.find((t) => t.name === 'import_diagram')!;
+    expect(tool.description).toContain('SQL DDL (CREATE TABLE) or a folder of migrations → an ER diagram');
+    const r = await call('import_diagram', { from: 'sql', source: 'CREATE TABLE a (id int primary key); CREATE TABLE b (a_id int references a);', name: 'sql-inline' });
+    expect(r.isError).toBe(false);
+    expect((await saved('sql-inline')).file.source).toBe('kind er\n\na {\n  id: int [pk]\n}\n\nb {\n  a_id: int [fk, null]\n}\n\nb.a_id -> a.id\n');
+    const empty = await call('import_diagram', { from: 'sql', source: 'SELECT 1;' });
+    expect(empty.isError).toBe(true);
+    expect(empty.text).toMatch(/No CREATE TABLE statements found/);
+  });
+
+  it('reads only .sql files, and names the diagram after the folder', async () => {
+    const res = await readImportPath('sql', fixture('sql-migrations'), { cwd: dir });
+    expect(res.files.map((f) => f.path)).toEqual(['001_create_users.down.sql', '001_create_users.up.sql', '002_create_posts_comments.up.sql', '010_tags.up.sql']);
+    await expect(readImportPath('sql', fixture('sql-migrations/README.md'), { cwd: dir })).rejects.toMatchObject({ hint: expect.stringMatching(/\.sql files \(or a folder of them\)/) });
+    expect(suggestName('sql', '/src/blog')).toBe('blog');
+    expect(suggestName('sql', '/src/shop/db/schema.sql')).toBe('schema');
+    expect(suggestName('sql', '/src/shop/migrations')).toBe('shop/migrations');
+  });
+
+  it('POST /api/import takes from: "sql" (and aliases such as postgres)', async () => {
+    const app = createApp({ store, webDir: join(dir, 'noweb') });
+    const post = (json: unknown) => app.request('/api/import', { method: 'POST', body: JSON.stringify(json), headers: { 'Content-Type': 'application/json' } });
+    let res = await post({ from: 'sql', source: 'CREATE TABLE users (id serial primary key, email text not null unique);', name: 'sql-http' });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ name: 'sql-http', errors: 0 });
+    expect((await store.read('sql-http')).source).toContain('email: text [unique]');
+    res = await post({ from: 'postgres', source: 'CREATE TABLE t (id int);', name: 'sql-alias' });
+    expect(res.status).toBe(201);
+    res = await post({ from: 'sql', source: 'CREATE INDEX i ON t (a);' });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: 'empty_import', hint: expect.stringMatching(/No CREATE TABLE/) });
+  });
+});

@@ -73,7 +73,9 @@ describe('exportMermaid', () => {
 });
 
 describe('Mermaid round trip', () => {
-  const sources: Record<string, string> = { SAMPLE, ...Object.fromEntries(Object.entries(EXAMPLES).map(([k, e]) => [`example ${k}`, e.source])) };
+  // ER examples go through erDiagram, where edges are between tables: mermaid-er.test.ts round-trips them.
+  const graphs = Object.entries(EXAMPLES).filter(([, e]) => !/^kind er\b/m.test(e.source));
+  const sources: Record<string, string> = { SAMPLE, ...Object.fromEntries(graphs.map(([k, e]) => [`example ${k}`, e.source])) };
   for (const [name, src] of Object.entries(sources)) {
     it(`keeps nodes, edges and groups: ${name}`, () => {
       const a = parse(src as string).diagram;

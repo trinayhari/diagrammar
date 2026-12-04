@@ -23,8 +23,14 @@ export function freshId(d: Diagram, base = 'node'): string {
 
 const edgeRepeat = (id: string) => Number(/#(\d+)$/.exec(id)?.[1] ?? 1);
 
-/** Delete the selection: edges first (highest repeat index first, since ids shift), then nodes, then groups (keeping members). */
-export function deleteOps(d: Diagram, sel: Selection): EditOp[] {
+/**
+ * Delete the selection: edges first (highest repeat index first, since ids shift), then nodes, then groups (keeping members).
+ * With `row` (a table row clicked on the canvas, the tinted part of a selected table), that row goes instead of its
+ * table (remove_row also removes the row's edges); the rest of the selection is deleted as usual.
+ */
+export function deleteOps(d: Diagram, sel: Selection, row?: { table: string; row: string } | null): EditOp[] {
+  if (row && sel.includes(`node:${row.table}`) && d.nodes.find((n) => n.id === row.table)?.rows?.some((r) => r.name === row.row))
+    return [...deleteOps(d, sel.filter((k) => k !== `node:${row.table}`)), { op: 'remove_row', table: row.table, name: row.row }];
   const refs = sel.map(parseRefKey);
   const nodes = new Set(refs.filter((r) => r.kind === 'node').map((r) => r.id));
   const groups = new Set(refs.filter((r) => r.kind === 'group').map((r) => r.id));
@@ -116,6 +122,27 @@ export function labelOp(d: Diagram, key: string, label: string): EditOp | null {
   return { op: 'update_group', id: r.id, label: label || r.id };
 }
 
+/**
+ * Text typed in a node's label editor → ops and the key to select after. A table whose label is its id (no label
+ * written: `coupons {`) is renamed when the text is a valid, unused id: rename_node rewrites its `coupons.user_id`
+ * edge ends, and the label written back keeps the line `promo_codes {`. Otherwise (a table with its own label, text
+ * that isn't an id, any other element) the label changes, as labelOp.
+ */
+export function renameOps(d: Diagram, key: string, text: string): { ops: EditOp[]; select: string } | null {
+  const r = parseRefKey(key);
+  const n = r.kind === 'node' ? d.nodes.find((x) => x.id === r.id) : undefined;
+  if (n?.shape === 'table' && n.label === n.id && text !== n.id && isValidId(text) && !d.nodes.some((x) => x.id === text) && !d.groups.some((g) => g.id === text))
+    return {
+      ops: [
+        { op: 'rename_node', id: n.id, newId: text },
+        { op: 'update_node', id: text, label: text },
+      ],
+      select: `node:${text}`,
+    };
+  const op = labelOp(d, key, text);
+  return op ? { ops: [op], select: key } : null;
+}
+
 /** Connect two elements (drag from a connect handle onto a target). */
 export function connectOps(d: Diagram, from: string, to: string): EditOp[] {
   if (from === to) return [];
@@ -127,11 +154,14 @@ export function connectToNewNodeOps(d: Diagram, from: string, at: Point, size = 
   const id = freshId(d, 'node');
   const fromNode = d.nodes.find((n) => n.id === from);
   const attrs: Attrs = {};
-  if (fromNode?.shape && !['icon', 'person', 'text', 'rounded'].includes(fromNode.shape)) attrs.shape = fromNode.shape;
+  const table = fromNode?.shape === 'table';
+  if (fromNode?.shape && !['icon', 'person', 'text', 'rounded', 'table'].includes(fromNode.shape)) attrs.shape = fromNode.shape;
   return {
     id,
     ops: [
       { op: 'add_node', id, label: 'New node', attrs, group: fromNode?.parent ?? null },
+      // From a table, a new table: a body with a key row (in `kind er` every node is one).
+      ...(table ? newTableRows(id) : []),
       { op: 'add_edge', from, to: id },
       { op: 'move', id, x: Math.round(at.x - size.w / 2), y: Math.round(at.y - size.h / 2) },
     ],
@@ -139,13 +169,20 @@ export function connectToNewNodeOps(d: Diagram, from: string, at: Point, size = 
 }
 
 /** Add a node with a shape, optionally pinned at a point (double-click on the canvas). */
+/** The body a new table starts with: an `id: uuid [pk]` row. */
+const newTableRows = (table: string): EditOp[] => [{ op: 'add_row', table, name: 'id', type: 'uuid', pk: true }];
+
 export function addNodeOps(d: Diagram, opts: { shape?: string; label?: string; at?: Point; group?: string | null; icon?: string }): { ops: EditOp[]; id: string } {
-  const label = opts.label ?? (opts.shape && opts.shape !== 'rounded' ? opts.shape[0].toUpperCase() + opts.shape.slice(1) : 'New node');
-  const id = freshId(d, opts.shape && !['rounded', 'rect'].includes(opts.shape) ? opts.shape : 'node');
+  // A table is a node with a body of rows (not a shape attribute); in `kind er` every new node is a table.
+  const table = opts.shape === 'table' || (!opts.shape && !opts.icon && d.kind === 'er');
+  const shape = table ? 'table' : opts.shape;
+  const label = opts.label ?? (shape && shape !== 'rounded' ? shape[0].toUpperCase() + shape.slice(1) : 'New node');
+  const id = freshId(d, shape && !['rounded', 'rect'].includes(shape) ? shape : 'node');
   const attrs: Attrs = {};
-  if (opts.shape && opts.shape !== 'rounded') attrs.shape = opts.shape;
+  if (shape && shape !== 'rounded' && !table) attrs.shape = shape;
   if (opts.icon) attrs.icon = opts.icon;
   const ops: EditOp[] = [{ op: 'add_node', id, label, attrs, group: opts.group ?? null }];
+  if (table) ops.push(...newTableRows(id));
   if (opts.at) ops.push({ op: 'move', id, x: Math.round(opts.at.x - 60), y: Math.round(opts.at.y - 22) });
   return { ops, id };
 }
@@ -194,6 +231,11 @@ export function duplicateOps(d: Diagram, sel: Selection, boxes: Record<string, {
     ids.push(id);
     work = { ...work, nodes: [...work.nodes, { ...n, id }] };
     ops.push({ op: 'add_node', id, label: n.label, attrs: { ...n.attrs }, group: n.parent });
+    // A table's copy gets its rows (its body isn't an attribute).
+    for (const r of n.rows ?? []) {
+      const { line: _line, name, ...fields } = r;
+      ops.push({ op: 'add_row', table: id, name, ...fields });
+    }
     const b = boxes[n.id];
     if (b) ops.push({ op: 'move', id, x: Math.round(b.x + 32), y: Math.round(b.y + 32) });
   }
@@ -218,13 +260,40 @@ export interface EdgeLook {
   thickness?: number;
 }
 
+/** Crow's-foot heads (ER relationships), drawn at table ends. */
+export const CROWS_FOOT = ['one', 'zero-or-one', 'many', 'one-or-many', 'zero-or-many'];
+const isCrow = (h: string) => CROWS_FOOT.includes(h);
+
+/** Cardinality presets for the inspector and completion: the `card` text and the heads it gives (start, end). */
+export const CARD_PRESETS: Array<{ card: string; label: string; start: string; end: string }> = [
+  { card: '0..n:1', label: 'Many to one', start: 'zero-or-many', end: 'one' },
+  { card: '0..n:0..1', label: 'Many to zero or one', start: 'zero-or-many', end: 'zero-or-one' },
+  { card: '1..n:1', label: 'One or more to one', start: 'one-or-many', end: 'one' },
+  { card: '0..1:1', label: 'Zero or one to one', start: 'zero-or-one', end: 'one' },
+  { card: '1:1', label: 'One to one', start: 'one', end: 'one' },
+  { card: '1:0..n', label: 'One to many', start: 'one', end: 'zero-or-many' },
+  { card: '0..n:0..n', label: 'Many to many', start: 'zero-or-many', end: 'zero-or-many' },
+];
+const CARD_SIDE: Record<string, string> = { one: '1', 'zero-or-one': '0..1', 'one-or-many': '1..n', 'zero-or-many': '0..n' };
+
+/** The `card` value for two crow's-foot heads ("0..n:1"), or undefined when either isn't one `card` can say. */
+export function cardinalityOf(start: string, end: string): string | undefined {
+  const a = CARD_SIDE[start];
+  const b = CARD_SIDE[end];
+  return a && b ? `${a}:${b}` : undefined;
+}
+
 /**
  * Restyle an edge the way a person would write it: prefer the arrow operator (`->`, `..>`, `<=>`, `--`, …)
  * and only fall back to attributes for what operators can't say (dotted, open/diamond/circle heads, custom widths).
+ *
+ * Crow's-foot heads (and every edge in `kind er`, where the kind picks the heads) are written as `card: "0..n:1"`
+ * when both ends are crow's feet `card` can say, else as `start` / `arrow`, on a one-way operator.
  */
 export function edgeLookOp(
   edge: { id: string; style: string; arrowStart: string; arrowEnd: string; thickness: number; attrs: Attrs },
   patch: EdgeLook,
+  opts: { er?: boolean } = {},
 ): EditOp {
   const style = patch.style ?? (edge.style as EdgeLook['style'])!;
   const start = patch.arrowStart ?? edge.arrowStart;
@@ -236,15 +305,30 @@ export function edgeLookOp(
   const hasEnd = end !== 'none';
   const hasStart = start !== 'none';
   let arrow: string;
-  const attrs: AttrPatch = { style: style === 'dotted' ? 'dotted' : null, arrow: null, start: null, thickness: null };
-  if (hasStart && hasEnd) arrow = fam[2];
-  else if (hasEnd) arrow = fam[1];
-  else {
-    arrow = fam[0];
-    if (hasStart) attrs.start = start;
+  const attrs: AttrPatch = { style: style === 'dotted' ? 'dotted' : null, arrow: null, start: null, thickness: null, card: null };
+  const headsChanged = patch.arrowStart !== undefined || patch.arrowEnd !== undefined;
+  const written = ['card', 'arrow', 'start'].some((k) => edge.attrs[k] !== undefined);
+  if (opts.er && !headsChanged && !written) {
+    // The kind's own heads, untouched: keep them implicit (both ends many means the edge was written two-way).
+    arrow = start === 'zero-or-many' && end === 'zero-or-many' ? fam[2] : fam[1];
+  } else if (opts.er || isCrow(start) || isCrow(end)) {
+    arrow = fam[1];
+    const card = cardinalityOf(start, end);
+    if (card) attrs.card = card;
+    else {
+      attrs.start = start;
+      attrs.arrow = end;
+    }
+  } else {
+    if (hasStart && hasEnd) arrow = fam[2];
+    else if (hasEnd) arrow = fam[1];
+    else {
+      arrow = fam[0];
+      if (hasStart) attrs.start = start;
+    }
+    if (hasEnd && end !== 'arrow') attrs.arrow = end;
+    if (hasStart && hasEnd && start !== 'arrow') attrs.start = start;
   }
-  if (hasEnd && end !== 'arrow') attrs.arrow = end;
-  if (hasStart && hasEnd && start !== 'arrow') attrs.start = start;
   if (!thick && thickness !== 1.5) attrs.thickness = String(thickness);
   // Remove only attributes that are set, so untouched edges keep their exact text.
   for (const k of Object.keys(attrs)) if (attrs[k] === null && edge.attrs[k] === undefined) delete attrs[k];

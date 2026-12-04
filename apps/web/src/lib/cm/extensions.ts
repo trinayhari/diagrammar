@@ -3,8 +3,8 @@ import { autocompletion, type Completion, type CompletionResult, type Completion
 import { setDiagnostics, type Diagnostic as CMDiagnostic } from '@codemirror/lint';
 import { RangeSet, RangeSetBuilder, StateEffect, StateField, type EditorState, type StateEffectType, type Text } from '@codemirror/state';
 import { Decoration, EditorView, GutterMarker, ViewPlugin, WidgetType, gutterLineClass, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import { DIAGRAM_KINDS, GROUP_KINDS, GROUP_KIND_INFO, PALETTE, PALETTE_NAMES, SHAPES, THEMES, cssColor, isColor, type Diagnostic } from '@diagrammar/core';
-import { completionContext } from './context';
+import { ARROW_HEADS, DIAGRAM_KINDS, DIAGRAM_KIND_INFO, GROUP_KINDS, GROUP_KIND_INFO, PALETTE, PALETTE_NAMES, SHAPES, THEMES, cssColor, isColor, type Diagnostic, type Diagram } from '@diagrammar/core';
+import { completionContext, tableAt } from './context';
 import { parseCached } from '../engine';
 
 const NODE_KEYS: Array<[string, string]> = [
@@ -26,6 +26,7 @@ const EDGE_KEYS: Array<[string, string]> = [
   ['thickness', 'pixels'],
   ['arrow', 'end head'],
   ['start', 'start head'],
+  ['card', 'cardinality, e.g. "0..n:1" (many-to-one)'],
 ];
 const GROUP_KEYS: Array<[string, string]> = [
   ['kind', 'aws-cloud, region, vpc, private-subnet, k8s-cluster, namespace…'],
@@ -34,7 +35,59 @@ const GROUP_KEYS: Array<[string, string]> = [
   ['fill', 'fill color'],
   ['stroke', 'border color'],
 ];
-const HEADS = ['arrow', 'open', 'diamond', 'circle', 'none'];
+const HEAD_INFO: Record<string, string> = {
+  one: "crow's foot: exactly one",
+  'zero-or-one': "crow's foot: zero or one",
+  many: "crow's foot: many",
+  'one-or-many': "crow's foot: one or more",
+  'zero-or-many': "crow's foot: zero or more",
+};
+/** Arrow heads, the plain ones first, then the crow's feet (core's list). */
+const HEADS = ['arrow', ...ARROW_HEADS.filter((h) => h !== 'arrow')];
+
+/** `card` values: "from:to" (each side 1, 0..1, 1..n, 0..n) and the word forms. */
+export const CARDINALITIES: Array<[string, string]> = [
+  ['"0..n:1"', 'many to one (FK -> PK)'],
+  ['"1..n:1"', 'one or more to one'],
+  ['"0..1:1"', 'zero or one to one'],
+  ['"1:1"', 'one to one'],
+  ['"1:0..n"', 'one to many'],
+  ['"0..n:0..n"', 'many to many'],
+  ['many-to-one', '0..n:1'],
+  ['one-to-many', '1:0..n'],
+  ['one-to-one', '1:1'],
+  ['many-to-many', '0..n:0..n'],
+];
+
+/** Column types offered after `name:` in a table body. */
+export const SQL_TYPES = ['uuid', 'text', 'int', 'bigint', 'boolean', 'timestamptz', 'date', 'numeric', 'jsonb', 'varchar(255)', 'serial', 'smallint', 'real', 'timestamp', 'time', 'bytea', 'json', 'text[]'];
+
+/** Row flags offered after `[` in a table body. */
+export const ROW_FLAG_OPTIONS: Array<[string, string]> = [
+  ['pk', 'primary key'],
+  ['fk', 'foreign key (then an edge: table.col -> other.id)'],
+  ['unique', 'unique'],
+  ['null', 'nullable'],
+  ['note', 'a comment drawn under the row'],
+];
+
+/** Rows of table `table` as completions (for `users.` in an edge), or null when it isn't a table. */
+export function rowCompletions(d: Diagram, table: string): Completion[] | null {
+  const n = d.nodes.find((x) => x.id === table);
+  if (!n?.rows) return null;
+  return n.rows.map((r) => ({
+    label: r.name,
+    type: 'property',
+    detail: [r.type, r.pk && 'pk', r.fk && 'fk', r.unique && 'unique', r.nullable && 'null'].filter(Boolean).join(' '),
+    boost: r.pk ? 1 : 0,
+  }));
+}
+
+/** Insert a completion, swallowing the `"` closeBrackets put after the cursor when the value is quoted. */
+const quotedApply = (text: string) => (view: EditorView, _c: Completion, from: number, to: number) => {
+  const end = text.endsWith('"') && view.state.sliceDoc(to, to + 1) === '"' ? to + 1 : to;
+  view.dispatch({ changes: { from, to: end, insert: text }, selection: { anchor: from + text.length } });
+};
 
 function isInLayout(doc: Text, lineNo: number): boolean {
   for (let l = lineNo - 1; l >= 1; l--) {
@@ -62,7 +115,9 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
   return async (ctx): Promise<CompletionResult | null> => {
     const line = ctx.state.doc.lineAt(ctx.pos);
     const before = line.text.slice(0, ctx.pos - line.from);
-    const c = completionContext(before, isInLayout(ctx.state.doc, line.number));
+    const doc = ctx.state.doc;
+    const inTable = tableAt((n) => doc.line(n).text, line.number) !== null;
+    const c = completionContext(before, isInLayout(doc, line.number), inTable);
     if (!c) return null;
     const from = line.from + c.from;
     const ids = () => {
@@ -72,7 +127,24 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
         ...d.groups.map((g): Completion => ({ label: g.id, type: 'namespace', detail: `group · ${g.label}` })),
       ];
     };
+    /** `users.em` in an edge: the rows of table users, replacing what follows the dot. */
+    const rowRef = (prefix: string): CompletionResult | null => {
+      const dot = prefix.lastIndexOf('.');
+      if (dot <= 0) return null;
+      const rows = rowCompletions(parseCached(doc.toString()).diagram, prefix.slice(0, dot));
+      return rows ? { from: from + dot + 1, options: rows, validFor: /^[\w$-]*$/ } : null;
+    };
     switch (c.kind) {
+      case 'rowType':
+        if (!c.prefix && !ctx.explicit && !before.trimEnd().endsWith(':')) return null;
+        // In the order given (the most used first), not alphabetically.
+        return { from, options: SQL_TYPES.map((t, i) => ({ label: t, type: 'type', boost: -i })), validFor: /^[\w()[\]]*$/ };
+      case 'rowFlag':
+        return {
+          from,
+          options: ROW_FLAG_OPTIONS.filter(([k]) => !c.used.includes(k)).map(([k, info], i) => ({ label: k, type: k === 'note' ? 'property' : 'keyword', detail: info, boost: -i, ...(k === 'note' ? { apply: 'note: "' } : {}) })),
+          validFor: /^[\w-]*$/,
+        };
       case 'attrKey': {
         const keys = c.target === 'edge' ? EDGE_KEYS : c.target === 'group' ? GROUP_KEYS : NODE_KEYS;
         return {
@@ -88,7 +160,9 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
         else if (['color', 'fill', 'stroke', 'text'].includes(c.key))
           values = PALETTE_NAMES.map((n) => ({ label: n, type: 'constant', detail: PALETTE[n].accent, info: () => colorSwatch(n) }));
         else if (c.key === 'style') values = ['solid', 'dashed', 'dotted'].map((s) => ({ label: s, type: 'enum' }));
-        else if (c.key === 'arrow' || c.key === 'start') values = HEADS.map((s) => ({ label: s, type: 'enum' }));
+        else if (c.key === 'arrow' || c.key === 'start') values = HEADS.map((s) => ({ label: s, type: 'enum', detail: HEAD_INFO[s] }));
+        else if (c.key === 'card')
+          return { from, options: CARDINALITIES.map(([v, info], i) => ({ label: v, type: 'enum', detail: info, boost: -i, apply: quotedApply(v) })), validFor: /^"?[\w.:*-]*"?$/ };
         else if (c.key === 'icon') {
           const q = c.prefix.trim();
           if (q.length < 2) return null;
@@ -105,16 +179,21 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
       case 'directiveValue':
         return {
           from,
-          options: (c.directive === 'theme' ? THEMES : c.directive === 'kind' ? DIAGRAM_KINDS : ['right', 'down', 'left', 'up']).map((v) => ({ label: v, type: 'enum' })),
+          options: (c.directive === 'theme' ? THEMES : c.directive === 'kind' ? DIAGRAM_KINDS : ['right', 'down', 'left', 'up']).map((v) => ({
+            label: v,
+            type: 'enum',
+            detail: c.directive === 'kind' ? DIAGRAM_KIND_INFO.find((k) => k.name === v)?.title : undefined,
+          })),
           validFor: /^\w*$/,
         };
       case 'ref':
-        if (!ctx.explicit && !c.prefix) return { from, options: ids(), validFor: /^[\w.-]*$/ };
-        return { from, options: ids(), validFor: /^[\w.-]*$/ };
+        return rowRef(c.prefix) ?? { from, options: ids(), validFor: /^[\w.-]*$/ };
       case 'layoutEntry':
         return { from, options: ids().filter((o) => o.type === 'variable'), validFor: /^[\w.-]*$/ };
       case 'lineStart': {
         if (!c.prefix && !ctx.explicit) return null;
+        const rows = rowRef(c.prefix);
+        if (rows) return rows;
         const kw: Completion[] = [
           { label: 'group', type: 'keyword', apply: 'group ', detail: 'id "Label" {' },
           ...(c.indented ? [] : ['kind', 'title', 'direction', 'theme', 'spacing'].map((k) => ({ label: k, type: 'keyword', apply: `${k} ` }))),

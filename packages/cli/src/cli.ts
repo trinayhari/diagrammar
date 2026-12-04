@@ -34,7 +34,7 @@ Commands:
   render <file>    Render a .dg file to PNG, SVG, draw.io, Mermaid or Excalidraw
   export <file>    Same as render: export a .dg file (-o out.svg|png|drawio|mmd|excalidraw)
   import <from> <path>
-                   Turn Terraform, Kubernetes, Helm, Compose, Mermaid, DOT or draw.io into a .dg file
+                   Turn Terraform, Kubernetes, Helm, Compose, SQL, Mermaid, DOT or draw.io into a .dg file
   check <files>    Check .dg files for errors (exit code 1 if any)
   init             Create a diagrams folder with an example and print MCP config snippets
   icons <status|install|clear>
@@ -97,7 +97,8 @@ Convert existing infrastructure or diagrams to Diagrammar source. <from> is one 
   kubernetes   a manifest (.yaml/.yml/.json), or a folder of them (also: k8s)
   helm         a chart folder (with Chart.yaml) or .tgz, rendered with "helm template" (needs helm)
   compose      a compose file, or a folder with compose.yaml / docker-compose.yml
-  mermaid      a Mermaid flowchart (.mmd)
+  sql          SQL DDL (CREATE TABLE …, .sql), or a folder of migrations applied in file-name order → an ER diagram
+  mermaid      a Mermaid flowchart or erDiagram (.mmd)
   dot          a Graphviz file (.dot/.gv)
   drawio       a draw.io file (.drawio/.xml)
 "-" reads from stdin. Without -o or --name the source is printed to stdout; notes go to stderr.
@@ -122,6 +123,7 @@ Helm:
 Examples:
   diagrammar import terraform ./infra -o infra.dg
   diagrammar import helm ./charts/web -f values-prod.yaml --name k8s/web
+  diagrammar import sql ./db/migrations -o schema.dg
   kubectl get deploy,svc,ing -o yaml | diagrammar import kubernetes - -o cluster.dg`,
   check: `Usage: diagrammar check [files or folders...]
 

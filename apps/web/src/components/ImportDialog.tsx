@@ -1,9 +1,9 @@
 import type { SourceFile } from '@diagrammar/core';
-import { Check, ChevronDown, ChevronRight, ChevronsUpDown, ClipboardPaste, FilePlusCorner, FileText, FileUp, Folder, FolderUp, TriangleAlert, Upload, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, ChevronsUpDown, ClipboardPaste, FilePlusCorner, FileText, FileUp, Folder, FolderUp, Info, TriangleAlert, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { parseCached } from '../lib/engine';
 import { highlightSource } from '../lib/highlight';
-import { ACCEPT, FORMATS, MULTI_FILE, detectFormat, dragHasFiles, drawioPages, filesFromDrop, formatLabel, importable, readFiles, runImport, suggestImportName, type ImportFormat } from '../lib/importers';
+import { ACCEPT, FORMATS, MULTI_FILE, detectFormat, dragHasFiles, drawioPages, filesFromDrop, formatLabel, importable, isInfoNote, readFiles, runImport, suggestImportName, type ImportFormat } from '../lib/importers';
 import { hashString, normalizeDiagramName } from '../lib/util';
 import { Button, Dialog, Menu, MenuItem, MenuLabel, MenuSeparator, Segmented, cx } from './ui';
 
@@ -21,6 +21,19 @@ export function splitNote(note: string): { ref?: string; text: string } {
   const m = /^(Lines?\s+\d+(?:\s*[–-]\s*\d+)?)\s*[:·,.-]?\s+([\s\S]+)$/.exec(note);
   return m ? { ref: m[1].replace(/\s*-\s*/, '–'), text: m[2] } : { text: note };
 }
+
+/** Short lines: the textarea doesn't wrap, and the left column is narrow. */
+const PASTE_PLACEHOLDER = [
+  'Paste Mermaid, draw.io XML, Graphviz DOT,',
+  'Kubernetes or Compose YAML, Terraform,',
+  'or SQL (CREATE TABLE, migrations)…',
+  '',
+  'flowchart LR',
+  '  A[Client] --> B(API)',
+  '  B --> C[(Database)]',
+  '',
+  'CREATE TABLE users (id uuid PRIMARY KEY);',
+].join('\n');
 
 /** A textarea with line numbers and colours drawn under it (the colours are only a backdrop). */
 function CodeInput(props: { value: string; onChange: (v: string) => void; placeholder: string }) {
@@ -48,8 +61,32 @@ function CodeInput(props: { value: string; onChange: (v: string) => void; placeh
   );
 }
 
+/** The importer's notes: warnings in amber, or (info) what it skipped on purpose, in a neutral box. */
+function NotesBox(props: { notes: string[]; info?: boolean; testId: string }) {
+  const n = props.notes.length;
+  return (
+    <div className={cx('notes-box', props.info && 'info')} data-testid={props.testId}>
+      <div className="notes-title">
+        {props.info ? <Info size={14} /> : <TriangleAlert size={14} />}
+        <span>{props.info ? 'Left out on purpose' : `${n} note${n === 1 ? '' : 's'} on the conversion`}</span>
+      </div>
+      <ul>
+        {props.notes.map((w, i) => {
+          const s = splitNote(w);
+          return (
+            <li key={i}>
+              {s.ref && <code>{s.ref}</code>}
+              <span>{s.text}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 /**
- * Import Mermaid, draw.io, DOT, Kubernetes, Compose or Terraform: paste text or pick/drop files or a folder, the
+ * Import Mermaid, draw.io, DOT, Kubernetes, Compose, Terraform or SQL: paste text or pick/drop files or a folder, the
  * format is detected (with an override), and the converted diagram is previewed live with the importer's notes.
  * Conversion runs in the browser with core, so it works with `diagrammar serve` and in browser-only mode.
  */
@@ -123,7 +160,7 @@ export function ImportDialog(props: {
     setPage(0);
     setOverride('');
     setMode(as);
-    // Terraform modules and Kubernetes manifests come in several files; other formats replace the selection.
+    // Terraform modules, Kubernetes manifests and SQL migrations come in several files; other formats replace the selection.
     setFiles((cur) => {
       const next = [...cur.filter((c) => !more.some((m) => m.path === c.path)), ...more];
       const f = detectFormat(next);
@@ -154,13 +191,16 @@ export function ImportDialog(props: {
   };
 
   const notes = out ? [...out.warnings, ...errors.map((d) => `Line ${d.line}: ${d.message}`)] : [];
+  // What the importer left out on purpose is information (neutral); the rest are warnings (amber).
+  const infos = notes.filter(isInfoNote);
+  const warnings = notes.filter((n) => !isInfoNote(n));
   const sourceLines = text ? text.split('\n').length : 0;
   const headText = mode === 'paste' ? (text ? `pasted text · ${sourceLines} line${sourceLines === 1 ? '' : 's'}` : 'paste text') : files.length ? `${files.length} file${files.length === 1 ? '' : 's'}` : mode === 'folder' ? 'no folder chosen' : 'no files chosen';
 
   return (
     <Dialog
       title="Import a diagram"
-      description="Mermaid, draw.io, Graphviz DOT, Kubernetes, Compose or Terraform. Converted in your browser; nothing leaves this machine."
+      description="Mermaid, draw.io, Graphviz DOT, Kubernetes, Compose, Terraform or SQL (CREATE TABLE, migrations). Converted in your browser; nothing leaves this machine."
       onClose={props.onClose}
       width={1008}
       className="import-dialog"
@@ -317,7 +357,7 @@ export function ImportDialog(props: {
               <CodeInput
                 value={text}
                 onChange={setText}
-                placeholder={'Paste Mermaid, draw.io XML, DOT, Kubernetes or Compose YAML, or Terraform…\n\nflowchart LR\n  A[Client] --> B(API)\n  B --> C[(Database)]'}
+                placeholder={PASTE_PLACEHOLDER}
               />
             ) : files.length ? (
               <div className="import-files">
@@ -339,15 +379,15 @@ export function ImportDialog(props: {
             ) : (
               <div className="import-pick">
                 {mode === 'folder' ? <FolderUp size={24} strokeWidth={1.5} /> : <FileUp size={24} strokeWidth={1.5} />}
-                <span>{mode === 'folder' ? 'A Terraform module or a folder of Kubernetes manifests' : 'One or more files to convert'}</span>
+                <span>{mode === 'folder' ? 'A Terraform module, a folder of Kubernetes manifests or SQL migrations' : 'One or more files to convert'}</span>
                 <Button onClick={() => (mode === 'folder' ? folderPicker : picker).current?.click()}>{mode === 'folder' ? 'Choose a folder…' : 'Choose files…'}</Button>
               </div>
             )}
-            <div className="drop-foot">
+            <div className="drop-foot" title="Drop .mmd .drawio .dot .yaml .tf .sql files, or a Terraform module or migrations folder">
               <Upload size={14} />
               <span>Drop</span>
-              <b>.mmd .drawio .dot .yaml .tf</b>
-              <span>files, or a Terraform folder</span>
+              <b>.mmd .drawio .dot .yaml .tf .sql</b>
+              <span>files or a folder</span>
             </div>
           </div>
         </div>
@@ -379,27 +419,8 @@ export function ImportDialog(props: {
               </div>
             )}
           </div>
-          {out && notes.length > 0 && (
-            <div className="notes-box" data-testid="import-warnings">
-              <div className="notes-title">
-                <TriangleAlert size={14} />
-                <span>
-                  {notes.length} note{notes.length === 1 ? '' : 's'} on the conversion
-                </span>
-              </div>
-              <ul>
-                {notes.map((w, i) => {
-                  const n = splitNote(w);
-                  return (
-                    <li key={i}>
-                      {n.ref && <code>{n.ref}</code>}
-                      <span>{n.text}</span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
+          {out && warnings.length > 0 && <NotesBox notes={warnings} testId="import-warnings" />}
+          {out && infos.length > 0 && <NotesBox notes={infos} info testId="import-info" />}
           {out?.source && (
             <details className="import-code">
               <summary>

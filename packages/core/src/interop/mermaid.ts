@@ -3,6 +3,7 @@
  * (`flowchart` / `graph`) into Diagrammar source.
  */
 import type { ArrowHead, Attrs, Diagram, DiagramNode, Direction, EdgeStyle, Shape } from '../types.js';
+import { exportMermaidEr, importMermaidEr } from './mermaid-er.js';
 import { SourceBuilder, codePoint, hasOwn, safely, colorAttrs, edgeOperator, orient, paletteName, groupColors, groupDepth, nodeColors, normalizeColor, opaque, cssOr, decodeEntities, type ImportResult } from './common.js';
 
 // ---------------------------------------------------------------------------
@@ -52,7 +53,9 @@ const LEGACY_FALLBACK: Partial<Record<Shape, [string, string]>> = {
 
 /** Export a diagram as Mermaid flowchart text. */
 export function exportMermaid(diagram: Diagram, opts: MermaidExportOptions = {}): string {
-  const own = MERMAID_KIND_EXPORTERS[diagram.kind];
+  // A diagram of tables in any kind is an ER diagram too.
+  const tables = diagram.nodes.length > 0 && diagram.nodes.every((n) => n.shape === 'table');
+  const own = (hasOwn(MERMAID_KIND_EXPORTERS, diagram.kind) ? MERMAID_KIND_EXPORTERS[diagram.kind] : undefined) ?? (tables ? MERMAID_KIND_EXPORTERS.er : undefined);
   if (own) return own(diagram, opts);
   const theme = opts.theme ?? diagram.theme;
   const ids = new Map<string, string>();
@@ -159,14 +162,14 @@ const DIRS: Record<string, Direction> = { TB: 'down', TD: 'down', BT: 'up', RL: 
  * (header line included) and the front matter's title, and returns source for the matching Diagrammar kind.
  */
 export type MermaidKindImporter = (text: string, ctx: { title?: string }) => ImportResult;
-const MERMAID_KIND_IMPORTERS: Record<string, MermaidKindImporter> = {};
+const MERMAID_KIND_IMPORTERS: Record<string, MermaidKindImporter> = { erDiagram: importMermaidEr };
 
 /**
  * Exporters for kinds other than graph, by Diagrammar kind ("er" → an erDiagram). A kind without one is exported
  * as a flowchart of its nodes and edges.
  */
 export type MermaidKindExporter = (diagram: Diagram, opts: MermaidExportOptions) => string;
-const MERMAID_KIND_EXPORTERS: Record<string, MermaidKindExporter> = {};
+const MERMAID_KIND_EXPORTERS: Record<string, MermaidKindExporter> = { er: exportMermaidEr };
 
 interface MNode {
   mid: string;

@@ -1,17 +1,25 @@
 /**
- * Light syntax colouring for the import dialog's pasted source (Mermaid, DOT, YAML, Terraform, draw.io XML):
+ * Light syntax colouring for the import dialog's pasted source (Mermaid, DOT, YAML, Terraform, SQL DDL, draw.io XML):
  * keywords, arrows, strings, ids, keys, punctuation and comments, as HTML spans (tok-* classes in app.css).
  * Only for looks: it never changes the text, and unknown input is just escaped.
  */
 const KEYWORDS = new Set([
   // Mermaid
-  'flowchart', 'graph', 'subgraph', 'end', 'classDef', 'class', 'style', 'linkStyle', 'click', 'direction',
+  'flowchart', 'graph', 'subgraph', 'end', 'classDef', 'class', 'style', 'linkStyle', 'click', 'direction', 'erDiagram',
   // DOT
   'digraph', 'strict', 'node', 'edge',
   // Terraform
   'resource', 'data', 'module', 'variable', 'output', 'provider', 'locals', 'terraform',
 ]);
-const VALUES = new Set(['LR', 'RL', 'TB', 'TD', 'BT', 'true', 'false', 'null']);
+const VALUES = new Set(['LR', 'RL', 'TB', 'TD', 'BT', 'true', 'false', 'null', 'PK', 'FK', 'UK']);
+/** SQL DDL (CREATE TABLE …), matched case-insensitively when the source is SQL. */
+const SQL_KEYWORDS = new Set(
+  'create table alter add drop constraint primary key foreign references unique not null default index on check if exists cascade restrict delete update set using temporary temp or replace schema comment is'.split(' '),
+);
+const SQL_TYPES = /^(uuid|text|int|integer|bigint|smallint|serial|bigserial|boolean|bool|timestamptz|timestamp|date|time|numeric|decimal|real|float|double|jsonb|json|bytea|varchar|char|character|varying)$/i;
+const isSql = (text: string) => /^\s*(create|alter)\s+(\w+\s+)*table\b/im.test(text);
+/** A Mermaid erDiagram relationship: `||--o{`, `}|..|{`, … */
+const ER_REL = /^(\|o|\|\||\}o|\}\|)(--|\.\.)(o\||\|\||o\{|\|\{)/;
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const span = (cls: string, s: string) => `<span class="tok-${cls}">${esc(s)}</span>`;
@@ -19,9 +27,9 @@ const span = (cls: string, s: string) => `<span class="tok-${cls}">${esc(s)}</sp
 const OPERATOR = /^(<?-\.+->?|<?=+>|<?-{2,}>?|<?-+>|--o|--x|~~~|->|<-|=)/;
 const BRACKETS = { '[': ']', '(': ')', '{': '}' } as const;
 
-function line(text: string): string {
+function line(text: string, sql = false): string {
   const t = text.trimStart();
-  if (t.startsWith('%%') || t.startsWith('#') || t.startsWith('//')) return esc(text.slice(0, text.length - t.length)) + span('comment', t);
+  if (t.startsWith('%%') || t.startsWith('#') || t.startsWith('//') || (sql && t.startsWith('--'))) return esc(text.slice(0, text.length - t.length)) + span('comment', t);
   if (t.startsWith('<')) return xmlLine(text);
   let out = '';
   let i = 0;
@@ -46,6 +54,17 @@ function line(text: string): string {
       const m = new RegExp(`^${ch}(?:[^${ch}\\\\]|\\\\.)*${ch}?`).exec(rest)!;
       out += span('str', m[0]);
       i += m[0].length;
+      continue;
+    }
+    if (sql && rest.startsWith('--')) {
+      out += span('comment', rest);
+      break;
+    }
+    const rel = ER_REL.exec(rest);
+    if (rel) {
+      out += span('op', rel[0]);
+      i += rel[0].length;
+      afterOp = true;
       continue;
     }
     const op = OPERATOR.exec(rest);
@@ -84,7 +103,17 @@ function line(text: string): string {
     if (word) {
       const w = word[0];
       const next = text.slice(i + w.length).trimStart()[0];
-      const cls = KEYWORDS.has(w) ? 'kw' : VALUES.has(w) ? 'val' : afterOp || (first && hasArrow) || (next && '[({>'.includes(next)) ? 'id' : '';
+      const cls = sql
+        ? SQL_KEYWORDS.has(w.toLowerCase())
+          ? 'kw'
+          : SQL_TYPES.test(w)
+            ? 'val'
+            : ''
+        : KEYWORDS.has(w)
+          ? 'kw'
+          : VALUES.has(w)
+            ? 'val'
+            : afterOp || (first && hasArrow) || (next && '[({>'.includes(next)) ? 'id' : '';
       out += cls ? span(cls, w) : esc(w);
       i += w.length;
       afterOp = false;
@@ -113,5 +142,9 @@ function xmlLine(text: string): string {
 }
 
 export function highlightSource(text: string): string {
-  return text.split('\n').map(line).join('\n');
+  const sql = isSql(text);
+  return text
+    .split('\n')
+    .map((l) => line(l, sql))
+    .join('\n');
 }

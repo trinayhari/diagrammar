@@ -21,6 +21,11 @@ export const DIAGRAM_KIND_INFO: DiagramKindInfo[] = [
     title: 'Graph (default)',
     when: 'Architecture, infrastructure and cloud diagrams, data flows, pipelines, flowcharts and decision trees, dependency maps, org charts: things and how they connect.',
   },
+  {
+    name: 'er',
+    title: 'ER diagram (database schema)',
+    when: 'Database schemas and data models: tables, their columns, primary and foreign keys, and how tables reference each other (one-to-many, many-to-many). "Draw our schema", "how do orders relate to users". Import existing SQL DDL or a folder of migrations with import_diagram (from: "sql"), or a Mermaid erDiagram.',
+  },
 ];
 
 export const DIAGRAM_KINDS: string[] = DIAGRAM_KIND_INFO.map((k) => k.name);

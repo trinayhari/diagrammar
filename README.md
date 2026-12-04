@@ -103,6 +103,37 @@ Rendered with `diagrammar render` from the sources in [docs/images](docs/images)
 
 </details>
 
+## Diagram kinds
+
+A diagram is a graph (architecture, flows: the default) unless its first line says otherwise. Agents pick the kind
+from the table in [docs/SYNTAX.md](docs/SYNTAX.md#choosing-a-kind).
+
+**ER diagrams (`kind er`)** draw database schemas: tables with their columns, keys and types, and crow's-foot
+relationships that attach to the rows they connect. Write them, or import existing DDL and migrations
+(`diagrammar import sql db/migrations`). Reference: [docs/kinds/er.md](docs/kinds/er.md).
+
+```
+kind er
+users: Users {
+  id: uuid [pk]
+  org_id: uuid [fk]
+  email: citext [unique]
+}
+users.org_id -> organizations.id
+```
+
+| | |
+|---|---|
+| ![A SaaS billing schema](docs/images/er-saas-billing.png) | ![A blog schema imported from SQL migrations](docs/images/er-blog.png) |
+| **A SaaS billing schema**: keys, a nullable FK (zero or one), a one-to-one subscription. | **Imported from SQL migrations** (`diagrammar import sql`): a self reference and a join table. |
+
+<details>
+<summary>The billing schema in the dark theme</summary>
+
+![A SaaS billing schema, dark theme](docs/images/er-saas-billing-dark.png)
+
+</details>
+
 ## Command line
 
 ```bash
@@ -205,10 +236,12 @@ Versions and terms: [packages/icons](packages/icons/README.md).
 | Kubernetes manifests (YAML/JSON) | ✓ | | Files, folders or `kubectl get -o yaml`; namespaces as groups; Services fold into workloads with `foldServices` |
 | Helm charts | ✓ | | Runs `helm template` on a local chart folder or `.tgz` (needs `helm` installed), then imports as Kubernetes |
 | Docker Compose | ✓ | | `compose.yaml` / `docker-compose.yml`: services with image logos, networks as groups, `depends_on`, volumes |
+| SQL DDL (`.sql`, migrations) | ✓ | | `CREATE TABLE` / `ALTER TABLE` (Postgres, MySQL, SQLite), a file or a folder of migrations in order: an ER diagram |
+| Mermaid erDiagram | ✓ | ✓ | Entities, attributes with PK/FK/UK and comments, cardinalities, identifying or not |
 | Mermaid flowchart (`.mmd`) | ✓ | ✓ | `flowchart` / `graph`: shapes, subgraphs, edge types |
 | Graphviz DOT (`.dot`, `.gv`) | ✓ | | Clusters, shapes, edge styles |
-| draw.io (`.drawio`) | ✓ | ✓ | Import keeps positions (also compressed files); export keeps groups as containers and embeds icons |
-| Excalidraw (`.excalidraw`) | | ✓ | Icons as images, groups as rectangles (or frames) |
+| draw.io (`.drawio`) | ✓ | ✓ | Import keeps positions (also compressed files); export keeps groups as containers, embeds icons, and draws tables as draw.io ER tables |
+| Excalidraw (`.excalidraw`) | | ✓ | Icons as images, groups as rectangles (or frames), tables as grouped rows |
 | SVG / PNG | | ✓ | PNGs use bundled Geist fonts, so they look the same on any machine |
 
 Imports and exports work from the CLI (`diagrammar import`, `diagrammar render`), MCP (`import_diagram`,
@@ -234,7 +267,7 @@ Server) is a good MCP server for one-shot cloud diagrams, built on the Python
 | Other inputs | Mermaid, Graphviz DOT, draw.io | – |
 | Outputs | SVG, PNG, draw.io, Mermaid, Excalidraw | PNG, draw.io |
 | Icons | The current official AWS (850+ incl. resources and group icons), Azure (600+), Google Cloud and Kubernetes icon sets, plus thousands of product/brand logos and generic icons | The `diagrams` package's 2000+ AWS, GCP, Azure, Kubernetes and on-prem icons |
-| Diagram kinds | Architecture, infrastructure, flowcharts, data flows | Infrastructure, plus what the `diagrams` package can draw |
+| Diagram kinds | Architecture, infrastructure, flowcharts, data flows, database schemas (ER) | Infrastructure, plus what the `diagrams` package can draw |
 | License | MIT | Apache-2.0 |
 
 Pick diagram-mcp-server when you need on-prem and SaaS icon sets Diagrammar doesn't have, in a picture you won't

@@ -2,41 +2,49 @@
  * Import other diagram formats in the browser with core's interop module (no server needed, so it works in
  * local mode too): format detection from file names and content, running the importer, and a name to save as.
  */
-import { importDockerCompose, importDot, importDrawio, importKubernetes, importMermaid, importTerraform, type ImportResult, type SourceFile } from '@diagrammar/core';
+import { importDockerCompose, importDot, importDrawio, importKubernetes, importMermaid, importSql, importTerraform, type ImportResult, type SourceFile } from '@diagrammar/core';
 import { baseName, normalizeDiagramName } from './util';
 
-export type ImportFormat = 'mermaid' | 'dot' | 'drawio' | 'kubernetes' | 'compose' | 'terraform' | 'diagrammar';
+export type ImportFormat = 'mermaid' | 'dot' | 'drawio' | 'kubernetes' | 'compose' | 'terraform' | 'sql' | 'diagrammar';
 
 export const FORMATS: Array<{ id: ImportFormat; label: string; ext: string }> = [
-  { id: 'mermaid', label: 'Mermaid flowchart', ext: '.mmd' },
+  { id: 'mermaid', label: 'Mermaid (flowchart, erDiagram)', ext: '.mmd' },
   { id: 'drawio', label: 'draw.io', ext: '.drawio' },
   { id: 'dot', label: 'Graphviz DOT', ext: '.dot' },
   { id: 'kubernetes', label: 'Kubernetes YAML', ext: '.yaml' },
   { id: 'compose', label: 'Docker Compose', ext: 'compose.yml' },
   { id: 'terraform', label: 'Terraform', ext: '.tf' },
+  { id: 'sql', label: 'SQL (CREATE TABLE)', ext: '.sql' },
   { id: 'diagrammar', label: 'Diagrammar', ext: '.dg' }, // also reads pre-rename .fd files
 ];
 
 export const formatLabel = (f: ImportFormat) => FORMATS.find((x) => x.id === f)?.label ?? f;
 
 /** What the file picker offers. */
-export const ACCEPT = '.mmd,.mermaid,.dot,.gv,.drawio,.xml,.yaml,.yml,.tf,.dg,.fd,.txt';
+export const ACCEPT = '.mmd,.mermaid,.dot,.gv,.drawio,.xml,.yaml,.yml,.tf,.sql,.dg,.fd,.txt';
 
 const isYaml = (p: string) => /\.ya?ml$/i.test(p);
 const isComposeName = (p: string) => /(^|\/)(docker-)?compose(\.[\w-]+)?\.ya?ml$/i.test(p);
 
 /**
- * Mermaid diagram types other than flowcharts. They're detected as Mermaid so the importer can say only
- * flowcharts import, rather than the dialog saying it can't tell the format.
+ * Mermaid diagram types other than flowcharts (erDiagram imports as tables). The rest are detected as Mermaid so
+ * the importer can say which ones import, rather than the dialog saying it can't tell the format.
  */
 const MERMAID_OTHER =
   /^(sequenceDiagram|classDiagram(-v2)?|stateDiagram(-v2)?|erDiagram|journey|gantt|pie|quadrantChart|requirementDiagram|gitGraph|mindmap|timeline|sankey(-beta)?|xychart(-beta)?|block(-beta)?|packet(-beta)?|kanban|architecture(-beta)?|radar(-beta)?|C4(Context|Container|Component|Dynamic|Deployment))\b/;
+
+/** How much of a text the SQL check reads (pg_dump preambles run long before the first CREATE TABLE). */
+const SQL_SNIFF_CHARS = 200_000;
+/** SQL DDL: a CREATE TABLE / ALTER TABLE statement at the start of a line. */
+const SQL_DDL = /^\s*(create\s+(or\s+replace\s+)?((global|local)\s+)?(temp(orary)?\s+|unlogged\s+)?table|alter\s+table)\b/im;
 
 /** Detect a format from text alone (pasted content, or a file whose extension says nothing). */
 export function sniffFormat(text: string): ImportFormat | null {
   // Windows line endings (a README copied on Windows, a .mmd saved with CRLF) must not defeat the line regexes.
   const t = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const head = t.slice(0, 4000);
+  // SQL dumps (pg_dump, mysqldump) open with long preambles of SET, comments and functions: look further for DDL.
+  const sqlHead = t.slice(0, SQL_SNIFF_CHARS);
   if (/<mxfile\b|<mxGraphModel\b/.test(head)) return 'drawio';
   // Mermaid: the first non-comment, non-front-matter line.
   const firstLine =
@@ -51,11 +59,20 @@ export function sniffFormat(text: string): ImportFormat | null {
   if (/^\s*(resource|module|data|provider|variable|terraform)\s+("[^"]*"\s*)*\{/m.test(head)) return 'terraform';
   if (/^\s*apiVersion\s*:/m.test(head) && /^\s*kind\s*:/m.test(head)) return 'kubernetes';
   if (/^services\s*:/m.test(head)) return 'compose';
+  if (SQL_DDL.test(sqlHead)) return 'sql';
   if (/^\s*items\s*:/m.test(head) && /kind\s*:\s*List/.test(head)) return 'kubernetes';
-  if (/^\s*(title|direction|theme)\b/m.test(head) && /(->|--|=>|\.\.>|<->)/.test(head)) return 'diagrammar';
+  // A Diagrammar ER source starts `kind er` and may have only tables (no edges yet).
+  if (/^\s*kind\s+[a-z][\w-]*\s*(#.*)?$/m.test(head) && !/^\s*kind\s*:/m.test(head)) return 'diagrammar';
+  if (/^\s*(title|direction|theme|kind)\b/m.test(head) && /(->|--|=>|\.\.>|<->)/.test(head)) return 'diagrammar';
   if (/^\s*[\w.-]+\s*(->|=>|\.\.>|<->|--)\s*[\w.-]+/m.test(head)) return 'diagrammar';
   return null;
 }
+
+/**
+ * An importer note that only says what was left out on purpose ("Skipped statements that don't define tables: …",
+ * "Skipped 1 down migration…"): information, shown neutrally, not a warning about the conversion.
+ */
+export const isInfoNote = (note: string) => /^Skipped\b/.test(note);
 
 /** Detect the format of one file from its name, then its content. */
 export function detectFileFormat(file: SourceFile): ImportFormat | null {
@@ -64,6 +81,7 @@ export function detectFileFormat(file: SourceFile): ImportFormat | null {
   if (/\.(dot|gv)$/.test(p)) return 'dot';
   if (/\.drawio(\.xml)?$/.test(p)) return 'drawio';
   if (/\.tf$/.test(p)) return 'terraform';
+  if (/\.sql$/.test(p)) return 'sql';
   if (/\.(dg|fd)$/.test(p)) return 'diagrammar';
   if (isYaml(p)) {
     if (isComposeName(p)) return 'compose';
@@ -89,7 +107,7 @@ export function detectFormat(files: SourceFile[]): ImportFormat | null {
 }
 
 /** Formats whose importer takes several files at once. */
-export const MULTI_FILE: ReadonlySet<ImportFormat> = new Set(['kubernetes', 'terraform']);
+export const MULTI_FILE: ReadonlySet<ImportFormat> = new Set(['kubernetes', 'terraform', 'sql']);
 
 /** draw.io page names, in order (an uncompressed or compressed `<diagram>` each). */
 export function drawioPages(xml: string): string[] {
@@ -143,6 +161,9 @@ export async function runImport(format: ImportFormat, files: SourceFile[], opts:
       case 'terraform':
         res = importTerraform(pick);
         break;
+      case 'sql':
+        res = importSql(pick);
+        break;
       case 'diagrammar':
         res = { source: text.endsWith('\n') ? text : text + '\n', warnings: [] };
         break;
@@ -153,6 +174,12 @@ export async function runImport(format: ImportFormat, files: SourceFile[], opts:
   return { source: res.source, warnings: [...warnings, ...res.warnings] };
 }
 
+/**
+ * A SQL migration's file name (without .sql) says nothing about the schema: `001_create_users.up`, `V1__init`,
+ * `V2_1__add_orders`, `20240101120000_x`, or a bare `migration` / `schema` / `init`.
+ */
+export const isMigrationName = (stem: string) => /^(\d+_[\w-]+(\.(up|down))?|V\d+(?:[._]\d+)*__[\w.-]+|migrations?|schema|init)$/i.test(stem);
+
 /** A diagram name for an import: the file's name (or the diagram's title), unused in the workspace. */
 export function suggestImportName(files: SourceFile[], source: string, existing: string[], format: ImportFormat | null): string {
   const named = files.find((f) => f.path && f.path !== 'pasted');
@@ -160,13 +187,13 @@ export function suggestImportName(files: SourceFile[], source: string, existing:
   if (named) {
     const b = baseName(named.path).replace(/\.(drawio\.xml|[a-z0-9]+)$/i, '');
     // Generic file names say little: prefer the diagram's title.
-    if (!/^(main|index|docker-compose|compose|deployment|manifest|diagram|untitled)$/i.test(b)) stem = b;
+    if (!/^(main|index|docker-compose|compose|deployment|manifest|diagram|untitled)$/i.test(b) && !(format === 'sql' && isMigrationName(b))) stem = b;
   }
   if (!stem) {
     const title = /^title\s+"([^"]+)"/m.exec(source)?.[1];
     if (title && !/^(Terraform infrastructure)$/.test(title)) stem = title.replace(/^Kubernetes:\s*/, 'k8s-');
   }
-  if (!stem) stem = format === 'kubernetes' ? 'kubernetes' : format === 'terraform' ? 'terraform' : format === 'compose' ? 'compose' : 'imported';
+  if (!stem) stem = format === 'kubernetes' ? 'kubernetes' : format === 'terraform' ? 'terraform' : format === 'compose' ? 'compose' : format === 'sql' ? 'schema' : 'imported';
   const base = normalizeDiagramName(stem.replace(/\//g, '-')).slice(0, 60) || 'imported';
   let n = base;
   for (let i = 2; existing.includes(n); i++) n = `${base}-${i}`;
@@ -184,7 +211,7 @@ export async function readFiles(list: Iterable<File & { relPath?: string }>): Pr
 }
 
 /** Files with an extension we can import (used to filter folder drops). */
-export const importable = (path: string) => /\.(mmd|mermaid|dot|gv|drawio|xml|ya?ml|tf|dg|fd)$/i.test(path);
+export const importable = (path: string) => /\.(mmd|mermaid|dot|gv|drawio|xml|ya?ml|tf|sql|dg|fd)$/i.test(path);
 
 /** Files from a drop, walking dropped folders (e.g. a Terraform module tree). */
 export async function filesFromDrop(dt: DataTransfer): Promise<SourceFile[]> {

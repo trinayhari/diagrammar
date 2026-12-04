@@ -2,6 +2,7 @@ import { parse } from './parser.js';
 import { layoutDiagram } from './layout.js';
 import { renderSvg, type RenderOptions } from './render.js';
 import type { Diagnostic, Diagram, Layout } from './types.js';
+import { printCardinality, printRow } from './table.js';
 
 export interface RenderResult {
   svg: string;
@@ -56,6 +57,13 @@ export function describe(d: Diagram): string {
       inGroup(g.id, depth + 1);
     }
     for (const n of d.nodes.filter((x) => x.parent === parent)) {
+      if (n.rows) {
+        // A table: its rows as they're written, one per line.
+        const extra = [n.icon ? `icon ${n.icon}` : '', d.positions[n.id] ? 'pinned' : ''].filter(Boolean).join(', ');
+        lines.push(`${'  '.repeat(depth)}table ${n.id} "${q(n.label)}"${extra ? ` (${extra})` : ''}${n.rows.length ? ':' : ' (no rows)'}`);
+        for (const r of n.rows) lines.push(`${'  '.repeat(depth + 1)}${q(printRow(r))}`);
+        continue;
+      }
       const extra = [n.shape !== 'rounded' ? n.shape : '', n.icon ? `icon ${n.icon}` : '', d.positions[n.id] ? 'pinned' : ''].filter(Boolean).join(', ');
       lines.push(`${'  '.repeat(depth)}node ${n.id} "${q(n.label)}"${extra ? ` (${extra})` : ''}`);
     }
@@ -63,6 +71,10 @@ export function describe(d: Diagram): string {
   lines.push(`Nodes (${d.nodes.length}) and groups (${d.groups.length}):`);
   inGroup(null, 1);
   lines.push(`Edges (${d.edges.length}):`);
-  for (const e of d.edges) lines.push(`  ${e.id}${e.label ? ` "${q(e.label)}"` : ''}${e.style !== 'solid' ? ` (${e.style})` : ''}`);
+  for (const e of d.edges) {
+    const card = printCardinality(e.arrowStart, e.arrowEnd);
+    const notes = [e.style !== 'solid' ? e.style : '', card ? `card ${card}` : ''].filter(Boolean).join(', ');
+    lines.push(`  ${e.id}${e.label ? ` "${q(e.label)}"` : ''}${notes ? ` (${notes})` : ''}`);
+  }
   return lines.join('\n');
 }

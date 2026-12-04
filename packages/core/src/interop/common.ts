@@ -7,7 +7,8 @@ import { isValidId, printAttrs, printEdge, printLabel } from '../edits.js';
 import type { ArrowOp } from '../parser.js';
 import { PALETTE, paletteEntry, tint } from '../colors.js';
 import { groupStyle, nodeColors as styleNodeColors, themeOf, type Theme } from '../style.js';
-import type { ArrowHead, Attrs, DiagramGroup, DiagramNode, Direction, EdgeStyle, Point } from '../types.js';
+import type { ArrowHead, Attrs, DiagramGroup, DiagramNode, Direction, EdgeStyle, Point, TableRow } from '../types.js';
+import { printRow } from '../table.js';
 
 /** What every importer returns: Diagrammar source plus human/agent-readable notes on what was approximated or skipped. */
 export interface ImportResult {
@@ -306,6 +307,8 @@ interface BNode {
   label?: string;
   attrs: Attrs;
   parent: string | null;
+  /** A table's rows, printed as its `{ … }` body. */
+  rows?: Omit<TableRow, 'line'>[];
 }
 interface BGroup {
   id: string;
@@ -425,7 +428,7 @@ export class SourceBuilder {
     // Top-level nodes with nothing to say (no label, no attributes) that an edge mentions are created by the edge.
     const inEdge = new Set(this.edges.flatMap((e) => [e.from, e.to]));
     const topNodes = [...this.nodes.values()].filter(
-      (n) => (!n.parent || !this.groups.has(n.parent)) && !(this.omitBareNodes && n.label === undefined && !Object.keys(n.attrs).length && inEdge.has(n.id)),
+      (n) => (!n.parent || !this.groups.has(n.parent)) && !(this.omitBareNodes && n.label === undefined && !Object.keys(n.attrs).length && !n.rows && inEdge.has(n.id)),
     );
     if (topNodes.length) blocks.push(topNodes.map((n) => printNodeLine(n)));
     const membersOf = new Map<string, BNode[]>();
@@ -444,7 +447,7 @@ export class SourceBuilder {
       const subgroups = (subgroupsOf.get(g.id) ?? []).filter((x) => !printing.has(x.id));
       if (!members.length && !subgroups.length) return [`${indent}${head} {}`];
       lines.push(`${indent}${head} {`);
-      for (const n of members) lines.push(indent + '  ' + printNodeLine(n));
+      for (const n of members) lines.push(printNodeLine(n, indent + '  '));
       for (const sg of subgroups) lines.push(...printGroup(sg, indent + '  '));
       lines.push(`${indent}}`);
       return lines;
@@ -458,11 +461,12 @@ export class SourceBuilder {
   }
 }
 
-function printNodeLine(n: BNode): string {
-  let s = n.id;
+function printNodeLine(n: BNode, indent = ''): string {
+  let s = indent + n.id;
   if (n.label !== undefined && n.label !== n.id) s += ': ' + printLabel(n.label);
   const a = printAttrs(n.attrs);
   if (a) s += ' ' + a;
+  if (n.rows) s += n.rows.length ? ` {\n${n.rows.map((r) => `${indent}  ${printRow(r)}\n`).join('')}${indent}}` : ' {}';
   return s;
 }
 

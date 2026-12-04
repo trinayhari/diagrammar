@@ -13,6 +13,7 @@ import {
   RectangleHorizontal,
   Square,
   StickyNote,
+  Table2,
   Type,
   UserRound,
   type LucideIcon,
@@ -37,6 +38,7 @@ const ICONS: Record<string, [LucideIcon, string?]> = {
   queue: [Cylinder, 'rotate(90deg)'],
   parallelogram: [RectangleHorizontal, 'skewX(-16deg) scaleX(0.9)'],
   stadium: [Pill, 'rotate(-45deg)'],
+  table: [Table2],
 };
 
 /** The names people know shapes by, for labels and tooltips. */
@@ -57,6 +59,7 @@ export const SHAPE_LABELS: Record<string, string> = {
   queue: 'Queue',
   parallelogram: 'Parallelogram',
   stadium: 'Stadium',
+  table: 'Table',
 };
 
 export function ShapeIcon({ shape, size = 15, ...rest }: { shape: Shape | string } & LucideProps) {
