@@ -98,7 +98,7 @@ Convert existing infrastructure or diagrams to Diagrammar source. <from> is one 
   helm         a chart folder (with Chart.yaml) or .tgz, rendered with "helm template" (needs helm)
   compose      a compose file, or a folder with compose.yaml / docker-compose.yml
   sql          SQL DDL (CREATE TABLE …, .sql), or a folder of migrations applied in file-name order → an ER diagram
-  mermaid      a Mermaid flowchart or erDiagram (.mmd)
+  mermaid      a Mermaid flowchart, erDiagram or sequenceDiagram (.mmd)
   dot          a Graphviz file (.dot/.gv)
   drawio       a draw.io file (.drawio/.xml)
 "-" reads from stdin. Without -o or --name the source is printed to stdout; notes go to stderr.
@@ -625,7 +625,10 @@ async function cmdImport(argv: string[]) {
   const errors = diagram.diagnostics.filter((d) => d.severity === 'error');
   for (const d of errors) log(formatDiag(values.out ?? values.name ?? '<stdout>', d));
   const n = (k: number, w: string) => `${k} ${w}${k === 1 ? '' : 's'}`;
-  const stats = ` (${n(diagram.nodes.length, 'node')}, ${n(diagram.edges.length, 'edge')}, ${n(diagram.groups.length, 'group')})`;
+  const stats =
+    diagram.kind === 'sequence'
+      ? ` (${n(diagram.nodes.length, 'participant')}, ${n(diagram.edges.length, 'message')}, ${diagram.groups.length} box${diagram.groups.length === 1 ? '' : 'es'})`
+      : ` (${n(diagram.nodes.length, 'node')}, ${n(diagram.edges.length, 'edge')}, ${n(diagram.groups.length, 'group')})`;
   if (values.name) {
     const store = new DiagramStore(dir);
     const name = normalizeName(values.name);

@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, renameSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { parse } from '@diagrammar/core';
+import { parse, type Diagram } from '@diagrammar/core';
 import { watch, type FSWatcher } from 'chokidar';
 import { ConflictError, ExistsError, InvalidNameError, NotFoundError } from './errors.js';
 import { DATA_DIR, EXT, LEGACY_DATA_DIR, SOURCE_EXTS, isSourceFile, stripSourceExt } from './names.js';
@@ -483,12 +483,68 @@ export class DiagramStore extends EventEmitter<StoreEvents> {
   }
 }
 
+/**
+ * Sequence diagrams: message ids are positions (`a->b#2` is the second a->b), so changes are told by content:
+ * participants by id, messages by "from->to: label" in order, frames and notes by count.
+ */
+function summarizeSequenceChange(a: Diagram, b: Diagram): string {
+  const parts: string[] = [];
+  const list = (l: string[]) => (l.length > 3 ? `${l.slice(0, 3).join(', ')} +${l.length - 3} more` : l.join(', '));
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : w.endsWith('x') ? 'es' : 's'}`;
+  const pa = a.sequence?.participants ?? [];
+  const pb = b.sequence?.participants ?? [];
+  const addedP = pb.filter((p) => !pa.includes(p));
+  const removedP = pa.filter((p) => !pb.includes(p));
+  if (addedP.length) parts.push(`added participant${addedP.length > 1 ? 's' : ''} ${list(addedP)}`);
+  if (removedP.length) parts.push(`removed participant${removedP.length > 1 ? 's' : ''} ${list(removedP)}`);
+  const kept = (xs: string[], ys: string[]) => xs.filter((x) => ys.includes(x));
+  if (kept(pa, pb).join() !== kept(pb, pa).join()) parts.push('reordered participants');
+  const relabeled = b.nodes.filter((n) => a.nodes.some((o) => o.id === n.id && o.label !== n.label)).map((n) => n.id);
+  if (relabeled.length) parts.push(`relabeled ${list(relabeled)}`);
+  const sig = (d: Diagram) => d.edges.map((e) => `${e.from}->${e.to}${e.label ? `: ${e.label.replace(/\n/g, ' ')}` : ''}`);
+  const ma = sig(a);
+  const mb = sig(b);
+  const minus = (xs: string[], ys: string[]) => {
+    const left = [...ys];
+    return xs.filter((x) => {
+      const i = left.indexOf(x);
+      if (i < 0) return true;
+      left.splice(i, 1);
+      return false;
+    });
+  };
+  const addedM = minus(mb, ma);
+  const removedM = minus(ma, mb);
+  if (addedM.length) parts.push(`added message${addedM.length > 1 ? 's' : ''} ${list(addedM.map((m) => `"${m}"`))}`);
+  if (removedM.length) parts.push(`removed message${removedM.length > 1 ? 's' : ''} ${list(removedM.map((m) => `"${m}"`))}`);
+  if (!addedM.length && !removedM.length && ma.join('\n') !== mb.join('\n')) parts.push('moved messages');
+  const flags = (d: Diagram) => d.edges.map((e) => JSON.stringify([e.style, e.arrowEnd, e.attrs])).join('|');
+  if (!addedM.length && !removedM.length && ma.join('\n') === mb.join('\n') && flags(a) !== flags(b)) parts.push('changed message styles or flags');
+  for (const [what, x, y] of [
+    ['frame', a.sequence?.frames.length ?? 0, b.sequence?.frames.length ?? 0],
+    ['note', a.sequence?.notes.length ?? 0, b.sequence?.notes.length ?? 0],
+    ['box', a.groups.length, b.groups.length],
+  ] as const) {
+    if (y > x) parts.push(`added ${plural(y - x, what)}`);
+    if (y < x) parts.push(`removed ${plural(x - y, what)}`);
+  }
+  const frameSig = (d: Diagram) => JSON.stringify(d.sequence?.frames.map((f) => [f.op, f.label, f.branches.map((br) => br.label)]));
+  if ((a.sequence?.frames.length ?? 0) === (b.sequence?.frames.length ?? 0) && frameSig(a) !== frameSig(b)) parts.push('changed frames');
+  const noteSig = (d: Diagram) => JSON.stringify(d.sequence?.notes.map((n) => [n.position, n.participants, n.text]));
+  if ((a.sequence?.notes.length ?? 0) === (b.sequence?.notes.length ?? 0) && noteSig(a) !== noteSig(b)) parts.push('changed notes');
+  if (a.sequence?.autonumber !== b.sequence?.autonumber) parts.push(b.sequence?.autonumber === undefined ? 'numbering off' : 'numbering on');
+  if (a.title !== b.title) parts.push(b.title ? `title "${b.title}"` : 'removed title');
+  if (a.theme !== b.theme) parts.push(`theme ${b.theme}`);
+  return parts.length ? parts.join('; ') : 'edited text';
+}
+
 /** One line saying what changed between two versions of a diagram's source. */
 export function summarizeChange(prev: string | undefined, next: string): string {
   const b = parse(next).diagram;
   const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
   if (prev === undefined) return `created: ${count(b.nodes.length, 'node')}, ${count(b.edges.length, 'edge')}`;
   const a = parse(prev).diagram;
+  if (a.kind === 'sequence' && b.kind === 'sequence') return summarizeSequenceChange(a, b);
   const parts: string[] = [];
   const list = (l: string[]) => (l.length > 3 ? `${l.slice(0, 3).join(', ')} +${l.length - 3} more` : l.join(', '));
   const diff = (kind: string, xs: string[], ys: string[]) => {

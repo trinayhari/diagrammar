@@ -4,7 +4,7 @@
  */
 import type { DirectiveStmt, Statement } from '../parser.js';
 import type { Diagram, FrameOp, SequenceFrame, SequenceModel, SequenceNote, SequenceStep } from '../types.js';
-import { closest } from '../suggest.js';
+import { closest, editDistance } from '../suggest.js';
 
 export const FRAME_OPS: FrameOp[] = ['alt', 'opt', 'loop', 'par', 'break', 'critical'];
 
@@ -78,6 +78,16 @@ export function buildSequence(statements: Statement[], d: Diagram, directives: D
       if (groupIds.has(id)) r.err(e.line, `"${id}" is a group, not a participant`, 'Messages go between participants; groups only draw a box around some of them.');
   }
 
+  // A participant only mentioned in a message, named almost like a declared one, is likely a typo.
+  const declared = d.nodes.filter((n) => n.explicit).map((n) => n.id);
+  for (const n of d.nodes) {
+    if (n.explicit) continue;
+    // Close spellings only (one or two edits), and not for short ids (a, b, db), which are often distinct on purpose.
+    const near = n.id.length >= 3 ? declared.find((x) => x.length >= 3 && editDistance(x.toLowerCase(), n.id.toLowerCase()) <= (n.id.length >= 6 ? 2 : 1)) : undefined;
+    if (near)
+      r.warn(n.line, `"${n.id}" isn't declared, so it's a new participant`, `Did you mean "${near}"? If it's meant to be new, declare it (${n.id}: Label) to say so.`);
+  }
+
   // Frames, notes and the order of everything.
   const opCount = new Map<string, number>();
   const usedFrameIds = new Set<string>();
@@ -149,9 +159,12 @@ export function buildSequence(statements: Statement[], d: Diagram, directives: D
         model.steps.push({ type: 'frame', frame: id, line: s.line });
         frameStack.push(frame);
         snapshots.push(new Map(active));
+        const before = model.steps.length;
         visit(s.body);
         frameStack.pop();
         snapshots.pop();
+        if (model.steps.length === before + frame.branches.length)
+          r.warn(s.line, `The ${s.op} frame is empty`, 'Put the messages it covers inside it, or remove it.');
         model.steps.push({ type: 'end', frame: id, line: s.endLine });
       } else if (s.kind === 'branch') {
         const frame = frameStack[frameStack.length - 1];
@@ -194,7 +207,15 @@ export function buildSequence(statements: Statement[], d: Diagram, directives: D
  */
 export function sequenceNudge(d: Diagram): string | undefined {
   if (d.kind !== 'graph' || d.nodes.length > 15) return undefined;
-  const numbered = d.edges.filter((e) => e.label && /^\s*(?:\(?\d{1,2}[.):]|step\s+\d{1,2}\b)/i.test(e.label));
+  // "1. GET /login", "2) redirect", "(3) code", "Step 4: cookie": a number, then words. Not "1:N" or "10.0.1.0/24".
+  const step = (label: string) => {
+    const m = /^\s*(?:\((\d{1,2})\)|(\d{1,2})[.)]|step\s+(\d{1,2})\b[.:)]?)\s+[A-Za-z]/i.exec(label);
+    return m ? Number(m[1] ?? m[2] ?? m[3]) : undefined;
+  };
+  const numbered = d.edges.filter((e) => e.label && step(e.label) !== undefined);
   if (numbered.length < 3 || numbered.length < d.edges.length / 2) return undefined;
+  // Steps count up in line order.
+  const nums = numbered.map((e) => step(e.label!)!);
+  if (nums.some((n, i) => i > 0 && n < nums[i - 1]) || new Set(nums).size < 3) return undefined;
   return `Hint: ${numbered.length} of the edges are numbered steps ("${numbered[0].label!.split('\n')[0]}"), an ordered interaction. It reads better as a sequence diagram: put "kind sequence" on the first line, write one message per line in order (\`a -> b: GET /login\`, replies as \`b ..> a: 200\`), and use "autonumber" instead of numbers in the labels. diagram_syntax {kind: "sequence"} has the syntax.`;
 }

@@ -572,8 +572,9 @@ export function parseStatements(source: string): { statements: Statement[]; diag
       // A comment cut the line short (`[note: # x]`): say so, since the line looks complete in the editor.
       if (e instanceof ParseError) {
         // Sequence statements in a graph: say which kind they belong to.
-        const hint =
-          !seq && SEQUENCE_WORDS.test(text)
+        const hint = seq && /(?:-->>?|->>|--?[x)])/.test(text)
+          ? `Mermaid's arrows aren't Diagrammar's: write "a -> b: call" for a call, "b ..> a: reply" for a reply, and add [async] for an open arrow.`
+          : !seq && SEQUENCE_WORDS.test(text)
             ? `Frames, notes and activations belong to sequence diagrams: put "kind sequence" on the first line (diagram_syntax {kind: "sequence"} has the syntax).`
             : e.hint;
         err(lineNo, e.col, e.message, commentCol ? ((hint ?? '') + commentHint).trim() : hint);
@@ -618,6 +619,8 @@ function directiveHint(name: string) {
       return 'A number such as 1 (default), 0.8 (tighter) or 1.5 (looser).';
     case 'kind':
       return `What the diagram draws: one of ${DIAGRAM_KINDS.join(', ')} (graph is the default).`;
+    case 'mirror':
+      return 'Use "mirror on" (participants drawn again at the bottom), "mirror off", or "mirror auto" (the default).';
     default:
       return 'Example: title "My system"';
   }
@@ -627,7 +630,7 @@ const SEQUENCE_WORDS = /^(?:(?:alt|opt|loop|par|break|critical)\s+["\w{]|\}\s*(?
 
 const FRAME_RE = new RegExp(`^(${FRAME_OPS.join('|')})(?=\\s|\\{|$)`);
 /** The word that starts a further section of each frame operator. */
-export const BRANCH_WORD: Record<FrameOp, 'else' | 'and' | 'option'> = { alt: 'else', opt: 'else', loop: 'else', par: 'and', break: 'else', critical: 'option' };
+export const BRANCH_WORD: Partial<Record<FrameOp, 'else' | 'and' | 'option'>> = { alt: 'else', par: 'and', critical: 'option' };
 
 /**
  * Lines only sequence diagrams have: frames (`alt "x" {`), their further sections (`} else "y" {`), notes and
@@ -660,13 +663,20 @@ function sequenceLine(
     c.ws();
     const attrs = c.peek('[') ? c.attrs() : {};
     c.ws();
-    if (!c.eat('{')) throw new ParseError(`Expected "{" to open the ${op} frame`, c.col, `Example: ${op} "${op === 'loop' ? 'every 5s' : 'card ok'}" {`);
-    if (!c.eol()) throw new ParseError('Unexpected text after "{"', c.col, 'Put each message on its own line.');
+    if (!c.eat('{'))
+      throw new ParseError(
+        `Expected "{" to open the ${op} frame`,
+        c.col,
+        `Example: ${op} "${op === 'loop' ? 'every 5s' : 'card ok'}" {${c.eol() && !label ? `; to name a participant "${op}", declare it with a label: ${op}: ${op[0].toUpperCase()}${op.slice(1)}` : ''}`,
+      );
+    c.ws();
+    const inline = c.eat('}');
+    if (!c.eol()) throw new ParseError(`Unexpected text after "${inline ? '}' : '{'}"`, c.col, 'Put each message on its own line.');
     if (stack.some((b) => b.kind === 'group'))
       throw new ParseError(`A ${op} frame can't be inside a group`, 1, 'Groups are participant boxes; close the group before the messages and frames.');
     const st: FrameStmt = { ...base, kind: 'frame', op, ...(id ? { id } : {}), label, attrs, endLine: lineNo, body: [] };
     current().push(st);
-    stack.push(st);
+    if (!inline) stack.push(st);
     return true;
   }
 
@@ -676,6 +686,12 @@ function sequenceLine(
     const top = stack[stack.length - 1];
     if (!top || top.kind !== 'frame') throw new ParseError(`"} ${word}" outside a frame`, 1, `Use it to start another section of an alt, par or critical frame: alt "ok" { … } ${word} "not ok" { … }`);
     const want = BRANCH_WORD[top.op];
+    if (!want)
+      throw new ParseError(
+        `A ${top.op} frame has one section`,
+        1,
+        `Only alt (} else), par (} and) and critical (} option) have more; close the ${top.op} with "}" and start another frame, or make it an alt.`,
+      );
     if (word !== want)
       throw new ParseError(`A ${top.op} frame's sections are split with "} ${want}", not "} ${word}"`, 1, `Write: } ${want} "label" {`);
     c.pos = bm[0].length;
@@ -713,6 +729,13 @@ function sequenceLine(
     current().push({ ...base, kind: 'note', position, targets, text: noteText, attrs });
     return true;
   }
+
+  if (/^\}/.test(text))
+    throw new ParseError(`Unexpected "${text}"`, 1, 'A frame\'s next section starts with "} else "label" {" (alt), "} and" (par) or "} option" (critical); a lone "}" closes a frame or group.');
+  const badNote = /^note\s+(\w+)/i.exec(text);
+  if (badNote && !/^note\s*(:|->|<-|--|\.\.|=>|==|&|\[)/i.test(text))
+    throw new ParseError(`Notes go "over", "left of" or "right of" participants, not "${badNote[1]}"`, 6, `Example: note over api: text, note left of user: text`);
+  if (/^(activate|deactivate)$/.test(text)) throw new ParseError(`"${text}" needs a participant`, text.length + 1, `Example: ${text} api`);
 
   const am = /^(activate|deactivate)\s+/.exec(text);
   if (am) {

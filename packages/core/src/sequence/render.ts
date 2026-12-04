@@ -126,10 +126,15 @@ function frame(f: NonNullable<LayoutExtras['frames']>[number], t: Theme): string
   s += `<rect x="${r(box.x)}" y="${r(box.y)}" width="${r(box.w)}" height="${r(box.h)}" rx="3" fill="none" stroke="${stroke}" stroke-width="1.25"/>`;
   s += `<path d="M${r(tab.x)},${r(tab.y)}L${r(tab.x + tab.w)},${r(tab.y)}L${r(tab.x + tab.w)},${r(tab.y + tab.h - k)}L${r(tab.x + tab.w - k)},${r(tab.y + tab.h)}L${r(tab.x)},${r(tab.y + tab.h)}Z" fill="${tabFill}" stroke="${stroke}" stroke-width="1.25" stroke-linejoin="round"/>`;
   s += `<text x="${r(tab.x + 8)}" y="${r(tab.y + tab.h / 2)}" font-size="${FRAME_OP_SIZE}" font-weight="600" fill="${t.text}" dominant-baseline="central">${esc(f.op)}</text>`;
+  // Guards sit on a plate of the background, so lifelines and bars running under them don't cut through the text.
+  const plate = (x: number, cy: number, text: string) =>
+    `<rect x="${r(x - 3)}" y="${r(cy - 8)}" width="${r(textWidth(text, FRAME_LABEL_SIZE) + 6)}" height="16" rx="3" fill="${t.background}" fill-opacity="0.92"/>`;
+  if (f.label) s += plate(tab.x + tab.w + 8, tab.y + tab.h / 2, `[${f.label}]`);
   if (f.label)
     s += `<text x="${r(tab.x + tab.w + 8)}" y="${r(tab.y + tab.h / 2)}" font-size="${FRAME_LABEL_SIZE}" font-weight="500" fill="${t.mutedText}" stroke="${t.background}" stroke-width="3" stroke-linejoin="round" paint-order="stroke" dominant-baseline="central">${esc(`[${f.label}]`)}</text>`;
   for (const dv of f.dividers) {
     s += `<path d="M${r(box.x)},${r(dv.y)}L${r(box.x + box.w)},${r(dv.y)}" stroke="${stroke}" stroke-width="1.25" stroke-dasharray="6 4"/>`;
+    if (dv.label) s += plate(box.x + 10, dv.y + 12, `[${dv.label}]`);
     if (dv.label)
       s += `<text x="${r(box.x + 10)}" y="${r(dv.y + 12)}" font-size="${FRAME_LABEL_SIZE}" font-weight="500" fill="${t.mutedText}" stroke="${t.background}" stroke-width="3" stroke-linejoin="round" paint-order="stroke" dominant-baseline="central">${esc(`[${dv.label}]`)}</text>`;
   }

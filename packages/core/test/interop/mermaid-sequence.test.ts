@@ -722,15 +722,10 @@ describe('exportMermaid: sequence', () => {
     expect(out).toContain('  b->>c: y\n  deactivate b\n  activate c\n');
   });
 
-  it('writes sections of loop/opt/break as consecutive frames', () => {
-    const d = dg('kind sequence\nloop "retry" {\n  a -> b: try\n} else "give up" {\n  a -> b: fail\n}\n');
-    const out = exportMermaid(d);
-    expect(out).toContain('  loop retry\n    a->>b: try\n  end\n  loop give up\n    a->>b: fail\n  end\n');
-    const back = impClean(out).diagram;
-    expect(back.sequence!.frames.map((f) => [f.op, f.label])).toEqual([
-      ['loop', 'retry'],
-      ['loop', 'give up'],
-    ]);
+  it('turns away else inside a loop (Mermaid allows sections only in alt, par and critical)', () => {
+    const r = importMermaid('sequenceDiagram\n  loop retry\n    a->>b: try\n  else give up\n    a->>b: fail\n  end');
+    expect(r.warnings.join(' ')).toMatch(/outside an alt, par or critical block/);
+    expect(parse(r.source).diagram.diagnostics.filter((x) => x.severity === 'error')).toEqual([]);
   });
 
   it('makes ids Mermaid-safe and keeps labels', () => {

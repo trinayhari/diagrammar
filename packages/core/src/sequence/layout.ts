@@ -204,6 +204,12 @@ export function layoutSequence(d: Diagram): Layout {
   }
   const frames = new Map(seq.frames.map((f) => [f.id, f]));
   const frameStack: OpenFrame[] = [];
+  /**
+   * The message just drawn (activate/deactivate lines right after it don't reset it): an `activate x` line after a
+   * message to x starts x's bar at that arrow, as [activate] on the message does, and `deactivate x` after a message
+   * from x ends it there.
+   */
+  let lastMsg: { id: string; from: string; to: string; y: number; towardsRight: boolean } | null = null;
   const extend = (x0: number, x1: number) => {
     for (const f of frameStack) {
       f.x0 = Math.min(f.x0, x0);
@@ -244,6 +250,7 @@ export function layoutSequence(d: Diagram): Layout {
         if (autonumber) extras.badges.push({ owner: e.id, at: { x: sx + 6 + BADGE_R, y: y + Math.max(lh, MSG_LINE) / 2 }, text: String(number++) });
         extend(xa, Math.max(loopX, label.x + lw) + 4);
         y = y0 + LOOP_H + rowGap;
+        lastMsg = { id: e.id, from: e.from, to: e.to, y: y0 + LOOP_H, towardsRight: true };
         continue;
       }
       const right = xb > xa;
@@ -276,7 +283,9 @@ export function layoutSequence(d: Diagram): Layout {
       extend(Math.min(xa, xb), Math.max(xa, xb));
       if (lh) extend(label.x, label.x + label.w);
       y = after;
+      lastMsg = flag(e.attrs, 'create') ? null : { id: e.id, from: e.from, to: e.to, y: arrowY, towardsRight: !right };
     } else if (st.type === 'note') {
+      lastMsg = null;
       const n = notes.get(st.note);
       if (!n) continue;
       const ids = n.participants.filter((p) => idx.has(p));
@@ -298,13 +307,22 @@ export function layoutSequence(d: Diagram): Layout {
       extend(box.x, box.x + box.w);
       y = top + h + rowGap;
     } else if (st.type === 'activate') {
-      if (idx.has(st.participant)) startBar(st.participant, y);
+      if (!idx.has(st.participant)) continue;
+      if (lastMsg && lastMsg.to === st.participant && lifeEnd[st.participant] === undefined) {
+        startBar(st.participant, lastMsg.y);
+        // The arrow now ends at the new bar's edge.
+        const pts = routes[lastMsg.id]?.points;
+        if (pts) pts[pts.length - 1] = { x: port(st.participant, lastMsg.towardsRight), y: lastMsg.y };
+      } else startBar(st.participant, y);
     } else if (st.type === 'deactivate') {
-      if (idx.has(st.participant)) endBar(st.participant, y - rowGap + 6);
+      if (!idx.has(st.participant)) continue;
+      endBar(st.participant, lastMsg && lastMsg.from === st.participant ? lastMsg.y : y - rowGap + 6);
     } else if (st.type === 'frame') {
+      lastMsg = null;
       frameStack.push({ id: st.frame, top: y, x0: Infinity, x1: -Infinity, dividers: [], depth: new Map(order.map((id) => [id, bars(id).length])) });
       y += FRAME_TAB_H + 12 * sp;
     } else if (st.type === 'branch') {
+      lastMsg = null;
       const f = frameStack[frameStack.length - 1];
       const branch = frames.get(st.frame)?.branches[st.index - 1];
       if (f) {
@@ -320,6 +338,7 @@ export function layoutSequence(d: Diagram): Layout {
       }
       y += 22 + 4 * sp;
     } else if (st.type === 'end') {
+      lastMsg = null;
       const f = frameStack.pop();
       const meta = frames.get(st.frame);
       if (!f || !meta) continue;
@@ -333,7 +352,9 @@ export function layoutSequence(d: Diagram): Layout {
       const x0 = f.x0 - FRAME_PAD;
       let x1 = f.x1 + FRAME_PAD;
       x1 = Math.max(x1, x0 + opW + guard + 12, x0 + dividerW);
-      const bottom = y - rowGap + 10;
+      // Room below the tab or the last divider's guard, even for an empty (last) section.
+      const floor = (f.dividers.length ? f.dividers[f.dividers.length - 1].y + 22 : f.top + FRAME_TAB_H) + 8;
+      const bottom = Math.max(y - rowGap + 10, floor);
       const box = { x: x0, y: f.top, w: x1 - x0, h: bottom - f.top };
       extras.frames.push({
         id: meta.id,

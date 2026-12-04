@@ -305,7 +305,7 @@ const arrowOp = z.enum(ARROWS as [ArrowOp, ...ArrowOp[]]);
 const place = {
   after: z.string().optional().describe('Sequence diagrams: put it right after this message ("from->to"), frame (alt1) or note (note1)'),
   before: z.string().optional().describe('Sequence diagrams: put it right before this message, frame or note'),
-  index: z.number().int().min(0).optional().describe('Sequence diagrams: put it before the message at this position (0 = first; past the end appends)'),
+  index: z.number().int().min(0).optional().describe('Sequence diagrams: the position it gets among the messages, 0 = first, as describe numbers them ([0], [1]…); past the end appends'),
   in: z.string().optional().describe('Sequence diagrams: append it inside this frame (its last section)'),
   section: z.number().int().min(0).optional().describe('With in: the frame section to append to, 0 = the first'),
 };
@@ -357,7 +357,9 @@ export const editOpSchema = z.discriminatedUnion('op', [
       arrow: arrowOp.optional().describe('New arrow kind, as in add_edge'),
       attrs: attrPatch.optional(),
     })
-    .describe('Change an edge, e.g. {"op":"update_edge","id":"api->db","label":"SQL","attrs":{"style":"dashed"}}'),
+    .describe(
+      'Change an edge, e.g. {"op":"update_edge","id":"api->db","label":"SQL","attrs":{"style":"dashed"}}. Sequence diagrams: message flags are attrs set to true (null removes): activate, deactivate, async, create, destroy',
+    ),
   z.object({ op: z.literal('remove_edge'), id: z.string().describe('Edge id "from->to"') }).describe('Remove one edge'),
   z
     .object({
@@ -460,7 +462,7 @@ export const editOpSchema = z.discriminatedUnion('op', [
     })
     .describe('Sequence diagrams: add a section to a frame (} else … { for alt, } and for par, } option for critical), e.g. {"op":"add_branch","frame":"alt1","label":"declined","before":"api->user"}'),
   z
-    .object({ op: z.literal('remove_branch'), frame: z.string(), index: z.number().int().min(1).describe('1 = the first "} else" section') })
+    .object({ op: z.literal('remove_branch'), frame: z.string(), section: z.number().int().min(1).describe('The section whose divider goes, counted from 0 as in add_edge: 1 = the first "} else"') })
     .describe('Sequence diagrams: remove a frame section divider; its messages join the section before'),
   z
     .object({ op: z.literal('add_note'), participants, position: notePosition.optional().describe('over (default), left of, right of'), text: z.string(), attrs: attrs.optional(), ...place })
@@ -503,6 +505,8 @@ export function toEditOp(op: EditOpInput): EditOp {
       return { ...op, ...('label' in op ? { label: labelText(op.label) } : {}), attrs: stringifyAttrs(op.attrs) } as EditOp;
     case 'set':
       return { op: 'set', key: op.key, value: op.value === null ? null : String(op.value) };
+    case 'add_branch':
+      return { ...op, label: labelText(op.label) } as EditOp;
     case 'add_note':
     case 'update_note':
       return { ...op, ...(op.text !== undefined ? { text: labelText(op.text) } : {}), attrs: stringifyAttrs(op.attrs) } as EditOp;
@@ -591,7 +595,7 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
       overlapNote(result.diagram, result.layout),
       kindNudge(result.diagram),
       `\nStructure:\n${summary(result.diagram)}`,
-      `\nThe rendered diagram (${Math.round(width)}×${Math.round(height)} px${shrink < 1 ? `, shown at ${Math.round(shrink * 100)}% so small text may be hard to read` : ''}) is attached. Check that labels are readable, edges go where you meant and the flow reads in one direction; fix problems with edit_diagram (baseVersion "${version}").` +
+      `\nThe rendered diagram (${Math.round(width)}×${Math.round(height)} px${shrink < 1 ? `, shown at ${Math.round(shrink * 100)}% so small text may be hard to read` : ''}) is attached. ${result.diagram.kind === 'sequence' ? 'Check that labels are readable, messages come in the right order between the right participants, and frames cover the right messages;' : 'Check that labels are readable, edges go where you meant and the flow reads in one direction;'} fix problems with edit_diagram (baseVersion "${version}").` +
         (errors.length ? ` Fix the ${plural(errors.length, 'error')} above first.` : ''),
     ]
       .filter(Boolean)
@@ -644,7 +648,7 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
     {
       title: 'Diagrammar syntax guide',
       description:
-        'Returns the Diagrammar language reference (nodes, edges, groups, shapes, colors, icons, layout), the table of diagram kinds to choose from (graph, the default, for architecture and flows; others such as er for database schemas) and the list of example diagrams. Call this once before your first diagram, and pick the kind first. Pass kind (e.g. "er") for that kind\'s statements, or example (e.g. "aws-serverless", "kubernetes", "flowchart") to get that example\'s full source.',
+        'Returns the Diagrammar language reference (nodes, edges, groups, shapes, colors, icons, layout), the table of diagram kinds to choose from (graph, the default, for architecture and flows; others such as sequence for who calls whom in what order) and the list of example diagrams. Call this once before your first diagram, and pick the kind first. Pass kind (e.g. "sequence") for that kind\'s statements, or example (e.g. "aws-serverless", "kubernetes", "flowchart") to get that example\'s full source.',
       inputSchema: {
         kind: z.string().optional().describe(`Diagram kind whose reference to return: ${DIAGRAM_KINDS.join(', ')}`),
         example: z.string().optional().describe(`Example name: ${Object.keys(EXAMPLES).join(', ')}`),
@@ -739,7 +743,7 @@ Example: {"name": "shop/checkout", "source": "title \\"Checkout\\"\\ndirection r
     'import_diagram',
     {
       title: 'Import a diagram from another format',
-      description: `Turn existing infrastructure or diagrams into a Diagrammar diagram: Terraform (.tf), Kubernetes manifests, Helm charts (rendered with helm template), Docker Compose, SQL DDL (CREATE TABLE) or a folder of migrations → an ER diagram, Mermaid flowcharts and erDiagrams, Graphviz DOT or draw.io files. Saves it (like create_diagram) and returns the importer's notes on what it approximated or skipped, diagnostics, a structure summary, the editor URL and a PNG. Then look at the image and tidy it with edit_diagram.
+      description: `Turn existing infrastructure or diagrams into a Diagrammar diagram: Terraform (.tf), Kubernetes manifests, Helm charts (rendered with helm template), Docker Compose, SQL DDL (CREATE TABLE) or a folder of migrations → an ER diagram, Mermaid flowcharts, erDiagrams and sequence diagrams (as kind sequence), Graphviz DOT or draw.io files. Saves it (like create_diagram) and returns the importer's notes on what it approximated or skipped, diagnostics, a structure summary, the editor URL and a PNG. Then look at the image and tidy it with edit_diagram.
 Pass source (the text) or path (a file or folder, relative to ${cwd} or absolute). path must be inside ${readRoots.join(' or ')} (hidden files and folders are never read); for files elsewhere, read them yourself and pass source. Folders: kubernetes reads every .yaml/.yml/.json below it, terraform every .tf (modules included), sql every .sql (migrations, applied in file-name order; *.down.sql skipped); compose finds compose.yaml / docker-compose.yml. helm needs path: a chart folder (with Chart.yaml) or .tgz on disk.
 Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "path": "deploy/k8s", "name": "shop/k8s"} · {"from": "sql", "path": "db/migrations", "name": "db/schema"} · {"from": "helm", "path": "charts/web", "values": ["charts/web/values-prod.yaml"]} · {"from": "mermaid", "source": "flowchart LR\\n  a --> b"}`,
       inputSchema: {
@@ -831,7 +835,9 @@ Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "pa
       const extra = [
         shown.length ? `\nImporter notes (what was approximated or left out):\n${shown.join('\n')}` : '\nImporter notes: none.',
         ...(existing ? rewriteWarnings(existing.source, result.source) : []),
-        `\nNext: look at the image, then tidy it for the reader with edit_diagram — shorter labels (update_node), drop what doesn't matter (remove_node), regroup (add_group with members), label the important edges. Ids come from the input${sampleId ? ` (e.g. "${sampleId}")` : ''}; the structure below lists them all.${big ? ` With ${parsed.nodes.length} nodes this is a big picture: consider removing detail (volumes, config objects) or importing a smaller part (a sub-folder or one file) for each diagram.` : ''}`,
+        parsed.kind === 'sequence'
+          ? `\nNext: look at the image, then tidy it with edit_diagram — shorter labels (update_node, update_edge), drop noise (remove_edge), and use the sequence ops (move_edge, add_frame, add_note) for the flow; the structure below lists every id.`
+          : `\nNext: look at the image, then tidy it for the reader with edit_diagram — shorter labels (update_node), drop what doesn't matter (remove_node), regroup (add_group with members), label the important edges. Ids come from the input${sampleId ? ` (e.g. "${sampleId}")` : ''}; the structure below lists them all.${big ? ` With ${parsed.nodes.length} nodes this is a big picture: consider removing detail (volumes, config objects) or importing a smaller part (a sub-folder or one file) for each diagram.` : ''}`,
       ];
       return { content: await diagramReport(`${existing ? 'Replaced' : 'Imported'} "${name}" from the ${what}`, name, result.source, res.version, extra) };
     }),
@@ -920,6 +926,7 @@ Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "pa
       description: `Change a diagram with structured operations — the preferred way to modify an existing diagram. Only the touched lines change: the person's layout block, comments and formatting are preserved. Operations apply in order; if one fails nothing is saved and the error says which and why.
 Returns what changed (a line diff), diagnostics, the structure summary and the rendered PNG.
 Omit baseVersion to apply to the current version (safe: operations refer to ids); pass it to fail if anything changed since you read it.
+Sequence diagrams: message ids are positions ("a->b#2" is the second a->b message in line order), and each operation sees the ids as the operations before it left them; take ids from the latest structure summary, and prefer anchors (after/before) that aren't repeated pairs.
 Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cache", "label": "Redis", "attrs": {"shape": "cylinder", "color": "red"}}, {"op": "add_edge", "from": "api", "to": "cache", "label": "reads"}, {"op": "update_node", "id": "api", "label": "Checkout API"}, {"op": "remove_edge", "id": "api->legacy"}]}
 ER diagrams (tables) have row operations: {"op": "add_row", "table": "orders", "name": "coupon_id", "type": "uuid", "fk": true, "nullable": true}, then {"op": "add_edge", "from": "orders.coupon_id", "to": "coupons.id"}; update_row, remove_row.`,
       inputSchema: {

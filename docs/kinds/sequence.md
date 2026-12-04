@@ -85,14 +85,18 @@ Automatic: columns are spaced to fit the message labels and notes between them; 
 declaration line; to move a message, move its line.
 
 ## Editing with edit_diagram
-- `add_edge` takes a place: `after` / `before` (a message, frame or note id), `index` (position among the messages,
-  from 0), or `in` (a frame id; with `section`, 0-based, for an earlier section). Without one it goes at the end.
+- `add_edge` takes a place: `after` / `before` (a message, frame or note id), `index` (the position it gets
+  among the messages, from 0, as describe numbers them: `[0]`, `[1]`…), or `in` (a frame id; with `section`, 0-based, for an earlier section). Without one it goes at the end.
 - `move_edge {id, after|before|index|in}` moves a message; `reorder_node {id, before|after}` moves a participant (or a
   box) left or right.
 - `add_frame {frame: "loop", label, around: [first, last]}` wraps messages in a frame (or give a place for an empty
   one); `update_frame {id, label, frame}`; `remove_frame {id}` keeps the messages (`keepMessages: false` drops them);
-  `add_branch {frame, label, before}` starts a new section (`} else`) at a message; `remove_branch {frame, index}`.
+  `add_branch {frame, label, before}` starts a new section (`} else`) at a message; `remove_branch {frame, section}` removes a section's divider (sections count from 0,
+  so 1 is the first `} else`); its messages join the section before.
 - `add_note {participants, position, text}` (+ a place), `update_note {id, …}`, `remove_note {id}`.
+- Ops apply in order, and message ids are positions: `a->b#2` is the second a->b message by line, so adding or
+  moving an a->b message renumbers the others. Each op sees the ids the ops before it left; take ids from the latest
+  summary, and anchor on messages that aren't repeated where you can.
 - `update_edge {id, attrs: {activate: "true"}}` sets a flag (`null` removes it); `set {key: "autonumber", value: "on"}`.
 
 ## Tips

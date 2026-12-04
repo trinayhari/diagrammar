@@ -289,8 +289,25 @@ function importUnsafe(text: string, ctx: { title?: string }): ImportResult {
     return l ? quoteAlways(l) + ' ' : '';
   };
 
+  /**
+   * Activations: Mermaid counts them straight down the file, while each section of a Diagrammar frame starts from
+   * the activations its frame started with. At `else`/`and`/`option`, the difference is settled: bars Mermaid still
+   * has are activated again, and bars it ended are ended in Diagrammar too, unless `activate`/`deactivate` lines
+   * right there do the same (which Diagrammar's own export writes), in which case those lines are dropped.
+   * `owe` is how many bars Diagrammar has more than Mermaid (negative: fewer), per participant.
+   */
+  const act = new Map<string, number>();
+  const snaps: Map<string, number>[] = [];
+  let owe = new Map<string, number>();
+  const count = (id: string) => act.get(id) ?? 0;
+  const flush = () => {
+    for (const [id, n] of owe) for (let k = 0; k < Math.abs(n); k++) emit(`${n > 0 ? 'deactivate' : 'activate'} ${id}`);
+    owe = new Map();
+  };
+
   for (const { text: s, line } of stmts) {
     let m: RegExpExecArray | null;
+    if (!/^(activate|deactivate)\s/i.test(s)) flush();
     if (inAccDescr) {
       if (s.includes('}')) inAccDescr = false;
       continue;
@@ -350,22 +367,33 @@ function importUnsafe(text: string, ctx: { title?: string }): ImportResult {
     if (/^end$/i.test(s)) {
       const o = stack.pop();
       if (!o) warn(`Line ${line}: "end" without an open block (alt, loop, box…); ignored it.`);
-      else if (o.type === 'frame') emit('}');
+      else if (o.type === 'frame') {
+        emit('}');
+        snaps.pop();
+      }
       continue;
     }
     if ((m = /^(alt|opt|loop|par|par_over|critical|break)(?:\s+(.*))?$/i.exec(s))) {
       const op = (m[1].toLowerCase() === 'par_over' ? 'par' : m[1].toLowerCase()) as FrameOp;
       emit(`${op} ${frameLabel(m[2] ?? '')}{`);
       stack.push({ type: 'frame', op });
+      snaps.push(new Map(act));
       continue;
     }
     if ((m = /^(else|and|option)(?:\s+(.*))?$/i.exec(s))) {
       const top = stack[stack.length - 1];
-      if (!top || top.type !== 'frame') {
+      const word = top && top.type === 'frame' ? BRANCH_WORD[top.op] : undefined;
+      if (!top || top.type !== 'frame' || !word) {
         warn(`Line ${line}: "${m[1]}" outside an alt, par or critical block; ignored it.`);
         continue;
       }
-      emit(`} ${BRANCH_WORD[top.op]} ${frameLabel(m[2] ?? '')}{`, depth() - 1);
+      emit(`} ${word} ${frameLabel(m[2] ?? '')}{`, depth() - 1);
+      const snap = snaps[snaps.length - 1] ?? new Map<string, number>();
+      for (const id of new Set([...snap.keys(), ...act.keys()])) {
+        const ours = snap.get(id) ?? 0;
+        const theirs = count(id);
+        if (theirs !== ours) owe.set(id, ours - theirs);
+      }
       continue;
     }
     if (/^rect(\s|$)/i.test(s)) {
@@ -391,7 +419,17 @@ function importUnsafe(text: string, ctx: { title?: string }): ImportResult {
       continue;
     }
     if ((m = /^(activate|deactivate)\s+(.+)$/i.exec(s))) {
-      emit(`${m[1].toLowerCase()} ${mention(m[2]).id}`);
+      const id = mention(m[2]).id;
+      const on = m[1].toLowerCase() === 'activate';
+      const o = owe.get(id) ?? 0;
+      if ((on && o > 0) || (!on && o < 0)) {
+        // settles the section start the way Diagrammar's sections start anyway
+        owe.set(id, o + (on ? -1 : 1));
+        act.set(id, count(id) + (on ? 1 : -1));
+        continue;
+      }
+      act.set(id, Math.max(0, count(id) + (on ? 1 : -1)));
+      emit(`${on ? 'activate' : 'deactivate'} ${id}`);
       continue;
     }
     if (/^(links?|properties|details)\s+[^:]*:/i.test(s) && !ARROW_RE.test(s.slice(0, s.indexOf(':')))) {
@@ -419,8 +457,14 @@ function importUnsafe(text: string, ctx: { title?: string }): ImportResult {
         warn(`"destroy ${from.mid}" (before line ${line}) was dropped: ${from.mid} sends the message right after it, and Diagrammar destroys a participant where a message reaches it ([destroy] on a message to ${from.id}).`);
         pendingDestroy.delete(from.id);
       }
-      if (mark === '+') flags.push('activate');
-      if (mark === '-') flags.push('deactivate');
+      if (mark === '+') {
+        flags.push('activate');
+        act.set(to.id, count(to.id) + 1);
+      }
+      if (mark === '-') {
+        flags.push('deactivate');
+        act.set(from.id, Math.max(0, count(from.id) - 1));
+      }
       const label = rawText === undefined ? '' : cleanText(rawText);
       let line2 = `${from.id} ${a.op} ${to.id}`;
       if (label) line2 += ': ' + printLabel(label);
@@ -485,7 +529,7 @@ const MERMAID_SEQ_RESERVED = new Set(
 
 /** Text for Mermaid: ";" and "#" as entity codes (they end a statement / start a comment), newlines as <br/>. */
 function mermaidSeqText(s: string): string {
-  return s.replace(/[#;]/g, (c) => `#${c.charCodeAt(0)};`).replace(/\n/g, '<br/>');
+  return s.replace(/[#;<>]/g, (c) => (c === '<' ? '#lt;' : c === '>' ? '#gt;' : `#${c.charCodeAt(0)};`)).replace(/\n/g, '<br/>');
 }
 
 function toRgb(c: string): string | undefined {
@@ -583,6 +627,23 @@ export function exportMermaidSequence(diagram: Diagram, opts: MermaidExportOptio
     return { arrow: async || end === 'open' ? '-)' : '->>', from, to };
   };
 
+  /**
+   * Mermaid counts activations straight down the file and refuses to deactivate an inactive participant, while
+   * each section of a Diagrammar frame starts from the activations the frame started with (as each alternative
+   * does). So track them: a section start re-activates what the last section ended (and ends what it started), and
+   * a deactivation of nobody is left out.
+   */
+  const active = new Map<string, number>();
+  const snapshots: Map<string, number>[] = [];
+  const count = (id: string) => active.get(id) ?? 0;
+  const restore = (to: Map<string, number>) => {
+    for (const id of new Set([...active.keys(), ...to.keys()])) {
+      for (let k = count(id); k > (to.get(id) ?? 0); k--) emit(`deactivate ${mid(id)}`);
+      for (let k = count(id); k < (to.get(id) ?? 0); k++) emit(`activate ${mid(id)}`);
+      active.set(id, to.get(id) ?? 0);
+    }
+  };
+
   for (const st of seq.steps) {
     if (st.type === 'message') {
       const e = edges.get(st.edge);
@@ -591,15 +652,22 @@ export function exportMermaidSequence(diagram: Diagram, opts: MermaidExportOptio
       if (flag(e.attrs, 'destroy')) emit(`destroy ${mid(e.to)}`);
       const { arrow, from, to } = arrowOf(e);
       const on = flag(e.attrs, 'activate');
-      const off = flag(e.attrs, 'deactivate');
+      const off = flag(e.attrs, 'deactivate') && count(e.from) > 0;
+      if (off) active.set(e.from, count(e.from) - 1);
+      if (on) active.set(e.to, count(e.to) + 1);
       const mark = on && off ? '' : on ? '+' : off ? '-' : '';
       emit(`${mid(from)}${arrow}${mark}${mid(to)}:${text(e.label) || ' '}`);
       if (on && off) {
         emit(`deactivate ${mid(e.from)}`);
         emit(`activate ${mid(e.to)}`);
       }
-    } else if (st.type === 'activate' || st.type === 'deactivate') {
-      emit(`${st.type} ${mid(st.participant)}`);
+    } else if (st.type === 'activate') {
+      active.set(st.participant, count(st.participant) + 1);
+      emit(`activate ${mid(st.participant)}`);
+    } else if (st.type === 'deactivate') {
+      if (!count(st.participant)) continue;
+      active.set(st.participant, count(st.participant) - 1);
+      emit(`deactivate ${mid(st.participant)}`);
     } else if (st.type === 'note') {
       const n = notes.get(st.note);
       if (!n) continue;
@@ -615,21 +683,25 @@ export function exportMermaidSequence(diagram: Diagram, opts: MermaidExportOptio
       if (!f) continue;
       emit(f.op + text(f.label));
       depth++;
+      snapshots.push(new Map(active));
     } else if (st.type === 'branch') {
       const f = frames.get(st.frame);
       if (!f) continue;
       const label = f.branches[st.index - 1]?.label;
       depth--;
-      if (f.op === 'alt' || f.op === 'par' || f.op === 'critical') emit(BRANCH_WORD[f.op] + text(label));
+      if (f.op === 'alt' || f.op === 'par' || f.op === 'critical') emit(BRANCH_WORD[f.op]! + text(label));
       else {
         // loop/opt/break have one section in Mermaid: each further section becomes a frame of its own.
         emit('end');
         emit(f.op + text(label));
       }
       depth++;
+      const snap = snapshots[snapshots.length - 1];
+      if (snap) restore(snap);
     } else if (st.type === 'end') {
       depth--;
       emit('end');
+      snapshots.pop();
     }
   }
   return out.join('\n') + '\n';

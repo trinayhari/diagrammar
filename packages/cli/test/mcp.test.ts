@@ -569,7 +569,7 @@ describe('sequence diagrams over MCP', () => {
     expect(r.isError).toBe(false);
     expect(r.text).toContain('2 participants, 2 messages');
     expect(r.text).toContain('Kind: sequence');
-    expect(r.text).toContain('1. user->api "POST /login" [activate]');
+    expect(r.text).toContain('[0] user->api "POST /login" [activate]');
     expectPng(r.images);
     expect((await store.read('seq/login')).source).toMatch(/^kind sequence\n/);
   });

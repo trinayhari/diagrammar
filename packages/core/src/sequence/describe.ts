@@ -26,7 +26,7 @@ export function describeSequence(d: Diagram): string {
   const edges = new Map(d.edges.map((e) => [e.id, e]));
   const frames = new Map((seq?.frames ?? []).map((f) => [f.id, f]));
   const notes = new Map((seq?.notes ?? []).map((n) => [n.id, n]));
-  lines.push(`Flow (${d.edges.length} message${d.edges.length === 1 ? '' : 's'}, top to bottom):`);
+  lines.push(`Flow (${d.edges.length} message${d.edges.length === 1 ? '' : 's'}, top to bottom; [n] is a message's index, from 0):`);
   let depth = 1;
   let k = 0;
   const pad = () => '  '.repeat(depth);
@@ -36,7 +36,7 @@ export function describeSequence(d: Diagram): string {
       if (!e) continue;
       const kind = e.from === e.to ? 'self' : e.style === 'dashed' ? 'reply' : flag(e.attrs, 'async') ? 'async' : '';
       const flags = SEQ_EDGE_FLAGS.filter((f) => f !== 'async' && flag(e.attrs, f));
-      lines.push(`${pad()}${++k}. ${e.id}${e.label ? ` "${q(e.label)}"` : ''}${kind ? ` (${kind})` : ''}${flags.length ? ` [${flags.join(', ')}]` : ''}`);
+      lines.push(`${pad()}[${k++}] ${e.id}${e.label ? ` "${q(e.label)}"` : ''}${kind ? ` (${kind})` : ''}${flags.length ? ` [${flags.join(', ')}]` : ''}`);
     } else if (st.type === 'note') {
       const n = notes.get(st.note);
       if (n) lines.push(`${pad()}${n.id}: note ${n.position} ${n.participants.join(', ')} "${q(n.text)}"`);

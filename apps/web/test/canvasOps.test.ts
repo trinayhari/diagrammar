@@ -14,6 +14,7 @@ import {
   groupMembershipOp,
   labelOp,
   movedPositions,
+  movedMessageId,
   sequenceMove,
   sequenceReorder,
   sequenceStepOps,
@@ -199,44 +200,106 @@ idp ..> user: ok
 
   it('dragging a participant sideways reorders it, into or out of a box', async () => {
     const { d, l } = await view(seq);
+    const ops = (ref: { kind: string; id: string }, x: number) => sequenceReorder(d, l, ref, x)?.ops;
     // user past idp: after idp
-    expect(sequenceReorder(d, l, { kind: 'node', id: 'user' }, cx(l.nodes.idp) + 40)?.op).toEqual({ op: 'reorder_node', id: 'user', after: 'idp' });
-    // idp into the box, between web and db
-    expect(sequenceReorder(d, l, { kind: 'node', id: 'idp' }, (cx(l.nodes.web) + cx(l.nodes.db)) / 2)?.op).toEqual({ op: 'reorder_node', id: 'idp', before: 'db' });
+    expect(ops({ kind: 'node', id: 'user' }, cx(l.nodes.idp) + 40)).toEqual([{ op: 'reorder_node', id: 'user', after: 'idp' }]);
+    // idp into the box, between web and db: into the box first
+    expect(ops({ kind: 'node', id: 'idp' }, (cx(l.nodes.web) + cx(l.nodes.db)) / 2)).toEqual([
+      { op: 'update_node', id: 'idp', group: 'app' },
+      { op: 'reorder_node', id: 'idp', before: 'db' },
+    ]);
     // db out of the box, to the far left
-    expect(sequenceReorder(d, l, { kind: 'node', id: 'db' }, l.nodes.user.x - 30)?.op).toEqual({ op: 'reorder_node', id: 'db', before: 'user' });
+    expect(ops({ kind: 'node', id: 'db' }, l.nodes.user.x - 30)).toEqual([
+      { op: 'update_node', id: 'db', group: null },
+      { op: 'reorder_node', id: 'db', before: 'user' },
+    ]);
+    // within the box
+    expect(ops({ kind: 'node', id: 'web' }, cx(l.nodes.db) + 20)).toEqual([{ op: 'reorder_node', id: 'web', after: 'db' }]);
     // the box as a whole, past idp
-    expect(sequenceReorder(d, l, { kind: 'group', id: 'app' }, cx(l.nodes.idp) + 40)?.op).toEqual({ op: 'reorder_node', id: 'app', after: 'idp' });
+    expect(ops({ kind: 'group', id: 'app' }, cx(l.nodes.idp) + 40)).toEqual([{ op: 'reorder_node', id: 'app', after: 'idp' }]);
     // dropped where it was: nothing
     expect(sequenceReorder(d, l, { kind: 'node', id: 'user' }, cx(l.nodes.user) + 5)).toBeNull();
     expect(sequenceReorder(d, l, { kind: 'node', id: 'web' }, cx(l.nodes.web) - 5)).toBeNull();
     expect(sequenceReorder(d, l, { kind: 'group', id: 'app' }, cx(l.groups.app))).toBeNull();
-    // and the result applies
-    const op = sequenceReorder(d, l, { kind: 'node', id: 'user' }, cx(l.nodes.idp) + 40)!.op;
-    const r = tryApply(seq, [op]);
-    expect('source' in r && parse(r.source).diagram.sequence!.participants).toEqual(['web', 'db', 'idp', 'user']);
+    // and the results apply
+    const order = (o: ReturnType<typeof ops>) => {
+      const r = tryApply(seq, o!);
+      return 'source' in r ? parse(r.source).diagram.sequence!.participants : r.error;
+    };
+    expect(order(ops({ kind: 'node', id: 'user' }, cx(l.nodes.idp) + 40))).toEqual(['web', 'db', 'idp', 'user']);
+    expect(order(ops({ kind: 'node', id: 'idp' }, (cx(l.nodes.web) + cx(l.nodes.db)) / 2))).toEqual(['user', 'web', 'idp', 'db']);
+    expect(order(ops({ kind: 'node', id: 'db' }, l.nodes.user.x - 30))).toEqual(['db', 'user', 'web', 'idp']);
   });
 
-  it('dragging a message up or down moves its line', async () => {
-    const { d, l } = await view(seq);
+  it('dragging a message up or down moves its line, also past notes and into or out of frames', async () => {
+    const src = `kind sequence
+a
+b
+a -> b: one
+alt "ok" {
+  b ..> a: two
+} else "no" {
+  b ..> a: three
+}
+note over a: hi
+a -> b: four
+`;
+    const { d, l } = await view(src);
     const y = (id: string) => l.edges[id].points[0].y;
-    expect(sequenceMove(d, l, 'web->idp', y('user->web') - 5)?.op).toEqual({ op: 'move_edge', id: 'web->idp', before: 'user->web' });
-    expect(sequenceMove(d, l, 'user->web', y('idp->user') + 30)?.op).toEqual({ op: 'move_edge', id: 'user->web', index: 5 });
-    expect(sequenceMove(d, l, 'db->web', y('db->web') + 3)).toBeNull();
-    expect(sequenceMove(d, l, 'idp->user', y('idp->user') + 40)).toBeNull();
-    const r = tryApply(seq, [sequenceMove(d, l, 'web->idp', y('user->web') - 5)!.op]);
-    expect('source' in r && r.source).toContain('\nweb -> idp: verify\nuser -> web: login\n');
+    const fr = l.extras!.frames![0];
+    const note = l.extras!.notes![0];
+    const op = (id: string, at: number) => sequenceMove(d, l, id, at)?.op;
+    expect(op('a->b#2', y('a->b') - 30)).toEqual({ op: 'move_edge', id: 'a->b#2', before: 'a->b' });
+    expect(op('a->b#2', fr.box.y - 6)).toEqual({ op: 'move_edge', id: 'a->b#2', before: 'alt1' });
+    expect(op('a->b#2', fr.box.y + 10)).toEqual({ op: 'move_edge', id: 'a->b#2', before: 'b->a' });
+    expect(op('a->b#2', fr.dividers[0].y - 6)).toEqual({ op: 'move_edge', id: 'a->b#2', in: 'alt1', section: 0 });
+    expect(op('a->b#2', fr.box.y + fr.box.h - 6)).toEqual({ op: 'move_edge', id: 'a->b#2', in: 'alt1' });
+    expect(op('a->b#2', note.box.y - 4)).toEqual({ op: 'move_edge', id: 'a->b#2', before: 'note1' });
+    expect(op('a->b', y('a->b#2') + 40)).toEqual({ op: 'move_edge', id: 'a->b', index: 3 });
+    // where it is: nothing
+    expect(sequenceMove(d, l, 'a->b#2', y('a->b#2') + 3)).toBeNull();
+    expect(sequenceMove(d, l, 'a->b#2', note.box.y + note.box.h + 2)).toBeNull();
+    const r = tryApply(src, [op('a->b#2', fr.dividers[0].y - 6)!]);
+    expect('source' in r && r.source).toContain('  b ..> a: two\n  a -> b: four\n} else');
   });
 
   it('arrow keys step a participant or a message one place', () => {
     const d = parse(seq).diagram;
-    expect(sequenceStepOps(d, ['node:web'], -1, 0)).toEqual([{ op: 'reorder_node', id: 'web', before: 'user' }]);
+    // a box is one step from outside, and its members step out of it at its ends
+    expect(sequenceStepOps(d, ['node:user'], 1, 0)).toEqual([{ op: 'reorder_node', id: 'user', after: 'app' }]);
+    expect(sequenceStepOps(d, ['node:web'], 1, 0)).toEqual([{ op: 'reorder_node', id: 'web', after: 'db' }]);
+    expect(sequenceStepOps(d, ['node:web'], -1, 0)).toEqual([
+      { op: 'update_node', id: 'web', group: null },
+      { op: 'reorder_node', id: 'web', before: 'app' },
+    ]);
+    expect(sequenceStepOps(d, ['node:idp'], -1, 0)).toEqual([{ op: 'reorder_node', id: 'idp', before: 'app' }]);
     expect(sequenceStepOps(d, ['node:idp'], 1, 0)).toEqual([]);
     expect(sequenceStepOps(d, ['group:app'], 1, 0)).toEqual([{ op: 'reorder_node', id: 'app', after: 'idp' }]);
     expect(sequenceStepOps(d, ['edge:db->web'], 0, -1)).toEqual([{ op: 'move_edge', id: 'db->web', before: 'web->db' }]);
-    expect(sequenceStepOps(d, ['edge:db->web'], 0, 1)).toEqual([{ op: 'move_edge', id: 'db->web', after: 'web->idp' }]);
+    expect(sequenceStepOps(d, ['edge:db->web'], 0, 1)).toEqual([{ op: 'move_edge', id: 'db->web', before: 'idp->user' }]);
+    expect(sequenceStepOps(d, ['edge:idp->user'], 0, 1)).toEqual([]);
     expect(sequenceStepOps(d, ['edge:user->web'], 0, -1)).toEqual([]);
     expect(sequenceStepOps(d, ['node:web', 'node:db'], 1, 0)).toEqual([]);
+    const r = tryApply(seq, sequenceStepOps(d, ['node:web'], -1, 0));
+    const after = 'source' in r ? parse(r.source).diagram : d;
+    expect(after.sequence!.participants).toEqual(['user', 'web', 'db', 'idp']);
+    expect(after.nodes.find((n) => n.id === 'web')!.parent).toBeNull();
+  });
+
+  it('knows the id a message has after a move, for repeats of a pair', () => {
+    const src = 'kind sequence\na -> b: one\nb ..> a: x\na -> b: two\n';
+    const d = parse(src).diagram;
+    const op = sequenceStepOps(d, ['edge:a->b#2'], 0, -1)[0];
+    expect(movedMessageId(d, op)).toBe('a->b#2');
+    const r = tryApply(src, [op]);
+    const d2 = parse('source' in r ? r.source : '').diagram;
+    expect(d2.edges.find((e) => e.id === 'a->b#2')?.label).toBe('two');
+    const op2 = sequenceStepOps(d2, ['edge:a->b#2'], 0, -1)[0];
+    expect(movedMessageId(d2, op2)).toBe('a->b');
+    const r2 = tryApply('source' in r ? r.source : '', [op2]);
+    expect(parse('source' in r2 ? r2.source : '').diagram.edges.find((e) => e.id === 'a->b')?.label).toBe('two');
+    expect(movedMessageId(d, { op: 'move_edge', id: 'a->b', index: 9 })).toBe('a->b#2');
+    expect(movedMessageId(d, { op: 'add_node', id: 'x' })).toBeUndefined();
   });
 
   it('renames and deletes participants and messages through the usual ops', () => {

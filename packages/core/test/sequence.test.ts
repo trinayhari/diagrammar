@@ -152,6 +152,26 @@ describe('sequence: parsing', () => {
     expect(d.diagnostics).toEqual([]);
   });
 
+  it('catches the usual slips with a hint: typos, stray braces, note positions, Mermaid arrows, empty frames', () => {
+    const first = (src: string, re: RegExp) => {
+      const x = parse(src).diagram.diagnostics.find((dd) => re.test(dd.message));
+      expect(x, `${src} → ${JSON.stringify(parse(src).diagram.diagnostics)}`).toBeTruthy();
+      return x!;
+    };
+    expect(first('kind sequence\nuser: User\napi\napi ..> usr: hi', /"usr" isn't declared/).hint).toMatch(/Did you mean "user"/);
+    expect(parse('kind sequence\na: A\na -> b').diagram.diagnostics).toEqual([]);
+    expect(first('kind sequence\nalt "x" {\n  a -> b\n} els "y" {\n}', /Unexpected/).hint).toMatch(/} else "label" {/);
+    expect(first('kind sequence\na -> b\nnote above a: x', /Notes go "over"/).hint).toMatch(/note over api/);
+    expect(first('kind sequence\na -->> b: x', /./).hint).toMatch(/Mermaid's arrows/);
+    expect(first('kind sequence\nalt "x" {\n}', /empty/).severity).toBe('warning');
+    expect(first('kind sequence\nactivate', /needs a participant/).hint).toMatch(/activate api/);
+    expect(first('kind sequence\nloop', /Expected "\{"/).hint).toMatch(/loop: Loop/);
+    expect(first('kind sequence\nalt "x" {\n  a -> b\n} else {\n  autonumber\n}', /top level/).hint).toMatch(/outside every group and frame/);
+    expect(first('kind sequence\nloop "x" {\n  a -> b\n} else "y" {\n}', /has one section/).hint).toMatch(/alt/);
+    expect(parse('kind sequence\nopt "y" {}\na -> b').diagram.sequence!.frames).toHaveLength(1);
+    expect(parse('kind sequence\nopt "y" {}\na -> b').diagram.diagnostics.filter((x) => x.severity === 'error')).toEqual([]);
+  });
+
   it('tells a graph that uses sequence statements to set the kind', () => {
     const d = parse('a -> b\nalt "ok" {\n  a -> b\n}').diagram;
     expect(d.diagnostics[0].hint).toMatch(/put "kind sequence" on the first line/);
@@ -235,6 +255,14 @@ describe('sequence: layout', () => {
     const cb = l.nodes.b.x + l.nodes.b.w / 2;
     expect(label.x).toBeGreaterThan(ca);
     expect(label.x + label.w).toBeLessThan(cb);
+  });
+
+  it('starts a bar from an activate line at the message just before it, as the flag does', async () => {
+    const line = await layoutDiagram(clean('kind sequence\nAlice -> John: Hello\nactivate John\nJohn ..> Alice: Great\ndeactivate John'));
+    const flagged = await layoutDiagram(clean('kind sequence\nAlice -> John: Hello [activate]\nJohn ..> Alice: Great [deactivate]'));
+    expect(line.extras!.bars).toEqual(flagged.extras!.bars);
+    expect(line.edges['Alice->John'].points).toEqual(flagged.edges['Alice->John'].points);
+    expect(line.edges['John->Alice'].points).toEqual(flagged.edges['John->Alice'].points);
   });
 
   it('stacks nested activations and ends open ones at the bottom', async () => {
@@ -337,8 +365,8 @@ describe('sequence: describe', () => {
     expect(text).toContain('Participants (4), left to right:');
     expect(text).toContain('  db "Orders" (cylinder, in aws)');
     expect(text).toContain('group aws "AWS": api, db');
-    expect(text).toContain('3. api->db "insert order" [activate]');
-    expect(text).toContain('4. db->api "order id" (reply) [deactivate]');
+    expect(text).toContain('[2] api->db "insert order" [activate]');
+    expect(text).toContain('[3] db->api "order id" (reply) [deactivate]');
     expect(text).toContain('alt1: alt "card ok" {');
     expect(text).toContain('} else "declined" {');
     expect(text).toContain('retry: loop "every 5s" {');
@@ -392,8 +420,12 @@ describe('sequence: edits', () => {
     expect(parse(implicit).diagram.sequence!.participants).toEqual(['c', 'a', 'b']);
     const boxed = 'kind sequence\nx\ngroup g "G" {\n  y\n  z\n}\nw\n';
     expect(applyEdit(boxed, { op: 'reorder_node', id: 'g', after: 'w' })).toBe('kind sequence\nx\nw\ngroup g "G" {\n  y\n  z\n}\n');
-    expect(applyEdit(boxed, { op: 'reorder_node', id: 'x', after: 'y' })).toBe('kind sequence\ngroup g "G" {\n  y\n  x\n  z\n}\nw\n');
-    expect(applyEdit(boxed, { op: 'reorder_node', id: 'z', before: 'g' })).toBe('kind sequence\nx\nz\ngroup g "G" {\n  y\n}\nw\n');
+    // boxes stay as they are: beside a participant in a box, an outside one goes beside the whole box
+    expect(applyEdit(boxed, { op: 'reorder_node', id: 'x', after: 'y' })).toBe('kind sequence\ngroup g "G" {\n  y\n  z\n}\nx\nw\n');
+    expect(applyEdit(boxed, { op: 'reorder_node', id: 'z', before: 'y' })).toBe('kind sequence\nx\ngroup g "G" {\n  z\n  y\n}\nw\n');
+    expect(() => applyEdit(boxed, { op: 'reorder_node', id: 'z', before: 'x' })).toThrow(/in box "g" and "x" isn't/);
+    expect(applyEdit(boxed, { op: 'reorder_node', id: 'w', before: 'w' })).toBe(boxed);
+    expect(applyEdit(boxed, { op: 'reorder_node', id: 'x', before: 'g' })).toBe(boxed);
     expect(() => applyEdit(boxed, { op: 'reorder_node', id: 'x' })).toThrow(/needs one of before or after/);
     expect(() => applyEdit(boxed, { op: 'reorder_node', id: 'g', before: 'y' })).toThrow(/inside "g"/);
   });
@@ -418,13 +450,30 @@ describe('sequence: edits', () => {
     expect(() => applyEdit(src, { op: 'add_frame', frame: 'opt', id: 'a' })).toThrow(/already used/);
   });
 
+  it('moves a message to the index it ends up at, keeps comments of removed frames, and refuses keyword ids', () => {
+    const five = 'kind sequence\na -> b: 0\na -> b: 1\na -> b: 2\na -> b: 3\na -> b: 4\n';
+    const labels = (s: string) => parse(s).diagram.edges.map((e) => e.label);
+    expect(labels(applyEdit(five, { op: 'move_edge', id: 'a->b', index: 3 }))).toEqual(['1', '2', '3', '0', '4']);
+    expect(labels(applyEdit(five, { op: 'move_edge', id: 'a->b#5', index: 1 }))).toEqual(['0', '4', '1', '2', '3']);
+    expect(labels(applyEdit(five, { op: 'move_edge', id: 'a->b#2', index: 9 }))).toEqual(['0', '2', '3', '4', '1']);
+    const commented = 'kind sequence\nalt "ok" {  # happy path\n  a -> b\n} else "no" {  # sad\n  b -> a\n}  # end\n';
+    expect(applyEdit(commented, { op: 'remove_frame', id: 'alt1' })).toBe('kind sequence\n# happy path\na -> b\n# sad\nb -> a\n# end\n');
+    for (const id of ['loop', 'alt', 'autonumber', 'mirror'])
+      expect(() => applyEdit('kind sequence\na -> b', { op: 'add_node', id }), id).toThrow(/sequence diagram keyword/);
+    expect(applyEdit('a -> b', { op: 'add_node', id: 'loop' })).toBe('loop\na -> b\n');
+    // an implicit participant named like a keyword is declared with its label
+    const declared = applyEdit('kind sequence\nloop -> b\n', { op: 'reorder_node', id: 'b', before: 'loop' });
+    expect(parse(declared).diagram.diagnostics).toEqual([]);
+    expect(declared).toContain('loop: loop');
+  });
+
   it('adds and removes frame sections', () => {
     const two = 'kind sequence\nalt "ok" {\n  a -> b\n  a -> c\n}\n';
     const split = applyEdit(two, { op: 'add_branch', frame: 'alt1', label: 'no', before: 'a->c' });
     expect(split).toBe('kind sequence\nalt "ok" {\n  a -> b\n} else "no" {\n  a -> c\n}\n');
-    expect(applyEdit(split, { op: 'remove_branch', frame: 'alt1', index: 1 })).toBe(two);
+    expect(applyEdit(split, { op: 'remove_branch', frame: 'alt1', section: 1 })).toBe(two);
     expect(applyEdit(two, { op: 'add_branch', frame: 'alt1', label: 'later' })).toBe('kind sequence\nalt "ok" {\n  a -> b\n  a -> c\n} else "later" {\n}\n');
-    expect(() => applyEdit(two, { op: 'remove_branch', frame: 'alt1', index: 1 })).toThrow(/has no section 1/);
+    expect(() => applyEdit(two, { op: 'remove_branch', frame: 'alt1', section: 1 })).toThrow(/has no section 1/);
     expect(() => applyEdit('kind sequence\nx -> y\n' + two.slice(14), { op: 'add_branch', frame: 'alt1', before: 'x->y' })).toThrow(/isn't directly inside/);
   });
 
@@ -488,8 +537,12 @@ describe('sequence: edits', () => {
 describe('sequence: nudge', () => {
   it('suggests kind sequence for graphs of numbered steps, and only those', () => {
     expect(sequenceNudge(parse('a -> b: 1. GET /login\nb -> c: 2. redirect\nc -> b: 3. code\nb -> a: 4. cookie').diagram)).toMatch(/kind sequence/);
-    expect(sequenceNudge(parse('a -> b: 1) x\nb -> c: 2) y\nc -> a: Step 3').diagram)).toMatch(/kind sequence/);
+    expect(sequenceNudge(parse('a -> b: 1) x\nb -> c: 2) y\nc -> a: Step 3: done').diagram)).toMatch(/kind sequence/);
     expect(sequenceNudge(parse('a -> b: 1. x\nb -> c: 2. y').diagram)).toBeUndefined();
+    // cardinalities, address ranges and numbers that don't count up aren't steps
+    expect(sequenceNudge(parse('users -> orders: 1:N\norders -> items: 1:N\nusers -> profile: 1:1').diagram)).toBeUndefined();
+    expect(sequenceNudge(parse('a -> b: 10.0.1.0/24\nb -> c: 10.0.2.0/24\nc -> a: 10.0.3.0/24').diagram)).toBeUndefined();
+    expect(sequenceNudge(parse('a -> b: 3. x\nb -> c: 2. y\nc -> a: 1. z').diagram)).toBeUndefined();
     expect(sequenceNudge(parse('a -> b: reads\nb -> c: writes\nc -> a: 3 retries').diagram)).toBeUndefined();
     expect(sequenceNudge(parse('kind sequence\na -> b: 1. x\nb -> c: 2. y\nc -> a: 3. z').diagram)).toBeUndefined();
   });

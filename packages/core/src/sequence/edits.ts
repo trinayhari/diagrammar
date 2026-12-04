@@ -46,7 +46,7 @@ export type SequenceEditOp =
   | { op: 'update_frame'; id: string; frame?: FrameOp; label?: string | null; attrs?: AttrPatch }
   | { op: 'remove_frame'; id: string; keepMessages?: boolean }
   | { op: 'add_branch'; frame: string; label?: string; before?: string }
-  | { op: 'remove_branch'; frame: string; index: number }
+  | { op: 'remove_branch'; frame: string; section: number }
   | ({ op: 'add_note'; position?: NotePosition; participants: string[] | string; text: string; attrs?: Attrs } & Place)
   | { op: 'update_note'; id: string; text?: string; position?: NotePosition; participants?: string[] | string; attrs?: AttrPatch }
   | { op: 'remove_note'; id: string };
@@ -225,7 +225,18 @@ export function applySequenceEdit(doc: Doc, op: SequenceEditOp): void {
       }
       if (!hasPlace(op)) throw new EditError('move_edge needs a place', 'Give after or before (a message, frame or note id), index (0-based position among the messages) or in (a frame id).');
       if (op.after === op.id || op.before === op.id) return;
-      const { line, indent } = placeLine(doc, op);
+      // index is where the message ends up: counted among the other messages.
+      let place: Place = op;
+      if (op.index !== undefined) {
+        if (!Number.isInteger(op.index) || op.index < 0) throw new EditError(`Invalid index ${op.index}`, 'index is the position the message moves to, from 0 (0 puts it first).');
+        const rest = all.filter((o) => o !== occ);
+        const now = all.indexOf(occ);
+        if (op.index === now) return;
+        // Beside the message it ends up next to, in that message's frame: above the one after it when moving up,
+        // below the one before it when moving down.
+        place = op.index < now ? { before: rest[op.index].id } : op.index < rest.length ? { after: rest[op.index - 1].id } : {};
+      }
+      const { line, indent } = placeLine(doc, place);
       const stmt = occ.stmt;
       const siblings = all.filter((o) => o.stmt === stmt);
       const raw = doc.lines[stmt.line - 1];
@@ -248,11 +259,25 @@ export function applySequenceEdit(doc: Doc, op: SequenceEditOp): void {
     case 'reorder_node': {
       const d = doc.res.diagram;
       const isGroup = (id: string) => d.groups.some((g) => g.id === id);
-      const target = op.before ?? op.after;
+      let target = op.before ?? op.after;
       if (target === undefined || (op.before !== undefined && op.after !== undefined))
         throw new EditError('reorder_node needs one of before or after', 'Name the participant (or box) to put it before or after: {"op": "reorder_node", "id": "db", "after": "api"}.');
       if (target === op.id) return;
       for (const id of [op.id, target]) if (!isGroup(id)) requireNode(doc, id);
+      // Reordering never changes boxes: beside a participant in a box it isn't in, it goes beside that whole box.
+      const parentOf = (id: string) => (isGroup(id) ? d.groups.find((g) => g.id === id)!.parent : d.nodes.find((n) => n.id === id)!.parent);
+      const level = parentOf(op.id);
+      if (parentOf(target) !== level) {
+        let unit: string | null = target;
+        while (unit && parentOf(unit) !== level) unit = parentOf(unit);
+        if (unit === op.id) throw new EditError(`"${target}" is inside "${op.id}"`, 'Reorder the box as a whole relative to a participant outside it.');
+        if (!unit)
+          throw new EditError(
+            `"${op.id}" is ${level ? `in box "${level}"` : 'outside the boxes'} and "${target}" isn't`,
+            `reorder_node keeps boxes as they are: name a participant ${level ? `in "${level}"` : 'or box outside the boxes'}, or change its box first with {"op": "update_node", "id": "${op.id}", "group": ${level ? 'null' : '"<box id>"'}}.`,
+          );
+        target = unit;
+      }
       if (!isGroup(op.id)) ensureDeclared(doc, op.id);
       if (!isGroup(target)) ensureDeclared(doc, target);
       doc.reparse();
@@ -270,6 +295,7 @@ export function applySequenceEdit(doc: Doc, op: SequenceEditOp): void {
         throw new EditError(`"${target}" is inside "${op.id}"`, 'Reorder the box as a whole relative to a participant outside it.');
       const block = doc.lines.slice(moving.line - 1, moving.end).map((l) => (l.trim() ? dest.indent + dedent(l, moving.indent) : l));
       const at = op.before !== undefined ? dest.line : dest.end + 1;
+      if (moving.line === at || moving.end + 1 === at) return;
       doc.insertAt(at, block);
       const n = moving.end - moving.line + 1;
       const from = moving.line >= at ? moving.line + n : moving.line;
@@ -317,6 +343,10 @@ export function applySequenceEdit(doc: Doc, op: SequenceEditOp): void {
       doc.splice(f.line, f.line, [f.indent + printFrameOpen(opName, f.id, label, attrs) + trailingComment(doc.lines[f.line - 1])]);
       if (opName !== f.op) {
         const word = BRANCH_WORD[opName];
+        const sections = f.body.filter((s) => s.kind === 'branch').length + 1;
+        if (!word && sections > 1)
+          throw new EditError(`Frame "${op.id}" has ${sections} sections; a ${opName} has one`, `Remove the extra sections first (remove_branch), or use alt, par or critical.`);
+        if (!word) break;
         for (const s of f.body)
           if (s.kind === 'branch' && s.word !== word)
             doc.splice(s.line, s.line, [s.indent + printBranch(word, s.label) + trailingComment(doc.lines[s.line - 1])]);
@@ -336,19 +366,29 @@ export function applySequenceEdit(doc: Doc, op: SequenceEditOp): void {
         return;
       }
       const inner = bodyIndent(f);
-      const out: string[] = [];
+      // Comments on the frame's own lines (`alt "ok" {  # why`) stay, on lines of their own.
+      const comment = (ln: number) => {
+        const c = trailingComment(doc.lines[ln - 1]).trim();
+        return c ? [f.indent + c] : [];
+      };
+      const out: string[] = [...comment(f.line)];
       for (let ln = f.line + 1; ln < f.endLine; ln++) {
         const isBranch = f.body.some((s) => s.kind === 'branch' && s.line === ln);
-        if (isBranch) continue;
+        if (isBranch) {
+          out.push(...comment(ln));
+          continue;
+        }
         const l = doc.lines[ln - 1];
         out.push(l.trim() ? f.indent + dedent(l, inner) : l);
       }
+      out.push(...comment(f.endLine));
       doc.splice(f.line, f.endLine, out);
       return;
     }
     case 'add_branch': {
       const f = requireFrame(doc, op.frame);
       const word = BRANCH_WORD[f.op];
+      if (!word) throw new EditError(`A ${f.op} frame has one section`, `Only alt, par and critical frames have more; change it with update_frame {"frame": "alt"} first, or add another frame.`);
       const text = f.indent + printBranch(word, op.label);
       if (op.before === undefined) {
         doc.insertAt(f.endLine, [text]);
@@ -363,11 +403,13 @@ export function applySequenceEdit(doc: Doc, op: SequenceEditOp): void {
     case 'remove_branch': {
       const f = requireFrame(doc, op.frame);
       const branches = f.body.filter((s) => s.kind === 'branch');
-      const b = branches[op.index - 1];
+      const b = Number.isInteger(op.section) && op.section >= 1 ? branches[op.section - 1] : undefined;
       if (!b)
         throw new EditError(
-          `Frame "${op.frame}" has no section ${op.index}`,
-          branches.length ? `index counts the "} ${BRANCH_WORD[f.op]}" sections from 1 (1…${branches.length}); its messages join the section before.` : 'The frame has one section; use remove_frame to remove the frame.',
+          `Frame "${op.frame}" has no section ${op.section} to remove`,
+          branches.length
+            ? `Sections count from 0 (the first, which can't be removed: use remove_frame); give 1…${branches.length}. The section's messages join the one before.`
+            : 'The frame has one section; use remove_frame to remove the frame.',
         );
       doc.splice(b.line, b.line, []);
       return;

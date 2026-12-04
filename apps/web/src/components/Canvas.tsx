@@ -8,6 +8,7 @@ import {
   dragRoots,
   draggedNodes,
   dropTargetGroup,
+  movedMessageId,
   movedPositions,
   renameOps,
   reparentOps,
@@ -674,7 +675,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
         const v = propsRef.current.view;
         if (g.moved && v) {
           const drop = g.seq.axis === 'x' ? sequenceReorder(v.diagram, v.layout, g.seq.ref, world.x) : sequenceMove(v.diagram, v.layout, g.seq.ref.id, world.y);
-          if (drop) props.onApply([drop.op], { select: [g.key] });
+          const ops = !drop ? [] : 'ops' in drop ? drop.ops : [drop.op];
+          const moved = ops[0] && movedMessageId(v.diagram, ops[0]);
+          if (ops.length) props.onApply(ops, { select: [moved ? `edge:${moved}` : g.key] });
         } else if (!g.moved) setTimeout(() => revealRef.current?.(g.key), 30);
         setDrag(null);
         return;

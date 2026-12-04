@@ -365,6 +365,9 @@ function requireGroup(doc: Doc, id: string) {
   }
 }
 
+/** Words a sequence diagram's line can start with: a participant can't have one of these as its id. */
+const SEQUENCE_RESERVED = ['alt', 'opt', 'loop', 'par', 'break', 'critical', 'autonumber', 'mirror'];
+
 /** What an edge end can be: an id, or `table.row`. */
 const EDGE_END = /^[A-Za-z_][A-Za-z0-9_]*(?:[-.][A-Za-z0-9_]+)*$/;
 
@@ -383,6 +386,10 @@ function requireFreeId(doc: Doc, id: string) {
     if (t?.rows?.some((r) => r.name === id.slice(i + 1)))
       throw new EditError(`"${id}" already names row "${id.slice(i + 1)}" of table "${t.id}"`, 'Pick an id that isn\'t table.column of an existing table.');
   }
+  if (doc.res.diagram.kind === 'sequence' && SEQUENCE_RESERVED.includes(id))
+    throw new EditError(`"${id}" is a sequence diagram keyword, not a usable id`, `Pick another id, e.g. ${id}_svc, and keep "${id}" as the label.`);
+  if (doc.res.diagram.sequence?.frames.some((f) => f.id === id))
+    throw new EditError(`Id "${id}" is already used by a frame`, 'Pick another id; frames, participants and boxes share ids.');
 }
 
 /** Ensure a node has an explicit declaration line; returns it. */
@@ -390,8 +397,26 @@ export function ensureDeclared(doc: Doc, id: string): NodeStmt {
   let st = doc.nodeStmt(id);
   if (st) return st;
   const node = doc.res.diagram.nodes.find((n) => n.id === id)!;
+  // In a sequence diagram, order is meaning: declare every participant that is only mentioned so far, in their
+  // current order, so declaring one doesn't move it ahead of the others.
+  if (doc.res.diagram.kind === 'sequence' && !node.parent) {
+    const order = doc.res.diagram.sequence?.participants ?? [];
+    const implicit = order.filter((p) => {
+      const n = doc.res.diagram.nodes.find((x) => x.id === p);
+      return n && !n.explicit && !n.parent;
+    });
+    const lines = implicit.map((p) => (SEQUENCE_RESERVED.includes(p) ? `${p}: ${p}` : p));
+    if (lines.length) {
+      doc.insertAt(doc.declInsertLine(null), lines);
+      doc.reparse();
+      st = doc.nodeStmt(id);
+      if (st) return st;
+    }
+  }
   const line = doc.declInsertLine(node.parent);
-  doc.insertAt(line, [doc.indentFor(node.parent) + id]);
+  // A bare `loop` line would open a frame in a sequence diagram: give such ids their label.
+  const bare = doc.res.diagram.kind === 'sequence' && SEQUENCE_RESERVED.includes(id) ? `${id}: ${id}` : id;
+  doc.insertAt(line, [doc.indentFor(node.parent) + bare]);
   doc.reparse();
   st = doc.nodeStmt(id)!;
   return st;
@@ -604,6 +629,8 @@ export function applyEdit(source: string, op: EditOp): string {
         if (existing) doc.splice(existing.line, existing.line, []);
         break;
       }
+      if (op.key === 'direction' && doc.res.diagram.kind === 'sequence')
+        throw new EditError("A sequence diagram's direction is fixed", 'Participants go left to right and time runs down; there is nothing to set.');
       if (op.key === 'direction' && !['right', 'down', 'left', 'up'].includes(value))
         throw new EditError(`Unknown direction "${value}"${meant(value, ['right', 'down', 'left', 'up'])}`, 'Use one of: right, down, left, up.');
       if (op.key === 'kind' && !isDiagramKind(value))
@@ -630,6 +657,8 @@ export function applyEdit(source: string, op: EditOp): string {
       break;
     }
     case 'move': {
+      if (doc.res.diagram.kind === 'sequence')
+        throw new EditError("A sequence diagram's participants aren't placed by position", 'Reorder them with {"op": "reorder_node", "id": "…", "before": "…"}; move a message with move_edge.');
       requireNode(doc, op.id);
       setPositions(doc, { [op.id]: { x: op.x, y: op.y } });
       break;
