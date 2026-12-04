@@ -16,6 +16,7 @@ import {
   describe,
   isDiagramKind,
   formatDiagnostics,
+  sequenceNudge,
   parse,
   type ArrowOp,
   type Box,
@@ -64,7 +65,7 @@ export interface McpOptions {
 /** Longest side of images returned to agents: big enough to read labels, small enough for their context. */
 const IMAGE_MAX = 1568;
 
-export const SERVER_INSTRUCTIONS = `Diagrammar makes diagrams (architecture, cloud infrastructure, flowcharts, data flows) from short text files (.dg) that render to clean auto-laid-out images and that people also edit in a live editor.
+export const SERVER_INSTRUCTIONS = `Diagrammar makes diagrams (architecture, cloud infrastructure, flowcharts, data flows, sequence diagrams of who calls whom) from short text files (.dg) that render to clean auto-laid-out images and that people also edit in a live editor.
 
 How to diagram with Diagrammar:
 1. Call diagram_syntax once to learn the language (it's small) and pick the diagram's kind from its table (graph is the default); pass kind for another kind's statements, example: "aws-serverless" etc. to see full examples.
@@ -112,6 +113,7 @@ function plural(n: number, word: string) {
 }
 
 function stats(d: Diagram) {
+  if (d.kind === 'sequence') return `${plural(d.nodes.length, 'participant')}, ${plural(d.edges.length, 'message')}${d.groups.length ? `, ${d.groups.length} box${d.groups.length === 1 ? '' : 'es'}` : ''}`;
   return `${plural(d.nodes.length, 'node')}, ${plural(d.edges.length, 'edge')}, ${plural(d.groups.length, 'group')}`;
 }
 
@@ -299,6 +301,18 @@ const nodeId = z.string().describe('Node id, e.g. "order_db"');
 const diagramName = z.string().describe('Diagram name as list_diagrams shows it, e.g. "aws/serverless-api"');
 const arrowOp = z.enum(ARROWS as [ArrowOp, ...ArrowOp[]]);
 
+/** Where a sequence diagram's message, note or frame goes (add_edge, move_edge, add_note, add_frame). */
+const place = {
+  after: z.string().optional().describe('Sequence diagrams: put it right after this message ("from->to"), frame (alt1) or note (note1)'),
+  before: z.string().optional().describe('Sequence diagrams: put it right before this message, frame or note'),
+  index: z.number().int().min(0).optional().describe('Sequence diagrams: put it before the message at this position (0 = first; past the end appends)'),
+  in: z.string().optional().describe('Sequence diagrams: append it inside this frame (its last section)'),
+  section: z.number().int().min(0).optional().describe('With in: the frame section to append to, 0 = the first'),
+};
+const frameOp = z.enum(['alt', 'opt', 'loop', 'par', 'break', 'critical']);
+const notePosition = z.enum(['over', 'left of', 'right of']);
+const participants = z.union([z.string(), z.array(z.string())]).describe('Participant id(s); "over" takes one or more, "left of"/"right of" one');
+
 export const editOpSchema = z.discriminatedUnion('op', [
   z
     .object({
@@ -330,8 +344,11 @@ export const editOpSchema = z.discriminatedUnion('op', [
       label: z.string().optional(),
       arrow: arrowOp.optional().describe('Arrow kind: -> (default), ..> dashed, => thick; <-> <..> <=> both ways; <- <.. reversed; -- .. == no head (solid, dashed, thick)'),
       attrs: attrs.optional(),
+      ...place,
     })
-    .describe('Connect two nodes (or groups), e.g. {"op":"add_edge","from":"api","to":"cache","label":"reads","arrow":"..>"}; in an ER diagram a foreign key: {"op":"add_edge","from":"orders.user_id","to":"users.id"} (attrs.card "1:1" etc. for another cardinality)'),
+    .describe(
+      'Connect two nodes (or groups), e.g. {"op":"add_edge","from":"api","to":"cache","label":"reads","arrow":"..>"}; in an ER diagram a foreign key: {"op":"add_edge","from":"orders.user_id","to":"users.id"} (attrs.card "1:1" etc. for another cardinality). In a sequence diagram this is a message, added at the end unless a place is given: {"op":"add_edge","from":"api","to":"db","label":"SELECT","after":"user->api","attrs":{"activate":true}}',
+    ),
   z
     .object({
       op: z.literal('update_edge'),
@@ -365,8 +382,10 @@ export const editOpSchema = z.discriminatedUnion('op', [
     .object({ op: z.literal('remove_group'), id: z.string(), keepMembers: z.boolean().optional().describe('true (recommended) keeps its nodes, moving them out; false deletes them too') })
     .describe('Remove a group'),
   z
-    .object({ op: z.literal('set'), key: z.enum(['kind', 'title', 'direction', 'theme', 'spacing']), value: z.union([z.string(), z.number(), z.null()]) })
-    .describe(`Set a directive, e.g. {"op":"set","key":"direction","value":"down"}. theme: ${THEMES.join(' | ')}; null removes it`),
+    .object({ op: z.literal('set'), key: z.enum(['kind', 'title', 'direction', 'theme', 'spacing', 'autonumber', 'mirror']), value: z.union([z.string(), z.number(), z.null()]) })
+    .describe(
+      `Set a directive, e.g. {"op":"set","key":"direction","value":"down"}. theme: ${THEMES.join(' | ')}; null removes it. Sequence diagrams: autonumber "on" or a start number, mirror "on" | "off" | "auto"`,
+    ),
   z
     .object({
       op: z.literal('add_row'),
@@ -404,6 +423,52 @@ export const editOpSchema = z.discriminatedUnion('op', [
   z
     .object({ op: z.literal('unpin'), ids: z.array(z.string()).optional().describe('Nodes to return to automatic layout; omit for all') })
     .describe('Remove pinned positions. Only when the user asks to re-layout'),
+  z
+    .object({ op: z.literal('move_edge'), id: z.string().describe('Message id "from->to" ("#2" for a repeat)'), ...place })
+    .describe('Sequence diagrams: move a message to another place in the flow, e.g. {"op":"move_edge","id":"db->api","after":"api->db"} or {"op":"move_edge","id":"api->user","in":"alt1","section":1}'),
+  z
+    .object({
+      op: z.literal('reorder_node'),
+      id: z.string().describe('Participant (or group/box) to move'),
+      before: z.string().optional().describe('Put it left of this participant or box'),
+      after: z.string().optional().describe('Put it right of this participant or box'),
+    })
+    .describe('Sequence diagrams: move a participant left or right (rewrites the declaration order), e.g. {"op":"reorder_node","id":"cache","after":"api"}'),
+  z
+    .object({
+      op: z.literal('add_frame'),
+      frame: frameOp.describe('alt (alternatives), opt (optional), loop, par (parallel), break, critical'),
+      label: z.string().optional().describe('The guard / condition, drawn as [label]'),
+      id: z.string().optional().describe('Optional id; else the frame is alt1, loop1… by line order'),
+      around: z.array(z.string()).optional().describe('[first, last]: the message (frame, note) ids to wrap, in one frame or the top level'),
+      attrs: attrs.optional(),
+      ...place,
+    })
+    .describe('Sequence diagrams: wrap messages in a frame, e.g. {"op":"add_frame","frame":"loop","label":"every 5s","around":["api->stripe","stripe->api"]}; without around an empty frame goes at the place'),
+  z
+    .object({ op: z.literal('update_frame'), id: z.string(), frame: frameOp.optional(), label: z.string().nullable().optional(), attrs: attrPatch.optional() })
+    .describe('Sequence diagrams: change a frame\'s operator, guard label or color, e.g. {"op":"update_frame","id":"alt1","label":"card ok"}'),
+  z
+    .object({ op: z.literal('remove_frame'), id: z.string(), keepMessages: z.boolean().optional().describe('true (default) keeps its messages in place; false removes them too') })
+    .describe('Sequence diagrams: remove a frame'),
+  z
+    .object({
+      op: z.literal('add_branch'),
+      frame: z.string().describe('Frame id'),
+      label: z.string().optional().describe('The new section\'s guard, e.g. "declined"'),
+      before: z.string().optional().describe('The message (note, inner frame) in this frame that starts the new section; omit for an empty section at the end'),
+    })
+    .describe('Sequence diagrams: add a section to a frame (} else … { for alt, } and for par, } option for critical), e.g. {"op":"add_branch","frame":"alt1","label":"declined","before":"api->user"}'),
+  z
+    .object({ op: z.literal('remove_branch'), frame: z.string(), index: z.number().int().min(1).describe('1 = the first "} else" section') })
+    .describe('Sequence diagrams: remove a frame section divider; its messages join the section before'),
+  z
+    .object({ op: z.literal('add_note'), participants, position: notePosition.optional().describe('over (default), left of, right of'), text: z.string(), attrs: attrs.optional(), ...place })
+    .describe('Sequence diagrams: add a note, e.g. {"op":"add_note","participants":["api","db"],"text":"one transaction","after":"api->db"}'),
+  z
+    .object({ op: z.literal('update_note'), id: z.string().describe('note1, note2… in line order'), text: z.string().optional(), position: notePosition.optional(), participants: participants.optional(), attrs: attrPatch.optional() })
+    .describe('Sequence diagrams: change a note'),
+  z.object({ op: z.literal('remove_note'), id: z.string() }).describe('Sequence diagrams: remove a note'),
 ]);
 
 type EditOpInput = z.infer<typeof editOpSchema>;
@@ -429,13 +494,18 @@ export function toEditOp(op: EditOpInput): EditOp {
     case 'add_node':
     case 'add_edge':
     case 'add_group':
+    case 'add_frame':
       return { ...op, ...('label' in op ? { label: labelText(op.label) } : {}), attrs: stringifyAttrs(op.attrs) as Record<string, string> | undefined } as EditOp;
     case 'update_node':
     case 'update_edge':
     case 'update_group':
+    case 'update_frame':
       return { ...op, ...('label' in op ? { label: labelText(op.label) } : {}), attrs: stringifyAttrs(op.attrs) } as EditOp;
     case 'set':
       return { op: 'set', key: op.key, value: op.value === null ? null : String(op.value) };
+    case 'add_note':
+    case 'update_note':
+      return { ...op, ...(op.text !== undefined ? { text: labelText(op.text) } : {}), attrs: stringifyAttrs(op.attrs) } as EditOp;
     default:
       return op as EditOp;
   }
@@ -519,6 +589,7 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
       `\nDiagnostics: ${formatDiagnosticsWithSource(result.diagnostics, source)}`,
       noticeLines(result.notices),
       overlapNote(result.diagram, result.layout),
+      kindNudge(result.diagram),
       `\nStructure:\n${summary(result.diagram)}`,
       `\nThe rendered diagram (${Math.round(width)}×${Math.round(height)} px${shrink < 1 ? `, shown at ${Math.round(shrink * 100)}% so small text may be hard to read` : ''}) is attached. Check that labels are readable, edges go where you meant and the flow reads in one direction; fix problems with edit_diagram (baseVersion "${version}").` +
         (errors.length ? ` Fix the ${plural(errors.length, 'error')} above first.` : ''),
@@ -529,6 +600,12 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
       { type: 'text', text },
       { type: 'image', data: png.toString('base64'), mimeType: 'image/png' },
     ];
+  }
+
+  /** A graph that reads as another kind (numbered steps → sequence) gets a hint to switch. */
+  function kindNudge(diagram: Diagram): string {
+    const nudge = sequenceNudge(diagram);
+    return nudge ? `\n${nudge}` : '';
   }
 
   function overlapNote(diagram: Diagram, layout: Layout): string {

@@ -11,6 +11,7 @@ import {
   layoutBounds,
   nodeGeometry,
 } from './layout.js';
+import { renderSequenceBody } from './sequence/render.js';
 import { textWidth } from './measure.js';
 import {
   BADGE_GAP,
@@ -56,8 +57,8 @@ export interface RenderOptions {
   onMissingIcon?: (name: string, nodeId: string) => void;
 }
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const r = (n: number) => Math.round(n * 10) / 10;
+export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export const r = (n: number) => Math.round(n * 10) / 10;
 
 /** The diagram title: 20/400, -0.02em (-0.4 px), in a 40 px band above the drawing. */
 const TITLE_SIZE = 20;
@@ -84,6 +85,10 @@ export function renderSvg(d: Diagram, layout: Layout, opts: RenderOptions = {}):
     out.push(
       `<text x="${r(b.x)}" y="${r(b.y - titleH + 12)}" font-size="${TITLE_SIZE}" font-weight="400" letter-spacing="${TITLE_TRACKING}" fill="${theme.text}" dominant-baseline="central" data-fd-kind="title">${esc(d.title)}</text>`,
     );
+  if (d.kind === 'sequence') {
+    out.push(renderSequenceBody(d, layout, theme, opts), '</svg>');
+    return out.join('');
+  }
 
   // Groups, outermost first
   const depth = (g: DiagramGroup) => {
@@ -140,7 +145,7 @@ const CHIP = { light: '#eaf0fd', dark: '#1c2340', darkText: '#9eb1ff' };
 const CUBE_GLYPH =
   '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>';
 
-function renderGroup(g: DiagramGroup, box: Box, t: Theme, depth: number, opts: RenderOptions): string {
+export function renderGroup(g: DiagramGroup, box: Box, t: Theme, depth: number, opts: RenderOptions): string {
   const st = groupStyle(g, depth, t);
   const hd = groupHeader(g);
   const sw = st.strokeWidth;
@@ -209,7 +214,7 @@ export function arrowLength(kind: string, thickness: number): number {
 /** Crow's-foot marks, measured back along the line from the border: bars, the foot's three prongs, the open circle. */
 const CROW = { foot: 12, spread: 6.5, r: 3.75 };
 
-function arrowHead(kind: string, tip: Point, from: Point, color: string, bg: string, thickness: number, spread = CROW.spread): string {
+export function arrowHead(kind: string, tip: Point, from: Point, color: string, bg: string, thickness: number, spread = CROW.spread): string {
   if (kind === 'none') return '';
   const ang = Math.atan2(tip.y - from.y, tip.x - from.x);
   const pt = (along: number, across: number) => ({
@@ -557,7 +562,7 @@ function renderTable(n: DiagramNode, box: Box, t: Theme, opts: RenderOptions): s
   return s + '</g>';
 }
 
-function renderNode(n: DiagramNode, box: Box, t: Theme, opts: RenderOptions): string {
+export function renderNode(n: DiagramNode, box: Box, t: Theme, opts: RenderOptions): string {
   if (n.shape === 'table') return renderTable(n, box, t, opts);
   const geo = nodeGeometry(n);
   const { lines, sub, fontSize, lineHeight } = geo;

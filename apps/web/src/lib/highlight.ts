@@ -6,6 +6,9 @@
 const KEYWORDS = new Set([
   // Mermaid
   'flowchart', 'graph', 'subgraph', 'end', 'classDef', 'class', 'style', 'linkStyle', 'click', 'direction', 'erDiagram',
+  // Mermaid sequence diagrams
+  'sequenceDiagram', 'participant', 'actor', 'autonumber', 'activate', 'deactivate', 'alt', 'else', 'opt', 'loop', 'par',
+  'and', 'critical', 'option', 'break', 'rect', 'box', 'Note', 'note', 'over', 'create', 'destroy',
   // DOT
   'digraph', 'strict', 'node', 'edge',
   // Terraform

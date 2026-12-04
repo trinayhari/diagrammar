@@ -26,6 +26,11 @@ export const DIAGRAM_KIND_INFO: DiagramKindInfo[] = [
     title: 'ER diagram (database schema)',
     when: 'Database schemas and data models: tables, their columns, primary and foreign keys, and how tables reference each other (one-to-many, many-to-many). "Draw our schema", "how do orders relate to users". Import existing SQL DDL or a folder of migrations with import_diagram (from: "sql"), or a Mermaid erDiagram.',
   },
+  {
+    name: 'sequence',
+    title: 'Sequence diagram',
+    when: "How parts interact over time: a request's path through services, API call chains, login/OAuth/payment handshakes, retries and timeouts, who calls whom in what order. Messages are drawn top to bottom in line order, with alt/loop/par frames, notes and activations; from code, logs or traces of one flow, or a Mermaid sequenceDiagram.",
+  },
 ];
 
 export const DIAGRAM_KINDS: string[] = DIAGRAM_KIND_INFO.map((k) => k.name);

@@ -1,6 +1,20 @@
-import { edgeLabelSize, type Box, type EditOp, type Layout, type Point } from '@diagrammar/core';
+import { edgeLabelSize, layoutBounds, type Box, type EditOp, type Layout, type Point } from '@diagrammar/core';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { addNodeOps, connectOps, connectToNewNodeOps, dragParent, dragRoots, draggedNodes, dropTargetGroup, movedPositions, renameOps, reparentOps, withParent } from '../lib/canvasOps';
+import {
+  addNodeOps,
+  connectOps,
+  connectToNewNodeOps,
+  dragParent,
+  dragRoots,
+  draggedNodes,
+  dropTargetGroup,
+  movedPositions,
+  renameOps,
+  reparentOps,
+  sequenceMove,
+  sequenceReorder,
+  withParent,
+} from '../lib/canvasOps';
 import { changedIds, dragLayout, type LayoutPart, type View } from '../lib/engine';
 import { ARROW_DIRECTIONS, currentNode, cycleNode, nearestInDirection, nearestTo } from '../lib/keynav';
 import { snapDelta, type Guide } from '../lib/snap';
@@ -83,6 +97,11 @@ type Gesture =
       target?: { group: string | null; at: Point };
       /** The delta after alignment snapping, applied on drop. */
       snap?: { dx: number; dy: number };
+      /**
+       * Sequence diagrams: nothing is placed by hand. A participant or box slides sideways and a drop reorders
+       * the declarations; a message slides up or down and a drop moves its line.
+       */
+      seq?: { axis: 'x' | 'y'; ref: { kind: string; id: string } };
     }
   | { kind: 'connect'; from: string; start: Point; cur: Point; target: string | null; overUi?: boolean }
   | { kind: 'marquee'; start: Point; cur: Point; additive: boolean; base: Selection }
@@ -490,6 +509,23 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
     [patchDrag],
   );
 
+  /** Sequence drags: slide what's dragged (a participant with its lifeline and bars, a box with its members, a message). */
+  const seqSlide = (seq: { ref: { kind: string; id: string } }, dx: number, dy: number) => {
+    const root = svgHost.current?.querySelector('svg');
+    const v = propsRef.current.view;
+    if (!root || !v) return;
+    const { kind, id } = seq.ref;
+    const ids = kind === 'group' ? v.diagram.nodes.filter((n) => n.parent === id).map((n) => n.id) : kind === 'node' ? [id] : [];
+    const els: Element[] = [];
+    if (kind === 'edge') els.push(...Array.from(root.querySelectorAll(`[data-fd-kind="edge"][data-fd-id="${CSS.escape(id)}"]`)));
+    if (kind === 'group') els.push(...Array.from(root.querySelectorAll(`[data-fd-kind="group"][data-fd-id="${CSS.escape(id)}"]`)));
+    for (const n of ids) els.push(...Array.from(root.querySelectorAll(`[data-fd-kind="node"][data-fd-id="${CSS.escape(n)}"], [data-fd-owner="${CSS.escape(n)}"]`)));
+    for (const x of els as Array<SVGElement | HTMLElement>) {
+      x.style.translate = dx || dy ? `${dx}px ${dy}px` : '';
+      x.classList.toggle('fd-lift', !!(dx || dy));
+    }
+  };
+
   const onPointerDown = (e: React.PointerEvent) => {
     if (editing) return;
     if ((e.target as Element).closest('.canvas-ui')) return;
@@ -528,6 +564,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       else if (!sel.includes(key)) next = [key];
       if (next !== sel) props.onSelect(next);
       const kind = parseRefKey(key).kind;
+      if (!readOnly && view?.diagram.kind === 'sequence') {
+        if (!additive) {
+          el.current!.setPointerCapture(e.pointerId);
+          const ref = parseRefKey(key);
+          setGestureBoth({ kind: 'drag', startClient: { x: e.clientX, y: e.clientY }, starts: {}, moved: false, key, additive, roots: [], parent: null, seq: { axis: ref.kind === 'edge' ? 'y' : 'x', ref } });
+        }
+        return;
+      }
       if (!readOnly && kind !== 'edge' && view && (next.includes(key) || !additive)) {
         const ids = draggedNodes(view.diagram, next.includes(key) ? next : [key]);
         const starts: Record<string, Point> = {};
@@ -571,6 +615,15 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       if (!g.moved) {
         g.moved = true;
         setHover(null);
+      }
+      if (g.seq) {
+        const v = propsRef.current.view;
+        if (!v) return;
+        seqSlide(g.seq, g.seq.axis === 'x' ? dx : 0, g.seq.axis === 'y' ? dy : 0);
+        const drop = g.seq.axis === 'x' ? sequenceReorder(v.diagram, v.layout, g.seq.ref, world.x) : sequenceMove(v.diagram, v.layout, g.seq.ref.id, world.y);
+        const b = layoutBounds(v.layout);
+        setGuides(drop ? [g.seq.axis === 'x' ? { axis: 'x', at: drop.guide, from: b.y, to: b.y + b.h } : { axis: 'y', at: drop.guide, from: b.x, to: b.x + b.w }] : []);
+        return;
       }
       // Over another group (or out of this one), the drop changes membership: preview it and say so.
       const v = propsRef.current.view;
@@ -616,6 +669,16 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
     if (g.kind === 'drag') {
       cancelAnimationFrame(raf.current);
       setGuides([]);
+      if (g.seq) {
+        seqSlide(g.seq, 0, 0);
+        const v = propsRef.current.view;
+        if (g.moved && v) {
+          const drop = g.seq.axis === 'x' ? sequenceReorder(v.diagram, v.layout, g.seq.ref, world.x) : sequenceMove(v.diagram, v.layout, g.seq.ref.id, world.y);
+          if (drop) props.onApply([drop.op], { select: [g.key] });
+        } else if (!g.moved) setTimeout(() => revealRef.current?.(g.key), 30);
+        setDrag(null);
+        return;
+      }
       if (g.moved) {
         const dx = g.snap?.dx ?? (e.clientX - g.startClient.x) / vpRef.current.s;
         const dy = g.snap?.dy ?? (e.clientY - g.startClient.y) / vpRef.current.s;

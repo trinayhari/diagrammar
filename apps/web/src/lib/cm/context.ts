@@ -7,7 +7,9 @@ export type CompletionContext =
   | { kind: 'attrKey'; from: number; prefix: string; target: Target; used: string[] }
   | { kind: 'attrValue'; key: string; from: number; prefix: string; target: Target }
   | { kind: 'ref'; from: number; prefix: string }
-  | { kind: 'directiveValue'; directive: 'kind' | 'direction' | 'theme'; from: number; prefix: string }
+  | { kind: 'directiveValue'; directive: 'kind' | 'direction' | 'theme' | 'mirror'; from: number; prefix: string }
+  /** Sequence diagrams: after `note `, where the note goes (over, left of, right of). */
+  | { kind: 'notePosition'; from: number; prefix: string }
   | { kind: 'lineStart'; from: number; prefix: string; indented: boolean }
   | { kind: 'layoutEntry'; from: number; prefix: string }
   /** A row's type in a table body (`email: te`). */
@@ -207,8 +209,15 @@ export function completionContext(before: string, inLayout = false, inTable = fa
     return { kind: 'attrKey', from: segStart + k[1].length, prefix: k[2] ?? '', target, used };
   }
   if (open >= 0) return null; // after the attribute list
-  const dir = /^(kind|direction|theme)\s+(\w*)$/.exec(trimmed);
-  if (dir) return { kind: 'directiveValue', directive: dir[1] as 'kind' | 'direction' | 'theme', from: before.length - dir[2].length, prefix: dir[2] };
+  const dir = /^(kind|direction|theme|mirror)\s+(\w*)$/.exec(trimmed);
+  if (dir) return { kind: 'directiveValue', directive: dir[1] as 'kind' | 'direction' | 'theme' | 'mirror', from: before.length - dir[2].length, prefix: dir[2] };
+  // Sequence diagrams: `note over a, b: …`, `activate a`.
+  const notePos = /^note\s+((?:left|right)?\w*)$/i.exec(trimmed);
+  if (notePos) return { kind: 'notePosition', from: before.length - notePos[1].length, prefix: notePos[1] };
+  const noteRef = /^note\s+(?:over|left\s+of|right\s+of)\s+(?:[\w.-]+\s*,\s*)*([\w.-]*)$/i.exec(trimmed);
+  if (noteRef) return { kind: 'ref', from: before.length - noteRef[1].length, prefix: noteRef[1] };
+  const act = /^(?:activate|deactivate)\s+([\w.-]*)$/.exec(trimmed);
+  if (act) return { kind: 'ref', from: before.length - act[1].length, prefix: act[1] };
   if (/^(title|spacing)\s/.test(trimmed)) return null;
   // Ids and arrows never contain ":", so a colon (outside quotes) means we're typing a label.
   if (/:/.test(head.replace(/"(?:[^"\\]|\\.)*"/g, ''))) return null;

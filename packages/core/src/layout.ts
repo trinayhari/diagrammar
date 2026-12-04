@@ -1,3 +1,4 @@
+import { layoutSequence, extrasBoxes } from './sequence/layout.js';
 import type ELKConstructor from 'elkjs/lib/elk.bundled.js';
 import type { Box, Diagram, DiagramGroup, DiagramNode, EdgeRoute, Layout, Point } from './types.js';
 import { textWidth, wrapText } from './measure.js';
@@ -182,6 +183,14 @@ function loadElk(): Promise<Elk> {
 }
 
 export async function layoutDiagram(d: Diagram): Promise<Layout> {
+  // Sequence diagrams have their own layouter (columns and rows, no ELK); pins don't apply.
+  if (d.kind === 'sequence') {
+    const layout = layoutSequence(d);
+    const b = layoutBounds(layout);
+    layout.width = b.w + 2 * ROOT_MARGIN;
+    layout.height = b.h + 2 * ROOT_MARGIN;
+    return layout;
+  }
   const elk = await loadElk();
   const sp = d.spacing;
   const childrenOf = new Map<string | null, ElkNode[]>();
@@ -795,6 +804,8 @@ function sizeOf(label: string) {
 
 /** Apply pinned positions from the layout block, then fix group bounds and affected edges. */
 export function applyPinned(d: Diagram, layout: Layout, extra: Record<string, Point> = {}) {
+  // Sequence diagrams are ordered, never pinned.
+  if (d.kind === 'sequence') return layout;
   const pins = { ...d.positions, ...extra };
   const moved = new Set<string>();
   for (const [id, p] of Object.entries(pins)) {
@@ -1167,6 +1178,7 @@ export function layoutBounds(layout: Layout): Box {
     for (const p of e.points) boxes.push({ x: p.x, y: p.y, w: 0, h: 0 });
     if (e.label) boxes.push(e.label);
   }
+  if (layout.extras) boxes.push(...extrasBoxes(layout.extras));
   if (!boxes.length) return { x: 0, y: 0, w: 200, h: 100 };
   const x0 = Math.min(...boxes.map((b) => b.x));
   const y0 = Math.min(...boxes.map((b) => b.y));

@@ -14,6 +14,9 @@ import {
   groupMembershipOp,
   labelOp,
   movedPositions,
+  sequenceMove,
+  sequenceReorder,
+  sequenceStepOps,
   tryApply,
 } from '../src/lib/canvasOps';
 
@@ -160,5 +163,87 @@ describe('tryApply', () => {
     const r = tryApply(src, [{ op: 'remove_node', id: 'nope' }]);
     expect(r).toMatchObject({ error: 'No node "nope"' });
     expect((r as { hint: string }).hint).toMatch(/Known nodes/);
+  });
+});
+
+describe('sequence diagrams on the canvas', () => {
+  const seq = `kind sequence
+user: User [shape: person]
+group app "App" {
+  web: Web
+  db: DB [shape: cylinder]
+}
+idp: IdP
+
+user -> web: login
+web -> db: find user
+db ..> web: row
+web -> idp: verify
+idp ..> user: ok
+`;
+  const view = async (source: string) => {
+    const { layoutDiagram } = await import('@diagrammar/core');
+    const d = parse(source).diagram;
+    return { d, l: await layoutDiagram(d) };
+  };
+  const cx = (b: { x: number; w: number }) => b.x + b.w / 2;
+
+  it('never pins: move ops are dropped from canvas edits', () => {
+    const r = tryApply(seq, [{ op: 'add_node', id: 'cache', label: 'Cache' }, { op: 'move', id: 'cache', x: 10, y: 20 }]);
+    expect('source' in r && r.source).toContain('cache: Cache');
+    expect('source' in r && r.source).not.toContain('layout');
+    const { ops } = addNodeOps(parse(seq).diagram, { at: { x: 5, y: 5 } });
+    const r2 = tryApply(seq, ops);
+    expect('source' in r2 && r2.source).not.toContain('layout {');
+  });
+
+  it('dragging a participant sideways reorders it, into or out of a box', async () => {
+    const { d, l } = await view(seq);
+    // user past idp: after idp
+    expect(sequenceReorder(d, l, { kind: 'node', id: 'user' }, cx(l.nodes.idp) + 40)?.op).toEqual({ op: 'reorder_node', id: 'user', after: 'idp' });
+    // idp into the box, between web and db
+    expect(sequenceReorder(d, l, { kind: 'node', id: 'idp' }, (cx(l.nodes.web) + cx(l.nodes.db)) / 2)?.op).toEqual({ op: 'reorder_node', id: 'idp', before: 'db' });
+    // db out of the box, to the far left
+    expect(sequenceReorder(d, l, { kind: 'node', id: 'db' }, l.nodes.user.x - 30)?.op).toEqual({ op: 'reorder_node', id: 'db', before: 'user' });
+    // the box as a whole, past idp
+    expect(sequenceReorder(d, l, { kind: 'group', id: 'app' }, cx(l.nodes.idp) + 40)?.op).toEqual({ op: 'reorder_node', id: 'app', after: 'idp' });
+    // dropped where it was: nothing
+    expect(sequenceReorder(d, l, { kind: 'node', id: 'user' }, cx(l.nodes.user) + 5)).toBeNull();
+    expect(sequenceReorder(d, l, { kind: 'node', id: 'web' }, cx(l.nodes.web) - 5)).toBeNull();
+    expect(sequenceReorder(d, l, { kind: 'group', id: 'app' }, cx(l.groups.app))).toBeNull();
+    // and the result applies
+    const op = sequenceReorder(d, l, { kind: 'node', id: 'user' }, cx(l.nodes.idp) + 40)!.op;
+    const r = tryApply(seq, [op]);
+    expect('source' in r && parse(r.source).diagram.sequence!.participants).toEqual(['web', 'db', 'idp', 'user']);
+  });
+
+  it('dragging a message up or down moves its line', async () => {
+    const { d, l } = await view(seq);
+    const y = (id: string) => l.edges[id].points[0].y;
+    expect(sequenceMove(d, l, 'web->idp', y('user->web') - 5)?.op).toEqual({ op: 'move_edge', id: 'web->idp', before: 'user->web' });
+    expect(sequenceMove(d, l, 'user->web', y('idp->user') + 30)?.op).toEqual({ op: 'move_edge', id: 'user->web', index: 5 });
+    expect(sequenceMove(d, l, 'db->web', y('db->web') + 3)).toBeNull();
+    expect(sequenceMove(d, l, 'idp->user', y('idp->user') + 40)).toBeNull();
+    const r = tryApply(seq, [sequenceMove(d, l, 'web->idp', y('user->web') - 5)!.op]);
+    expect('source' in r && r.source).toContain('\nweb -> idp: verify\nuser -> web: login\n');
+  });
+
+  it('arrow keys step a participant or a message one place', () => {
+    const d = parse(seq).diagram;
+    expect(sequenceStepOps(d, ['node:web'], -1, 0)).toEqual([{ op: 'reorder_node', id: 'web', before: 'user' }]);
+    expect(sequenceStepOps(d, ['node:idp'], 1, 0)).toEqual([]);
+    expect(sequenceStepOps(d, ['group:app'], 1, 0)).toEqual([{ op: 'reorder_node', id: 'app', after: 'idp' }]);
+    expect(sequenceStepOps(d, ['edge:db->web'], 0, -1)).toEqual([{ op: 'move_edge', id: 'db->web', before: 'web->db' }]);
+    expect(sequenceStepOps(d, ['edge:db->web'], 0, 1)).toEqual([{ op: 'move_edge', id: 'db->web', after: 'web->idp' }]);
+    expect(sequenceStepOps(d, ['edge:user->web'], 0, -1)).toEqual([]);
+    expect(sequenceStepOps(d, ['node:web', 'node:db'], 1, 0)).toEqual([]);
+  });
+
+  it('renames and deletes participants and messages through the usual ops', () => {
+    const d = parse(seq).diagram;
+    const r = tryApply(seq, [labelOp(d, 'edge:web->db', 'SELECT user')!, ...deleteOps(d, ['node:idp'])]);
+    expect('source' in r && r.source).toContain('web -> db: SELECT user');
+    expect('source' in r && r.source).not.toContain('idp');
+    expect('source' in r && parse(r.source).diagram.diagnostics).toEqual([]);
   });
 });
