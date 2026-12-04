@@ -153,7 +153,7 @@ function tokenCode(stream: StringStream, state: State): string | null {
       state.inLayout = true;
       return 'keyword';
     }
-    const d = stream.match(/^(title|direction|theme|spacing)(?=\s|$)/, false) as RegExpMatchArray | null;
+    const d = stream.match(/^(kind|title|direction|theme|spacing)(?=\s|$)/, false) as RegExpMatchArray | null;
     if (d && !/^\w+\s*(:|->|<-|--|\.\.|=>|==|&|\[)/.test(stream.string.slice(stream.pos))) {
       stream.match(d[0]);
       state.directive = d[0];

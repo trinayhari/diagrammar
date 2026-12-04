@@ -3,7 +3,7 @@ import { autocompletion, type Completion, type CompletionResult, type Completion
 import { setDiagnostics, type Diagnostic as CMDiagnostic } from '@codemirror/lint';
 import { RangeSet, RangeSetBuilder, StateEffect, StateField, type EditorState, type StateEffectType, type Text } from '@codemirror/state';
 import { Decoration, EditorView, GutterMarker, ViewPlugin, WidgetType, gutterLineClass, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import { GROUP_KINDS, GROUP_KIND_INFO, PALETTE, PALETTE_NAMES, SHAPES, THEMES, cssColor, isColor, type Diagnostic } from '@diagrammar/core';
+import { DIAGRAM_KINDS, GROUP_KINDS, GROUP_KIND_INFO, PALETTE, PALETTE_NAMES, SHAPES, THEMES, cssColor, isColor, type Diagnostic } from '@diagrammar/core';
 import { completionContext } from './context';
 import { parseCached } from '../engine';
 
@@ -105,7 +105,7 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
       case 'directiveValue':
         return {
           from,
-          options: (c.directive === 'theme' ? THEMES : ['right', 'down', 'left', 'up']).map((v) => ({ label: v, type: 'enum' })),
+          options: (c.directive === 'theme' ? THEMES : c.directive === 'kind' ? DIAGRAM_KINDS : ['right', 'down', 'left', 'up']).map((v) => ({ label: v, type: 'enum' })),
           validFor: /^\w*$/,
         };
       case 'ref':
@@ -117,7 +117,7 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
         if (!c.prefix && !ctx.explicit) return null;
         const kw: Completion[] = [
           { label: 'group', type: 'keyword', apply: 'group ', detail: 'id "Label" {' },
-          ...(c.indented ? [] : ['title', 'direction', 'theme', 'spacing'].map((k) => ({ label: k, type: 'keyword', apply: `${k} ` }))),
+          ...(c.indented ? [] : ['kind', 'title', 'direction', 'theme', 'spacing'].map((k) => ({ label: k, type: 'keyword', apply: `${k} ` }))),
         ];
         return { from, options: [...kw, ...ids()], validFor: /^[\w.-]*$/ };
       }

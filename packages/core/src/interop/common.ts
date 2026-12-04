@@ -58,7 +58,7 @@ export function hasOwn(table: object, key: string | undefined): boolean {
 // Ids
 // ---------------------------------------------------------------------------
 
-const RESERVED = new Set(['group', 'layout', 'title', 'direction', 'theme', 'spacing']);
+const RESERVED = new Set(['group', 'layout', 'kind', 'title', 'direction', 'theme', 'spacing']);
 
 /** Turn arbitrary text into a valid Diagrammar id (not yet unique). */
 export function slugId(raw: string, fallback = 'n'): string {

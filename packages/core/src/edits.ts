@@ -13,6 +13,7 @@ import {
 } from './parser.js';
 import type { Attrs, Diagnostic, Point } from './types.js';
 import { closest } from './suggest.js';
+import { DIAGRAM_KINDS, isDiagramKind } from './diagramKinds.js';
 
 /** ` — did you mean "x"?` for a misspelled id, or ''. */
 function meant(id: string, known: string[]): string {
@@ -27,7 +28,7 @@ function meant(id: string, known: string[]): string {
 const ID_RE = /^[A-Za-z_][A-Za-z0-9_]*(?:[-.][A-Za-z0-9_]+)*$/;
 
 export function isValidId(id: string) {
-  return ID_RE.test(id) && !['group', 'layout', 'title', 'direction', 'theme', 'spacing'].includes(id);
+  return ID_RE.test(id) && !['group', 'layout', 'kind', 'title', 'direction', 'theme', 'spacing'].includes(id);
 }
 
 function quote(s: string) {
@@ -100,7 +101,7 @@ export type EditOp =
   | { op: 'add_group'; id: string; label?: string; parent?: string | null; attrs?: Attrs; members?: string[] }
   | { op: 'update_group'; id: string; label?: string; attrs?: AttrPatch; parent?: string | null }
   | { op: 'remove_group'; id: string; keepMembers?: boolean }
-  | { op: 'set'; key: 'title' | 'direction' | 'theme' | 'spacing'; value: string | null }
+  | { op: 'set'; key: 'kind' | 'title' | 'direction' | 'theme' | 'spacing'; value: string | null }
   | { op: 'move'; id: string; x: number; y: number }
   | { op: 'unpin'; ids?: string[] };
 
@@ -507,6 +508,8 @@ export function applyEdit(source: string, op: EditOp): string {
       }
       if (op.key === 'direction' && !['right', 'down', 'left', 'up'].includes(value))
         throw new EditError(`Unknown direction "${value}"${meant(value, ['right', 'down', 'left', 'up'])}`, 'Use one of: right, down, left, up.');
+      if (op.key === 'kind' && !isDiagramKind(value))
+        throw new EditError(`Unknown diagram kind "${value}"${meant(value, DIAGRAM_KINDS)}`, `Use one of: ${DIAGRAM_KINDS.join(', ')}.`);
       const text = `${op.key} ${op.key === 'title' ? quote(value) : value}`;
       if (existing) doc.splice(existing.line, existing.line, [text + trailingComment(doc.lines[existing.line - 1])]);
       else {
@@ -518,7 +521,8 @@ export function applyEdit(source: string, op: EditOp): string {
           else if (s.kind === 'comment' && !lastDirective) lastComment = s.line;
           else if (s.kind !== 'comment') break;
         }
-        doc.insertAt((lastDirective || lastComment) + 1, [text]);
+        // the kind line goes first, before the other directives (after leading comments)
+        doc.insertAt((op.key === 'kind' ? lastComment : lastDirective || lastComment) + 1, [text]);
       }
       break;
     }

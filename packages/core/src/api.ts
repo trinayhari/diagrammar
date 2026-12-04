@@ -49,7 +49,7 @@ export function describe(d: Diagram): string {
   // One line per item: multi-line labels are shown with \n, as they're written in the source.
   const q = (s: string) => s.replace(/\n/g, '\\n');
   if (d.title) lines.push(`Title: ${d.title}`);
-  lines.push(`Direction: ${d.direction}, theme: ${d.theme}`);
+  lines.push(`${d.kind !== 'graph' ? `Kind: ${d.kind}, direction` : 'Direction'}: ${d.direction}, theme: ${d.theme}`);
   const inGroup = (parent: string | null, depth: number) => {
     for (const g of d.groups.filter((x) => x.parent === parent)) {
       lines.push(`${'  '.repeat(depth)}group ${g.id} "${q(g.label)}"`);

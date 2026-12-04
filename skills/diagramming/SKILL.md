@@ -23,6 +23,9 @@ drag, rename and restyle what you made. Write diagrams so a person can keep edit
 | `list_diagrams`, `diagram_history`, `restore_version`, `delete_diagram` | Find diagrams; see who changed what (`user`, `agent`, `external`) and bring back an earlier version. Deleting keeps history. |
 
 ## Workflow
+0. Pick the kind first: what question does the picture answer? `diagram_syntax` lists the kinds and when each fits
+   ("Choosing a kind"). Things and how they connect is a graph (the default, no kind line); for any other kind,
+   start the source with `kind <name>` and read `diagram_syntax` with `kind: "<name>"` once.
 1. Plan the diagram first: the audience, the 5–25 things that matter, the boundaries (groups), and the
    main flow direction. One idea per diagram; split big systems into an overview plus detail diagrams.
 2. `diagram_syntax` (first time), `search_icons` for any product logos you want.

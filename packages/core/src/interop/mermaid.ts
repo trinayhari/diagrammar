@@ -52,6 +52,8 @@ const LEGACY_FALLBACK: Partial<Record<Shape, [string, string]>> = {
 
 /** Export a diagram as Mermaid flowchart text. */
 export function exportMermaid(diagram: Diagram, opts: MermaidExportOptions = {}): string {
+  const own = MERMAID_KIND_EXPORTERS[diagram.kind];
+  if (own) return own(diagram, opts);
   const theme = opts.theme ?? diagram.theme;
   const ids = new Map<string, string>();
   const used = new Set<string>();
@@ -150,6 +152,21 @@ const OTHER_TYPES =
   /^(sequenceDiagram|classDiagram(-v2)?|stateDiagram(-v2)?|erDiagram|gantt|pie|journey|gitGraph|mindmap|timeline|quadrantChart|requirementDiagram|C4Context|C4Container|C4Component|C4Dynamic|C4Deployment|sankey(-beta)?|xychart(-beta)?|block(-beta)?|architecture(-beta)?|packet(-beta)?|kanban|radar(-beta)?|treemap(-beta)?|zenuml|info)\b/;
 
 const DIRS: Record<string, Direction> = { TB: 'down', TD: 'down', BT: 'up', RL: 'left', LR: 'right' };
+
+/**
+ * Importers for Mermaid diagram types other than flowcharts, by their header keyword (as written, e.g.
+ * "erDiagram"; "-v2"/"-beta" suffixes are dropped). Each gets the text with front matter and %% comments removed
+ * (header line included) and the front matter's title, and returns source for the matching Diagrammar kind.
+ */
+export type MermaidKindImporter = (text: string, ctx: { title?: string }) => ImportResult;
+const MERMAID_KIND_IMPORTERS: Record<string, MermaidKindImporter> = {};
+
+/**
+ * Exporters for kinds other than graph, by Diagrammar kind ("er" → an erDiagram). A kind without one is exported
+ * as a flowchart of its nodes and edges.
+ */
+export type MermaidKindExporter = (diagram: Diagram, opts: MermaidExportOptions) => string;
+const MERMAID_KIND_EXPORTERS: Record<string, MermaidKindExporter> = {};
 
 interface MNode {
   mid: string;
@@ -331,7 +348,12 @@ function importMermaidUnsafe(text: string): ImportResult {
   const header = /^\s*(flowchart|graph)(?:[ \t]+(TB|TD|BT|RL|LR|>|<|\^|v))?[ \t]*;?/i.exec(src);
   if (!header) {
     const other = OTHER_TYPES.exec(src.trim());
-    if (other) return { source: '', warnings: [`Mermaid "${other[1]}" diagrams aren't supported; only flowcharts ("flowchart" or "graph") can be imported.`] };
+    const own = other && MERMAID_KIND_IMPORTERS[other[1].replace(/-(v2|beta)$/, '')];
+    if (own) return own(src.trim(), { title });
+    if (other) {
+      const can = ['flowchart', ...Object.keys(MERMAID_KIND_IMPORTERS)].join(', ');
+      return { source: '', warnings: [`Mermaid "${other[1]}" diagrams aren't supported yet; Diagrammar imports: ${can}.`] };
+    }
     return { source: '', warnings: ['Not a Mermaid flowchart: the text should start with "flowchart LR" (or TD, RL, BT) or "graph".'] };
   }
   const dirToken = (header[2] ?? 'TB').toUpperCase();

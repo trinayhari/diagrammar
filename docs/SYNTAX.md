@@ -3,8 +3,17 @@
 Diagrammar is diagrams as code: a short text file (`.dg`) that renders to a laid-out diagram.
 One statement per line. Lines starting with `#` or `//` are comments; a comment can also end a line after a space (`db: Orders [shape: cylinder]  # primary`). Quote a label or value that would read as one (`a: "# of users"`); `Issue #42`, `C#` and URLs need no quotes.
 
+## Choosing a kind
+Pick what the diagram is before writing it. A graph (no kind line) is the default; for any other kind, put
+`kind <name>` on the first line and call diagram_syntax with `kind: "<name>"` for its statements.
+
+| kind | pick it for |
+|---|---|
+| graph | Architecture, infrastructure and cloud diagrams, data flows, pipelines, flowcharts and decision trees, dependency maps, org charts: things and how they connect. |
+
 ## Directives (top of file)
 ```
+kind graph             # what the diagram draws (see Choosing a kind); leave it out for a graph
 title "Checkout service"
 direction right        # right (default) | down | left | up
 theme default          # default | dark | mono | sketch (leave it out: the editor follows light/dark mode, exports are light)

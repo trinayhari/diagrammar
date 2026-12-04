@@ -122,6 +122,13 @@ export interface Point {
 }
 
 export interface Diagram {
+  /**
+   * What the file draws, from its `kind` line (`kind er`): "graph" (the default, node-and-edge diagrams) or another
+   * kind in DIAGRAM_KINDS (diagramKinds.ts).
+   */
+  kind: string;
+  /** True when a valid `kind` line set `kind`. */
+  kindSet?: boolean;
   title?: string;
   direction: Direction;
   /** The `theme` directive's theme, or "default" when there's none (or it names no theme). */

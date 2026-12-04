@@ -7,7 +7,7 @@ export type CompletionContext =
   | { kind: 'attrKey'; from: number; prefix: string; target: Target; used: string[] }
   | { kind: 'attrValue'; key: string; from: number; prefix: string; target: Target }
   | { kind: 'ref'; from: number; prefix: string }
-  | { kind: 'directiveValue'; directive: 'direction' | 'theme'; from: number; prefix: string }
+  | { kind: 'directiveValue'; directive: 'kind' | 'direction' | 'theme'; from: number; prefix: string }
   | { kind: 'lineStart'; from: number; prefix: string; indented: boolean }
   | { kind: 'layoutEntry'; from: number; prefix: string };
 
@@ -80,8 +80,8 @@ export function completionContext(before: string, inLayout = false): CompletionC
     return { kind: 'attrKey', from: segStart + k[1].length, prefix: k[2] ?? '', target, used };
   }
   if (open >= 0) return null; // after the attribute list
-  const dir = /^(direction|theme)\s+(\w*)$/.exec(trimmed);
-  if (dir) return { kind: 'directiveValue', directive: dir[1] as 'direction' | 'theme', from: before.length - dir[2].length, prefix: dir[2] };
+  const dir = /^(kind|direction|theme)\s+(\w*)$/.exec(trimmed);
+  if (dir) return { kind: 'directiveValue', directive: dir[1] as 'kind' | 'direction' | 'theme', from: before.length - dir[2].length, prefix: dir[2] };
   if (/^(title|spacing)\s/.test(trimmed)) return null;
   // Ids and arrows never contain ":", so a colon (outside quotes) means we're typing a label.
   if (/:/.test(head.replace(/"(?:[^"\\]|\\.)*"/g, ''))) return null;

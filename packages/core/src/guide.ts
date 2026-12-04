@@ -1,10 +1,23 @@
+import { DIAGRAM_KIND_INFO } from './diagramKinds.js';
+
+function kindTable(): string {
+  return ['| kind | pick it for |', '|---|---|', ...DIAGRAM_KIND_INFO.map((k) => `| ${k.name} | ${k.when} |`)].join('\n');
+}
+
 export const SYNTAX_GUIDE = `# Diagrammar diagram syntax
 
 Diagrammar is diagrams as code: a short text file (\`.dg\`) that renders to a laid-out diagram.
 One statement per line. Lines starting with \`#\` or \`//\` are comments; a comment can also end a line after a space (\`db: Orders [shape: cylinder]  # primary\`). Quote a label or value that would read as one (\`a: "# of users"\`); \`Issue #42\`, \`C#\` and URLs need no quotes.
 
+## Choosing a kind
+Pick what the diagram is before writing it. A graph (no kind line) is the default; for any other kind, put
+\`kind <name>\` on the first line and call diagram_syntax with \`kind: "<name>"\` for its statements.
+
+${kindTable()}
+
 ## Directives (top of file)
 \`\`\`
+kind graph             # what the diagram draws (see Choosing a kind); leave it out for a graph
 title "Checkout service"
 direction right        # right (default) | down | left | up
 theme default          # default | dark | mono | sketch (leave it out: the editor follows light/dark mode, exports are light)
@@ -377,3 +390,15 @@ app -> browser: 5. Set-Cookie
 `,
   },
 };
+
+/**
+ * The reference for each kind other than graph (whose reference is SYNTAX_GUIDE): its statements, layout notes and
+ * tips. Every kind in DIAGRAM_KIND_INFO except graph has one. `examples` name entries of EXAMPLES.
+ */
+export const KIND_GUIDES: Record<string, { guide: string; examples: string[] }> = {};
+
+/** The reference an agent reads for a kind: SYNTAX_GUIDE for graph, else the kind's own guide. */
+export function kindGuide(kind: string): string | undefined {
+  if (kind === 'graph') return SYNTAX_GUIDE;
+  return KIND_GUIDES[kind]?.guide;
+}

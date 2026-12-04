@@ -14,6 +14,7 @@ import {
 import { isColor, PALETTE_NAMES } from './colors.js';
 import { closest } from './suggest.js';
 import { GROUP_KINDS, isGroupKind } from './kinds.js';
+import { DIAGRAM_KINDS, isDiagramKind } from './diagramKinds.js';
 
 /** A short "Did you mean" hint for a likely typo, or the fallback (usually the list of valid values). */
 function suggestOr(word: string, candidates: Iterable<string>, fallback: string): string {
@@ -40,7 +41,7 @@ interface BaseStmt {
 
 export interface DirectiveStmt extends BaseStmt {
   kind: 'directive';
-  name: 'title' | 'direction' | 'theme' | 'spacing';
+  name: 'kind' | 'title' | 'direction' | 'theme' | 'spacing';
   value: string;
 }
 
@@ -252,7 +253,7 @@ function unescapeLabel(s: string) {
   return s.replace(/\\n/g, '\n');
 }
 
-const DIRECTIVES = ['title', 'direction', 'theme', 'spacing'] as const;
+const DIRECTIVES = ['kind', 'title', 'direction', 'theme', 'spacing'] as const;
 
 // ---------------------------------------------------------------------------
 // Statement parser
@@ -324,7 +325,7 @@ export function parseStatements(source: string): { statements: Statement[]; diag
       }
 
       // directives
-      const dm = /^(title|direction|theme|spacing)(\s+|$)/.exec(text);
+      const dm = /^(kind|title|direction|theme|spacing)(\s+|$)/.exec(text);
       if (dm && !/^\w+\s*(:|->|<-|--|\.\.|=>|==|&|\[)/.test(text)) {
         const name = dm[1] as DirectiveStmt['name'];
         c.pos = dm[0].length;
@@ -457,6 +458,8 @@ function directiveHint(name: string) {
       return 'Use one of: default, dark, mono, sketch.';
     case 'spacing':
       return 'A number such as 1 (default), 0.8 (tighter) or 1.5 (looser).';
+    case 'kind':
+      return `What the diagram draws: one of ${DIAGRAM_KINDS.join(', ')} (graph is the default).`;
     default:
       return 'Example: title "My system"';
   }
@@ -496,6 +499,7 @@ export function* walk(statements: Statement[]): Generator<Statement> {
 export function parse(source: string): ParseResult {
   const { statements, diagnostics, lines } = parseStatements(source);
   const diagram: Diagram = {
+    kind: 'graph',
     direction: 'right',
     theme: 'default',
     spacing: 1,
@@ -529,7 +533,14 @@ export function parse(source: string): ParseResult {
     if (s.kind === 'directive') {
       const v = s.value.trim();
       if (s.name === 'title') diagram.title = v;
-      else if (s.name === 'direction') {
+      else if (s.name === 'kind') {
+        const k = v.toLowerCase();
+        if (diagram.kindSet) err(s.line, 'The diagram already has a kind', 'Keep one kind line at the top of the file; split different kinds into separate diagrams.');
+        else if (isDiagramKind(k)) {
+          diagram.kind = k;
+          diagram.kindSet = true;
+        } else err(s.line, `Unknown diagram kind "${v}"`, suggestOr(k, DIAGRAM_KINDS, `Use one of: ${DIAGRAM_KINDS.join(', ')}; or leave the kind line out for a graph.`));
+      } else if (s.name === 'direction') {
         const d = DIRECTION_ALIASES[v.toLowerCase()];
         if (d) diagram.direction = d;
         else err(s.line, `Unknown direction "${v}"`, suggestOr(v, Object.keys(DIRECTION_ALIASES), 'Use one of: right, down, left, up.'));
