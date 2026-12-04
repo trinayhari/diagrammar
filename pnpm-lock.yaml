@@ -116,12 +116,6 @@ importers:
 
   packages/cli:
     dependencies:
-      '@diagrammar/core':
-        specifier: workspace:*
-        version: link:../core
-      '@diagrammar/icons':
-        specifier: workspace:*
-        version: link:../icons
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@4.13.23)
@@ -149,13 +143,31 @@ importers:
       chokidar:
         specifier: ^4.0.3
         version: 4.0.3
+      elkjs:
+        specifier: ^0.12.2
+        version: 0.12.2
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
       hono:
         specifier: ^4.13.23
         version: 4.13.23
+      svgo:
+        specifier: 4.1.0
+        version: 4.1.0
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
       zod:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@diagrammar/core':
+        specifier: workspace:*
+        version: link:../core
+      '@diagrammar/icons':
+        specifier: workspace:*
+        version: link:../icons
       '@diagrammar/web':
         specifier: workspace:*
         version: link:../../apps/web
@@ -209,10 +221,10 @@ importers:
         specifier: ^26.6.11
         version: 26.6.11
       fflate:
-        specifier: ^0.8.3
+        specifier: 0.8.3
         version: 0.8.3
       svgo:
-        specifier: ^4.1.0
+        specifier: 4.1.0
         version: 4.1.0
       tsx:
         specifier: ^4.23.15

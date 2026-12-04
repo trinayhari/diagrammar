@@ -13,6 +13,7 @@ export type { GroupKind, KindStyle } from './kinds.js';
 export { nodeColors, groupStyle, groupHeader, edgeColor, iconStyle } from './style.js';
 export type { GroupStyle, IconStyle } from './style.js';
 export { textWidth, wrapText } from './measure.js';
+export { placeholderIcon, placeholderName, placeholderNotice } from './placeholder.js';
 export { render, describe, formatDiagnostics } from './api.js';
 export type { RenderResult } from './api.js';
 export { SYNTAX_GUIDE, EXAMPLES } from './guide.js';

@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { OFFICIAL_ICON_SETS, OFFICIAL_PREFIXES } from '../index.js';
+import { AWS, GCP } from '../src/sources.ts';
 
 interface Set {
   prefix: string;
@@ -18,7 +20,15 @@ describe('official icon sets', () => {
       expect(s.licenseUrl).toMatch(/^https:\/\//);
       expect(s.version).toBeTruthy();
       expect(readFileSync(new URL(`../${s.file}`, import.meta.url)).length).toBe(s.bytes);
+      // What a conversion of the pinned downloads (the build, or the CLI's first-run download) reproduces.
+      expect(createHash('sha256').update(readFileSync(new URL(`../${s.file}`, import.meta.url))).digest('hex')).toBe(s.sha256);
     }
+  });
+
+  it('says which sets may be redistributed: AWS and Google Cloud may not (downloaded on first use)', () => {
+    expect(Object.fromEntries(OFFICIAL_ICON_SETS.map((s) => [s.prefix, s.redistributable]))).toEqual({ aws: false, azure: true, gcp: false, k8s: true });
+    expect(OFFICIAL_ICON_SETS.find((s) => s.prefix === 'aws')!.downloadBytes).toBe(AWS.zip.bytes);
+    expect(OFFICIAL_ICON_SETS.find((s) => s.prefix === 'gcp')!.downloadBytes).toBe(GCP.core.bytes + GCP.categories.bytes);
   });
 
   for (const manifest of OFFICIAL_ICON_SETS) {

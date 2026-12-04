@@ -25,6 +25,15 @@ export interface OfficialIconSet {
   aliases: number;
   /** Size of the set's JSON file. */
   bytes: number;
+  /** SHA-256 of the set's JSON file, which a conversion of the pinned downloads reproduces byte for byte. */
+  sha256: string;
+  /**
+   * Whether the vendor's terms let Diagrammar ship the icons in its npm package (Azure, Kubernetes). AWS's and Google's
+   * don't, so the published CLI downloads those from the vendor on first use (see NOTICE).
+   */
+  redistributable: boolean;
+  /** Size of the vendor's downloads the set is built from (zips; not given for Kubernetes' single files). */
+  downloadBytes?: number;
   /** Paths inside this package: `sets/aws.json`, `sets/aws.meta.json`. */
   file: string;
   meta: string;

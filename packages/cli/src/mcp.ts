@@ -48,6 +48,11 @@ export interface McpOptions {
   allowWrite?: string[];
   /** Where to record which agent called which tool (the editor's agent presence). */
   activity?: AgentActivity;
+  /**
+   * How long a tool that renders waits for AWS or Google Cloud icons that are downloading (first use) before it
+   * answers with placeholders and a notice (default 20 s; the download carries on, and later renders have them).
+   */
+  iconWaitMs?: number;
   /** The transport this server is connected to, for `activity` (default "stdio"). */
   transport?: 'stdio' | 'http';
 }
@@ -430,6 +435,9 @@ function safe<A>(fn: (args: A) => Promise<CallToolResult>): (args: A) => Promise
 
 export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): McpServer {
   const icons = opts.icons ?? defaultIcons();
+  const iconWait = opts.iconWaitMs ?? 20_000;
+  /** Placeholder notices, one line each ("AWS icons are downloading (first run, ~14 MB)…"). */
+  const noticeLines = (notices: string[]) => (notices.length ? `\nIcons: ${notices.join('\n')}` : '');
   const cwd = opts.cwd ?? process.cwd();
   const readRoots = defaultReadRoots(cwd, store.dir, opts.allowRead);
   const writeRoots = defaultReadRoots(cwd, store.dir, [...(opts.allowRead ?? []), ...(opts.allowWrite ?? [])]);
@@ -463,7 +471,7 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
 
   /** Render and build the standard "here's your diagram" answer: summary, diagnostics, link and image. */
   async function diagramReport(headline: string, name: string, source: string, version: string, extra: string[] = []): Promise<ToolContent> {
-    const result = await renderDiagram(source, { icons });
+    const result = await renderDiagram(source, { icons, iconWait });
     const png = svgToPng(result.svg, { scale: 2, maxSize: IMAGE_MAX });
     const { width, height } = svgSize(result.svg);
     const link = editorLink(name);
@@ -474,6 +482,7 @@ export function createMcpServer(store: DiagramStore, opts: McpOptions = {}): Mcp
       link ? `Editor: ${link}` : '',
       ...extra,
       `\nDiagnostics: ${formatDiagnosticsWithSource(result.diagnostics, source)}`,
+      noticeLines(result.notices),
       overlapNote(result.diagram, result.layout),
       `\nStructure:\n${summary(result.diagram)}`,
       `\nThe rendered diagram (${Math.round(width)}×${Math.round(height)} px${shrink < 1 ? `, shown at ${Math.round(shrink * 100)}% so small text may be hard to read` : ''}) is attached. Check that labels are readable, edges go where you meant and the flow reads in one direction; fix problems with edit_diagram (baseVersion "${version}").` +
@@ -707,7 +716,7 @@ Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "pa
     },
     safe(async ({ name }) => {
       const file = await store.read(name);
-      const result = await renderDiagram(file.source, { icons });
+      const result = await renderDiagram(file.source, { icons, iconWait: false });
       const link = editorLink(file.name);
       const text = [
         `Diagram "${file.name}" — version ${file.version}, updated ${relativeTime(file.updatedAt)}${file.lastAuthor ? ` by ${AUTHOR_LABEL[file.lastAuthor]}` : ''}. ${stats(result.diagram)}.`,
@@ -852,9 +861,9 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
         source = file.source;
         label = `"${file.name}" (version ${file.version})`;
       }
-      const result = await renderDiagram(source, { icons, theme });
+      const result = await renderDiagram(source, { icons, theme, iconWait });
       const { width, height } = svgSize(result.svg);
-      const text = `Rendered ${label}: ${stats(result.diagram)}, ${Math.round(width)}×${Math.round(height)} px.\nDiagnostics: ${formatDiagnosticsWithSource(result.diagnostics, source)}${overlapNote(result.diagram, result.layout)}`;
+      const text = `Rendered ${label}: ${stats(result.diagram)}, ${Math.round(width)}×${Math.round(height)} px.\nDiagnostics: ${formatDiagnosticsWithSource(result.diagnostics, source)}${noticeLines(result.notices)}${overlapNote(result.diagram, result.layout)}`;
       if (format === 'svg') return { content: [{ type: 'text', text }, { type: 'text', text: result.svg }] };
       const png = svgToPng(result.svg, { scale: 2, maxSize: IMAGE_MAX });
       return { content: [{ type: 'text', text }, { type: 'image', data: png.toString('base64'), mimeType: 'image/png' }] };
@@ -882,7 +891,8 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
       if ('error' in resolved) return fail(resolved.error);
       const { target, replaced } = resolved;
       format = resolved.format;
-      const out = await exportSource(file.source, format, { icons, theme, scale });
+      // A file is kept: wait for first-use icon downloads rather than writing placeholders into it.
+      const out = await exportSource(file.source, format, { icons, theme, scale, iconWait: Math.max(iconWait, 120_000) });
       await mkdir(dirname(target), { recursive: true });
       await writeFile(target, out.data);
       const size = typeof out.data === 'string' ? Buffer.byteLength(out.data) : out.data.length;
@@ -892,7 +902,7 @@ Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cach
         content: [
           {
             type: 'text',
-            text: `Wrote ${format.toUpperCase()} of "${file.name}" to ${rel && !rel.startsWith('..') ? rel : target} (${(size / 1024).toFixed(1)} KB${replaced ? ', replacing the file that was there' : ''}).\nAbsolute path: ${target}${warn}`,
+            text: `Wrote ${format.toUpperCase()} of "${file.name}" to ${rel && !rel.startsWith('..') ? rel : target} (${(size / 1024).toFixed(1)} KB${replaced ? ', replacing the file that was there' : ''}).\nAbsolute path: ${target}${warn}${out.result.notices.length ? `${noticeLines(out.result.notices)}\nExport again once they're here for the real icons.` : ''}`,
           },
         ],
       };

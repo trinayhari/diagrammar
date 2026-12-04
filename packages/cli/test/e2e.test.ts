@@ -1,40 +1,18 @@
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { cli, ensureBuilt, pkg } from './build.js';
 import { tempDir, until } from './helpers.js';
 
-const pkg = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const cli = join(pkg, 'dist', 'cli.js');
 const run = promisify(execFile);
-
-function newestMtime(dir: string): number {
-  let t = 0;
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, e.name);
-    t = Math.max(t, e.isDirectory() ? newestMtime(p) : statSync(p).mtimeMs);
-  }
-  return t;
-}
-
-/** The test runs the real built CLI; build it (and core) when missing or older than the sources. */
-function ensureBuilt() {
-  const core = resolve(pkg, '..', 'core');
-  if (!existsSync(join(core, 'dist', 'index.js')) || statSync(join(core, 'dist', 'index.js')).mtimeMs < newestMtime(join(core, 'src'))) {
-    execFileSync('pnpm', ['run', 'build'], { cwd: core, stdio: 'ignore' });
-  }
-  if (!existsSync(cli) || statSync(cli).mtimeMs < newestMtime(join(pkg, 'src'))) {
-    execFileSync('pnpm', ['run', 'build'], { cwd: pkg, stdio: 'ignore' });
-  }
-}
 
 function freePort(): Promise<number> {
   return new Promise((res, rej) => {
@@ -68,7 +46,7 @@ let port: number;
 const clients: Client[] = [];
 
 beforeAll(async () => {
-  ensureBuilt();
+  await ensureBuilt();
   ({ dir, cleanup } = await tempDir('diagrammar-e2e-'));
   port = await freePort();
 }, 180_000);

@@ -1,6 +1,7 @@
 {
   "name": "@diagrammar/core",
   "version": "0.1.0",
+  "private": true,
   "description": "Diagrammar diagram language: parser, edit operations, layout, SVG renderer and import/export",
   "license": "MIT",
   "author": "Trinayaan Hariharan",

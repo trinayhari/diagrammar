@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "noEmit": true, "types": ["node"], "allowImportingTsExtensions": true },
-  "include": ["scripts", "test", "index.d.ts"]
+  "include": ["scripts", "src", "test", "index.d.ts"]
 }

@@ -12,6 +12,14 @@ The vendors' own, current architecture icons for Diagrammar, as [Iconify JSON](h
 About 2.75 MB in all (about 0.8 MB gzipped). The server reads a set's file the first time one of its icons is asked for;
 the editor fetches a set's JSON only when a diagram uses that prefix.
 
+This package isn't published. The `diagrammar` npm package ships Azure's and the Kubernetes sets (Microsoft allows
+distributing its icons for diagrams; Kubernetes' are Apache-2.0) but not AWS's or Google's, whose terms grant no
+redistribution right: it bundles this package's converter (`src/convert.ts`) and, the first time a diagram uses an
+`aws:` or `gcp:` icon, downloads the pinned zips from the vendors, checks their SHA-256, converts them (the same
+JSON as `sets/`, byte for byte; the manifest's `sha256` says so) and caches the result. Each manifest entry says
+which (`redistributable`) and how big the download is (`downloadBytes`). A source checkout reads `sets/` directly,
+so nothing is downloaded there.
+
 Checked when built (2026-12-02): the AWS page links the 07312026 package as its latest (the `aws-icons` npm package,
 v3.3.0 of March 2026, predates it, so the official package is used directly); the Azure page links V25; Google's two
 zips are the downloads on the icon page; the Kubernetes icons are the folder's latest commit. AWS publishes packages
@@ -72,8 +80,8 @@ pnpm --filter @diagrammar/icons check-sources                # is a newer releas
 pnpm --filter @diagrammar/icons build:icons --update-hashes  # accept a changed download at a pinned URL
 ```
 
-`scripts/sources.mts` pins every download (URL and SHA-256, or a git commit), so a build reproduces the committed
-JSON byte for byte; builds of the rest of the repo never need the network. The script unzips the vendor packages,
+`src/sources.ts` pins every download (URL and SHA-256, or a git commit), so a build reproduces the committed
+JSON byte for byte; builds of the rest of the repo never need the network. The conversion lives in `src/convert.ts` (shared with the CLI's first-run download); it unzips the vendor packages,
 picks the files (AWS: the 48 px service icons, 48 px resource icons, 32 px group icons with their `_Dark` variants,
 48 px category icons; Azure: every service icon; Google: the core and category icons; Kubernetes: the resource and
 infrastructure icons, unlabeled and labeled, and the labeled control-plane components), and runs each SVG through SVGO: metadata, titles and comments are dropped, `<style>` rules are inlined as
@@ -87,14 +95,13 @@ aliases and Google's product → category table live in `scripts/build.mts`.
 See [NOTICE](NOTICE) and [LICENSES/](LICENSES). In short:
 
 - **AWS** allows customers and partners to use the icons to create architecture diagrams (and in whitepapers,
-  presentations, data sheets and posters). The package has no license file and AWS publishes no separate
-  redistribution license; AWS's page points to third-party diagramming tools that ship the icons, and Diagrammar
-  ships them the same way, only for drawing diagrams.
+  presentations, data sheets and posters). The package has no license file and AWS publishes no redistribution
+  license, so the `diagrammar` npm package doesn't include them: it downloads them from AWS on first use.
 - **Microsoft** permits use in architectural diagrams, training materials and documentation, and allows copying,
   distributing and displaying the icons only for that use. Don't crop, flip, rotate or distort them, and name the
   service near its icon.
 - **Google** publishes the icons for building architecture diagrams; there is no separate license text, and
-  Google's brand rules apply.
+  Google's brand rules apply. Like AWS's, they're downloaded from Google on first use, not shipped on npm.
 - **Kubernetes** icons are Apache-2.0.
 
 The icons are trademarks of their owners. They are for drawing those vendors' services, not for representing your

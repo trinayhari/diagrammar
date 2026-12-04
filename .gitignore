@@ -7,3 +7,4 @@ coverage
 .diagrammar
 test-results
 playwright-report
+.package.json.monorepo

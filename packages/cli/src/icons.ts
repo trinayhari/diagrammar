@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import type { IconData, IconResolver } from '@diagrammar/core';
+import { placeholderIcon, placeholderName, type IconData, type IconResolver } from '@diagrammar/core';
 import { OFFICIAL_ICON_SETS, type OfficialIconMeta, type OfficialIconSetMeta } from '@diagrammar/icons';
+import { defaultOfficialStore, type OfficialIconStore, type OfficialSetState } from './official-icons.js';
 
 interface IconifyIcon {
   body: string;
@@ -19,6 +20,8 @@ interface IconifyAlias extends Omit<IconifyIcon, 'body'> {
 }
 interface IconifyJSON {
   prefix: string;
+  /** An official set that isn't on this machine yet: its names only (bodies empty), drawn as placeholders. */
+  stub?: boolean;
   info?: { name?: string; total?: number; version?: string; license?: { title?: string; spdx?: string } };
   icons: Record<string, IconifyIcon>;
   aliases?: Record<string, IconifyAlias>;
@@ -30,7 +33,7 @@ interface IconifyJSON {
 
 export interface IconSetSpec {
   prefix: string;
-  /** Package that holds the set in Iconify JSON format. */
+  /** Package that holds the set in Iconify JSON format (official sets: found by the OfficialIconStore instead). */
   pkg: string;
   /** The set's file inside `pkg` (default `icons.json`). */
   file?: string;
@@ -44,7 +47,7 @@ export interface IconSetSpec {
   description: string;
   /** Ranking bonus in search: sets listed first win ties. */
   bonus: number;
-  /** One of the vendors' own architecture icon sets (@diagrammar/icons). */
+  /** One of the vendors' own architecture icon sets (@diagrammar/icons), read through the OfficialIconStore. */
   official?: boolean;
   version?: string;
   license?: string;
@@ -99,6 +102,11 @@ export interface IconSetInfo {
   /** The vendor release an official set was built from. */
   version?: string;
   official?: boolean;
+  /**
+   * Official sets: `ready` when on this machine; AWS and Google Cloud are downloaded from the vendor on first use, so
+   * until then `missing` (or `downloading`, `failed`), and their icons draw as placeholders.
+   */
+  status?: OfficialSetState;
 }
 
 const VENDORS = ['aws', 'amazon', 'google-cloud', 'google', 'gcp', 'azure', 'microsoft-azure', 'microsoft', 'apache', 'hashicorp'];
@@ -179,6 +187,11 @@ interface IndexEntry {
   bonus: number;
 }
 
+export interface IconRegistryOptions {
+  /** Where the official sets come from (default: the process-wide store, paths from the environment). */
+  official?: OfficialIconStore;
+}
+
 export class IconRegistry {
   private specs: IconSetSpec[];
   private sets = new Map<string, IconifyJSON>();
@@ -186,9 +199,42 @@ export class IconRegistry {
   private resolved = new Map<string, IconData | null>();
   private index?: IndexEntry[];
   private require = createRequire(import.meta.url);
+  readonly official: OfficialIconStore;
 
-  constructor(sets: IconSetSpec[] = DEFAULT_ICON_SETS) {
+  constructor(sets: IconSetSpec[] = DEFAULT_ICON_SETS, opts: IconRegistryOptions = {}) {
     this.specs = sets;
+    this.official = opts.official ?? defaultOfficialStore();
+    // A set that arrives (or fails) changes what its names resolve to: placeholders become icons, notices change.
+    this.official.onChange((prefix) => this.forget(prefix));
+  }
+
+  /** Drop what's cached about a set (it was just downloaded, or its download failed). */
+  private forget(prefix: string) {
+    const set = this.sets.get(prefix);
+    if (set?.stub) this.sets.delete(prefix);
+    this.resolved.clear();
+    this.index = undefined;
+    this.generic = undefined;
+  }
+
+  /** Official sets that aren't on this machine and are downloaded on first use (AWS, Google Cloud), by prefix. */
+  pendingSets(): string[] {
+    return this.specs.filter((s) => s.official && this.official.downloadable(s.prefix) && !this.official.locate(s.prefix)).map((s) => s.prefix);
+  }
+
+  /**
+   * Wait up to `ms` for official sets to be here, downloading them (`Infinity`: until done). True when all are; their
+   * icons then resolve to the real ones.
+   */
+  async ensureSets(prefixes: string[], ms = Infinity): Promise<boolean> {
+    const ok = await this.official.waitFor(prefixes, ms);
+    for (const p of prefixes) if (this.sets.get(p)?.stub && this.official.locate(p)) this.forget(p);
+    return ok;
+  }
+
+  /** One line about a set that isn't here yet (downloading, or how to install it). */
+  notice(prefix: string): string {
+    return this.official.notice(prefix);
   }
 
   get prefixes(): string[] {
@@ -206,25 +252,50 @@ export class IconRegistry {
     return this.load(spec.prefix)?.info ?? {};
   }
 
-  /** Reads a set the first time one of its icons is asked for (each set is its own file). */
+  /**
+   * Reads a set the first time one of its icons is asked for (each set is its own file). An official set that isn't
+   * on this machine yet (AWS and Google Cloud before their first download) loads as a stub of its names.
+   */
   private load(prefix: string): IconifyJSON | undefined {
     const cached = this.sets.get(prefix);
-    if (cached) return cached;
+    if (cached && !(cached.stub && this.official.locate(prefix))) return cached;
     const spec = this.specs.find((s) => s.prefix === prefix);
     if (!spec) return undefined;
-    const data = JSON.parse(readFileSync(this.require.resolve(`${spec.pkg}/${spec.file ?? 'icons.json'}`), 'utf8')) as IconifyJSON;
+    let data: IconifyJSON | undefined;
+    if (spec.official) {
+      // A damaged download is deleted by readSet (undefined): its names draw as placeholders and it's downloaded again.
+      data = (this.official.readSet(prefix)?.data as IconifyJSON | undefined) ?? this.stubOf(prefix);
+      if (!data) return undefined;
+    } else data = JSON.parse(readFileSync(this.require.resolve(`${spec.pkg}/${spec.file ?? 'icons.json'}`), 'utf8')) as IconifyJSON;
+    if (cached?.stub && !data.stub) this.forget(prefix);
     this.sets.set(prefix, data);
     return data;
+  }
+
+  /** The names of an official set that isn't here, as a set whose icons are all placeholders. */
+  private stubOf(prefix: string): IconifyJSON | undefined {
+    const names = this.official.readNames(prefix);
+    const m = this.official.manifest(prefix);
+    if (!names || !m) return undefined;
+    return {
+      prefix,
+      stub: true,
+      info: { name: m.name, total: names.icons.length, version: m.version, license: { title: m.license } },
+      icons: Object.fromEntries(names.icons.map((n) => [n, { body: '', width: 48, height: 48 }])),
+      aliases: Object.fromEntries(Object.entries(names.aliases).map(([a, parent]) => [a, { parent }])),
+    };
   }
 
   private metaOf(spec: IconSetSpec): OfficialIconSetMeta | null {
     if (!spec.metaFile) return null;
     if (!this.metas.has(spec.prefix)) {
-      try {
-        this.metas.set(spec.prefix, JSON.parse(readFileSync(this.require.resolve(`${spec.pkg}/${spec.metaFile}`), 'utf8')));
-      } catch {
-        this.metas.set(spec.prefix, null);
-      }
+      if (spec.official) this.metas.set(spec.prefix, this.official.readMeta(spec.prefix));
+      else
+        try {
+          this.metas.set(spec.prefix, JSON.parse(readFileSync(this.require.resolve(`${spec.pkg}/${spec.metaFile}`), 'utf8')));
+        } catch {
+          this.metas.set(spec.prefix, null);
+        }
     }
     return this.metas.get(spec.prefix) ?? null;
   }
@@ -235,9 +306,9 @@ export class IconRegistry {
     if (i <= 0) return undefined;
     const spec = this.specs.find((s) => s.prefix === fullName.slice(0, i));
     const meta = spec && this.metaOf(spec);
-    if (!meta) return undefined;
+    const set = spec && this.load(spec.prefix);
+    if (!meta || !set) return undefined;
     let name = fullName.slice(i + 1);
-    const set = this.load(spec.prefix)!;
     for (let d = 0; d < 6 && !meta.icons[name] && set.aliases?.[name]; d++) name = set.aliases[name].parent;
     return meta.icons[name];
   }
@@ -248,11 +319,11 @@ export class IconRegistry {
       return {
         prefix: s.prefix,
         name: s.name ?? info.name ?? s.prefix,
-        total: info.total ?? Object.keys(this.load(s.prefix)!.icons).length,
+        total: info.total ?? Object.keys(this.load(s.prefix)?.icons ?? {}).length,
         license: s.license ?? info.license?.spdx ?? info.license?.title ?? 'unknown',
         description: s.description,
         ...(s.version || info.version ? { version: s.version ?? info.version } : {}),
-        ...(s.official ? { official: true } : {}),
+        ...(s.official ? { official: true, status: this.official.state(s.prefix) } : {}),
       };
     });
   }
@@ -275,12 +346,20 @@ export class IconRegistry {
     return (name) => this.resolve(name);
   }
 
+  /** The official set a placeholder stands in for (`aws` for aws:lambda's placeholder), else undefined. */
+  placeholderSet(icon: IconData | undefined | null): string | undefined {
+    const name = placeholderName(icon);
+    return name ? name.slice(0, name.indexOf(':')) : undefined;
+  }
+
   /**
    * The older `logos:aws-*` logos draw as the official AWS icons (logos:aws-lambda → aws:lambda), so existing
    * diagrams get the current look; names AWS's set doesn't have stay Iconify's.
    */
   private legacy(prefix: string, name: string): IconData | undefined {
     if (prefix !== 'logos' || !name.startsWith('aws-') || !this.prefixes.includes('aws')) return undefined;
+    // Until AWS's icons are downloaded, the logos set's own (older) AWS logos draw instead of placeholders.
+    if (this.load('aws')?.stub) return undefined;
     return this.resolveIn('aws', name.slice(4));
   }
 
@@ -294,6 +373,7 @@ export class IconRegistry {
     let cur = name;
     for (let depth = 0; depth < 6; depth++) {
       const icon = set.icons[cur];
+      if (icon && set.stub) return placeholderIcon(`${prefix}:${name}`, this.official.notice(prefix));
       if (icon) {
         rotate += icon.rotate ?? 0;
         hFlip = hFlip !== !!icon.hFlip;
@@ -337,13 +417,15 @@ export class IconRegistry {
     const brands = new Set<string>();
     for (const spec of this.specs) {
       if (!['logos', 'simple-icons', 'devicon'].includes(spec.prefix)) continue;
-      const set = this.load(spec.prefix)!;
+      const set = this.load(spec.prefix);
+      if (!set) continue;
       for (const n of [...Object.keys(set.icons), ...Object.keys(set.aliases ?? {})]) brands.add(n.replace(/-icon$/, ''));
     }
     const generics = this.genericWords();
     const out: IndexEntry[] = [];
     for (const spec of this.specs) {
-      const set = this.load(spec.prefix)!;
+      const set = this.load(spec.prefix);
+      if (!set) continue;
       const meta = this.metaOf(spec);
       const entry = (name: string, show: string, m?: OfficialIconMeta): IndexEntry => {
         let bonus = spec.bonus;
@@ -371,7 +453,7 @@ export class IconRegistry {
         };
       };
       // logos:aws-* draw as the official AWS icons (see legacy()): search shows those, not the same icon twice.
-      const redirected = (name: string) => spec.prefix === 'logos' && !!this.legacy('logos', name);
+      const redirected = (name: string) => spec.prefix === 'logos' && name.startsWith('aws-') && !!this.resolveIn('aws', name.slice(4));
       for (const [name, icon] of Object.entries(set.icons)) if (!icon.hidden && !redirected(name)) out.push(entry(name, name, meta?.icons[name]));
       for (const [name, alias] of Object.entries(set.aliases ?? {})) {
         if (alias.hidden || set.icons[alias.parent]?.hidden || redirected(name)) continue;

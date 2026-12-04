@@ -42,34 +42,44 @@ Rendered with `diagrammar render` (sources in [docs/images](docs/images)).
 
 Needs Node.js 20 or newer. Nothing else at run time: no Python, no Graphviz, no native build.
 
-Diagrammar isn't on npm yet, so for now run it from a clone. Building it needs [pnpm](https://pnpm.io)
-(`corepack enable` turns on the version the repo asks for, or `npm install -g pnpm`):
+```bash
+npx diagrammar serve --open          # editor on http://127.0.0.1:5178, diagrams in ./diagrams (created if missing)
+```
+
+Or install it (`npm install -g diagrammar`) to get a `diagrammar` command. Other commands:
+
+```bash
+npx diagrammar init                                  # ./diagrams/example.dg, plus MCP configs for your agents
+npx diagrammar render diagrams/example.dg -o example.svg    # .png .svg .drawio .mmd .excalidraw; --theme dark
+npx diagrammar check diagrams                        # file:line:col diagnostics, exit 1 on errors (handy in CI)
+npx diagrammar import terraform ./infra -o diagrams/infra.dg
+npx diagrammar --help
+```
+
+**AWS and Google Cloud icons are downloaded on first use.** Their terms allow using the icons in diagrams but not
+redistributing them, so they aren't in the npm package: the first diagram that uses an `aws:` or `gcp:` icon
+downloads the vendor's own release (about 13 MB from AWS, 1 MB from Google; checked against a pinned SHA-256) and
+caches it in `~/.cache/diagrammar/icons`. Until then, and offline, those icons draw as placeholder tiles with their
+names. `npx diagrammar icons install` downloads them ahead of time, and `icons status` shows where each set comes
+from; `DIAGRAMMAR_ICONS_DIR` points at a folder with the vendors' zips for machines without internet. Azure and
+Kubernetes icons ship with the package.
+
+The editor also works without the server: served as static files (the build of `apps/web`), it keeps diagrams in
+the browser (AWS and Google Cloud icons then draw as placeholders, since only the server has them).
+
+### From source
+
+Building needs [pnpm](https://pnpm.io) (`corepack enable` turns on the version the repo asks for, or
+`npm install -g pnpm`):
 
 ```bash
 git clone https://github.com/trinayhari/diagrammar && cd diagrammar
 pnpm install && pnpm -r build
-node packages/cli/dist/cli.js serve --dir ./diagrams --open   # editor on http://127.0.0.1:5178 (folder created if missing)
+node packages/cli/dist/cli.js serve --dir ./diagrams --open
+cd packages/cli && npm link && cd ../..     # optional: a `diagrammar` command that runs this checkout
 ```
 
-To get a `diagrammar` command on your PATH, link the built CLI once:
-
-```bash
-cd packages/cli && npm link && cd ../..
-```
-
-Once it's published, `npx diagrammar serve --open` will do the same with nothing to clone. Other commands
-(`diagrammar`, `npx diagrammar` once published, or `node packages/cli/dist/cli.js` from the clone):
-
-```bash
-diagrammar init                                     # ./diagrams/example.dg, plus MCP configs for your agents
-diagrammar render diagrams/example.dg -o example.svg       # .png .svg .drawio .mmd .excalidraw; --theme dark
-diagrammar check diagrams                           # file:line:col diagnostics, exit 1 on errors (handy in CI)
-diagrammar import terraform ./infra -o diagrams/infra.dg
-diagrammar --help
-```
-
-The editor also works without the server: served as static files (the build of `apps/web`), it keeps diagrams in
-the browser.
+A checkout uses the icon sets built into `packages/icons/sets`, so nothing is downloaded.
 
 ## Use with your agent
 
@@ -77,11 +87,10 @@ the browser.
 includes a link (`http://127.0.0.1:5178/d/<name>`) where you watch the agent's changes arrive and make your own.
 Run it in your project, or pass `--dir`.
 
-The configs below use `npx -y diagrammar`, which works once Diagrammar is on npm. Until then, start your clone
-instead: `diagrammar mcp` after `npm link`, or `node /absolute/path/to/diagrammar/packages/cli/dist/cli.js mcp`
-(desktop apps such as Claude Desktop may not see your shell's PATH, so prefer the full path there). Easiest:
-run `diagrammar init` (or `node …/cli.js init`) in your project; it prints every config below with the command
-that starts the copy you ran.
+The configs below use `npx -y diagrammar`. From a clone, start it with
+`node /absolute/path/to/diagrammar/packages/cli/dist/cli.js mcp` instead (desktop apps such as Claude Desktop may
+not see your shell's PATH, so prefer the full path there). Easiest: run `npx diagrammar init` (or `node …/cli.js
+init`) in your project; it prints every config below with the command that starts the copy you ran.
 
 **Claude Code**
 
@@ -175,15 +184,16 @@ Shapes: `rounded`, `rect`, `circle`, `diamond`, `cylinder`, `person`, `cloud`, `
 editor follows light/dark mode and exports are light). The full reference, the same one agents read, is
 [docs/SYNTAX.md](docs/SYNTAX.md).
 
-Icons: the vendors' own, current architecture icons, bundled so they work offline —
+Icons: the vendors' own, current architecture icons —
 [AWS Architecture Icons](https://aws.amazon.com/architecture/icons/) (July 2026 package: `aws:lambda`,
 `aws:s3`, resources such as `aws:s3-bucket`, and group icons such as `aws:group-vpc` for boundaries),
 [Azure architecture icons](https://learn.microsoft.com/azure/architecture/icons/) (V25: `azure:functions`,
 `azure:cosmos-db`), [Google Cloud icons](https://cloud.google.com/icons) (2025 system: `gcp:cloud-run`,
 `gcp:bigquery`) and the [Kubernetes icons](https://github.com/kubernetes/community/tree/master/icons)
 (`k8s:pod`, `k8s:deploy`) — plus Iconify's `logos`, `devicon`, `simple-icons`, `lucide` and `mdi` for everything
-else. `logos:aws-*` names from older diagrams draw the current AWS icons. Versions and terms:
-[packages/icons](packages/icons/README.md).
+else. `logos:aws-*` names from older diagrams draw the current AWS icons. Azure and Kubernetes icons ship with the
+package; AWS and Google Cloud icons are downloaded from the vendors on first use (see [Quick start](#quick-start)).
+Versions and terms: [packages/icons](packages/icons/README.md).
 
 ## Import and export
 
@@ -233,7 +243,8 @@ or start from your existing Terraform, Kubernetes or other diagrams.
 
 ```
 packages/core   @diagrammar/core   the language: parser, diagnostics, structured edits, ELK layout, SVG renderer, import/export
-packages/cli    diagrammar         workspace store + history, HTTP API + SSE, MCP server (stdio and HTTP), icons, PNG, CLI
+packages/cli    diagrammar         workspace store + history, HTTP API + SSE, MCP server (stdio and HTTP), icons, PNG, CLI (the npm package)
+packages/icons  @diagrammar/icons  the official AWS, Azure, Google Cloud and Kubernetes icon sets, and the converter that builds them
 apps/web        @diagrammar/web    the editor: Vite + React + CodeMirror 6, served by `diagrammar serve`
 apps/site       @diagrammar/site   the landing page (static, Vite), deployed to GitHub Pages by hand
 brand/                             the logo, app icons, imagery and the brand spec
@@ -259,6 +270,10 @@ pnpm --filter @diagrammar/web e2e      # Playwright: real server + Chrome + an M
 pnpm --filter @diagrammar/core gen-docs  # regenerate docs/SYNTAX.md after changing the guide
 ```
 
+Only `diagrammar` (packages/cli) is published to npm: it bundles core and the icon converter, so nothing under
+`@diagrammar/` is published. Releases go out from the Release workflow (a `v*` tag or a manual run); see
+[packages/cli/README.md](packages/cli/README.md#publishing).
+
 See [AGENTS.md](AGENTS.md) for conventions (isomorphic core, errors with hints, focused commits).
 
 Coming from the project's working name, FlowDraft? `.fd` files, `.flowdraft/` history and `FLOWDRAFT_*`
@@ -273,7 +288,8 @@ theme. The landing page is [apps/site](apps/site).
 ## License
 
 [MIT](LICENSE) © Trinayaan Hariharan. The bundled Geist fonts are under the SIL Open Font License 1.1
-([packages/cli/fonts/OFL.txt](packages/cli/fonts/OFL.txt)). The AWS, Azure and Google Cloud icons are their
-vendors', redistributed for drawing architecture diagrams under the vendors' terms, and the Kubernetes icons are
-Apache-2.0 (see [packages/icons/NOTICE](packages/icons/NOTICE)); the other icons come from their Iconify sets under
-their own licenses.
+([packages/cli/fonts/OFL.txt](packages/cli/fonts/OFL.txt)). The npm package ships Azure's icons (Microsoft allows
+copying and distributing them for architecture diagrams) and the Kubernetes icons (Apache-2.0); AWS and Google Cloud
+icons aren't redistributed: the CLI downloads them from the vendors, under the vendors' terms, on first use (see
+[packages/cli/NOTICE](packages/cli/NOTICE) and [packages/icons/NOTICE](packages/icons/NOTICE)). The other icons come
+from their Iconify sets under their own licenses.

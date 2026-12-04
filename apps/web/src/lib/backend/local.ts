@@ -8,7 +8,7 @@ import { summarizeChange, diagramTitle } from '../model';
 import { hashString, normalizeDiagramName } from '../util';
 import { LEGACY_DB_NAME } from '../migrate';
 import { IconifySource, OfficialIconSource } from './icons';
-import { OFFICIAL_SET_URLS } from './officialSets';
+import { OFFICIAL_SET_URLS, SERVER_ONLY_SETS } from './officialSets';
 import {
   ConflictError,
   ExistsError,
@@ -170,7 +170,7 @@ export class LocalBackend implements Backend {
   constructor(opts: LocalBackendOptions = {}) {
     this.kv = opts.kv ?? webStorageKV(localStorage);
     this.snaps = opts.snapshots ?? (typeof indexedDB !== 'undefined' ? indexedDbSnapshots() : memorySnapshots());
-    this.icons = opts.icons ?? new OfficialIconSource(OFFICIAL_SET_URLS, new IconifySource());
+    this.icons = opts.icons ?? new OfficialIconSource(OFFICIAL_SET_URLS, new IconifySource(), undefined, SERVER_ONLY_SETS);
     this.now = opts.now ?? Date.now;
     this.channel = opts.channel !== undefined ? opts.channel : typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('diagrammar-local') : null;
     if (this.channel)

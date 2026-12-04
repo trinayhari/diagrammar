@@ -25,17 +25,20 @@
   },
   "files": [
     "dist",
-    "fonts"
+    "fonts",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
   ],
   "scripts": {
-    "build": "tsup && node scripts/copy-web.mjs",
+    "build": "tsup && node scripts/copy-web.mjs && node scripts/copy-icons.mjs",
     "prepack": "node scripts/prepack.mjs",
+    "postpack": "node scripts/restore.mjs",
+    "release": "node scripts/release.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@diagrammar/core": "workspace:*",
-    "@diagrammar/icons": "workspace:*",
     "@hono/node-server": "^2.1.11",
     "@iconify-json/devicon": "^1.2.87",
     "@iconify-json/logos": "^1.2.21",
@@ -45,13 +48,19 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@resvg/resvg-js": "^2.6.2",
     "chokidar": "^4.0.3",
+    "elkjs": "^0.12.2",
+    "fflate": "0.8.3",
     "hono": "^4.13.23",
+    "svgo": "4.1.0",
+    "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "engines": {
     "node": ">=20"
   },
   "devDependencies": {
+    "@diagrammar/core": "workspace:*",
+    "@diagrammar/icons": "workspace:*",
     "@diagrammar/web": "workspace:*",
     "@types/node": "^26.6.11",
     "tsup": "^8.5.0",
@@ -65,5 +74,8 @@
     "model-context-protocol",
     "architecture",
     "flowchart"
-  ]
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
 }

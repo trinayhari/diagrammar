@@ -225,7 +225,10 @@ export class IconCache {
   }
 }
 
-/** Diagnostics for the editor: the parser's, plus icons the icon source says don't exist. */
+// (Its own import, apart from the one above, so it merges cleanly with changes to that line.)
+import { placeholderNotice } from '@diagrammar/core';
+
+/** Diagnostics for the editor: the parser's, icons the icon source says don't exist, and placeholder notes. */
 export function viewDiagnostics(d: Diagram, icons: IconCache): Diagnostic[] {
   const out = [...d.diagnostics];
   for (const n of d.nodes) {
@@ -239,6 +242,14 @@ export function viewDiagnostics(d: Diagram, icons: IconCache): Diagnostic[] {
         message: `Unknown icon "${n.icon}"`,
         hint: /:/.test(n.icon) ? 'Search icons with the icon picker, e.g. aws:lambda, azure:functions or lucide:database.' : 'Icon names look like prefix:name, e.g. lucide:database.',
       });
+  }
+  // AWS and Google Cloud icons that aren't here (no server, or its download failed) draw as placeholders: say why once.
+  const notes = new Set<string>();
+  for (const n of [...d.nodes, ...d.groups]) {
+    const note = n.icon ? placeholderNotice(icons.resolver(n.icon)) : undefined;
+    if (!note || notes.has(note)) continue;
+    notes.add(note);
+    out.push({ severity: 'warning', line: n.line, col: 1, message: `${n.icon} is drawn as a placeholder`, hint: note });
   }
   return out.sort((a, b) => a.line - b.line || a.col - b.col);
 }

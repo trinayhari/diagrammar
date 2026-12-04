@@ -1,0 +1,40 @@
+diagrammar
+==========
+
+Diagrammar's code is MIT licensed (LICENSE), © Trinayaan Hariharan. This package bundles Diagrammar's own
+@diagrammar/core (the language) and the converter of @diagrammar/icons into dist/, also MIT.
+
+What is in this package besides the code
+----------------------------------------
+
+- fonts/: Geist and Geist Mono, © Vercel, SIL Open Font License 1.1 (fonts/OFL.txt). Used to draw PNG exports.
+- dist/icons/azure.json: Azure Architecture Icons V25, © Microsoft Corporation. Microsoft permits the use of these
+  icons in architectural diagrams, training materials, or documentation, and allows copying, distributing and
+  displaying them only for that use (dist/icons/LICENSES/Microsoft-Azure.md quotes the terms). They are included only
+  for drawing architecture diagrams, unmodified except for SVG optimization (no visual change).
+- dist/icons/k8s.json: Kubernetes icons, © The Kubernetes Authors, Apache License 2.0
+  (dist/icons/LICENSES/Kubernetes-Apache-2.0.txt).
+- dist/web/: the Diagrammar editor (MIT); its Azure and Kubernetes icons are the sets above, and it draws other
+  icons from Iconify's public API in browser-only mode.
+- dist/icons/aws.names.json, gcp.names.json and *.meta.json: the names, titles, categories and keywords of the
+  official icons (no artwork), so search and "did you mean" work before any icon is downloaded.
+- The @iconify-json/* dependencies (logos, lucide, simple-icons, devicon, mdi) are installed from npm under their own
+  licenses.
+
+What is NOT in this package: AWS and Google Cloud icons
+-------------------------------------------------------
+
+AWS and Google publish their architecture icons for building architecture diagrams, but give no license to
+redistribute them (dist/icons/LICENSES/AWS.md and Google-Cloud.md quote what each says). So this package contains
+none of their artwork. The first time a diagram uses an aws: or gcp: icon (or when you run
+`diagrammar icons install`), Diagrammar downloads the vendor's own release from its official address, checks it
+against a pinned SHA-256, converts it on your machine and caches it (~/.cache/diagrammar/icons, or
+$DIAGRAMMAR_ICON_CACHE / $XDG_CACHE_HOME). You then use the icons under the vendor's terms:
+
+- AWS Architecture Icons, © Amazon Web Services, Inc. or its affiliates: https://aws.amazon.com/architecture/icons/
+  (13 MB, d1.awsstatic.com). Use them per the AWS Trademark Guidelines.
+- Google Cloud icons, © Google LLC: https://cloud.google.com/icons (1.1 MB, services.google.com). Google's brand
+  guidelines apply.
+
+All product names, logos and brands are property of their respective owners. Using them doesn't imply endorsement,
+and they are for drawing those vendors' services, not for representing your own product.

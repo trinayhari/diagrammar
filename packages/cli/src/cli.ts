@@ -10,6 +10,7 @@ import { EXAMPLES, THEMES, parse, type Diagnostic } from '@diagrammar/core';
 import { AgentActivity } from './activity.js';
 import { DiagrammarError } from './errors.js';
 import { defaultIcons } from './icons.js';
+import { defaultOfficialStore, mb, type OfficialIconStore } from './official-icons.js';
 import { createApp, startServer, type RunningServer } from './http.js';
 import { createMcpServer } from './mcp.js';
 import { launchCommand, packageVersion, shellLine } from './paths.js';
@@ -36,6 +37,8 @@ Commands:
                    Turn Terraform, Kubernetes, Helm, Compose, Mermaid, DOT or draw.io into a .dg file
   check <files>    Check .dg files for errors (exit code 1 if any)
   init             Create a diagrams folder with an example and print MCP config snippets
+  icons <status|install|clear>
+                   The AWS and Google Cloud icons, which are downloaded from AWS and Google on first use
 
 Run "diagrammar <command> --help" for a command's options.
 Docs: the language reference is printed by an agent's diagram_syntax tool, or see docs/SYNTAX.md.`,
@@ -128,6 +131,26 @@ diagnostics as file:line:col. Exits with code 1 when there are errors.
 Options:
       --strict        Also exit 1 on warnings (e.g. unknown icons)
   -h, --help          Show this help`,
+  icons: `Usage: diagrammar icons <status|install|clear> [aws|gcp]
+
+The official icon sets. Azure's and the Kubernetes icons ship with Diagrammar. AWS's and Google Cloud's terms allow
+using their icons in diagrams but not redistributing them, so they aren't in the npm package: the first time a
+diagram uses one, Diagrammar downloads them from the vendor's own release (checking its SHA-256), converts them,
+and caches them. Until then, and offline, those icons draw as placeholder tiles.
+
+Commands:
+  status             Where each set comes from, and the cache folder
+  install [set]      Download and convert AWS and Google Cloud icons now (or just one: aws, gcp)
+  clear [set]        Delete the downloaded sets from the cache
+
+Options:
+      --force        install: download again even if cached
+  -h, --help         Show this help
+
+Environment:
+  DIAGRAMMAR_ICON_CACHE      Cache folder (default: $XDG_CACHE_HOME/diagrammar/icons or ~/.cache/diagrammar/icons)
+  DIAGRAMMAR_ICONS_DIR       A folder with aws.json / gcp.json, or the vendors' zips, used instead of downloading
+  DIAGRAMMAR_ICONS_DOWNLOAD  0: don't download on first use (install still does)`,
   init: `Usage: diagrammar init [options]
 
 Create the workspace folder with an example diagram and print the config snippets that connect
@@ -392,6 +415,87 @@ async function cmdMcp(argv: string[]) {
   }, 50).unref();
 }
 
+/**
+ * Say on stderr when AWS or Google Cloud icons start downloading (first use), how far along they are on a terminal,
+ * and when they're cached. Returns a function that stops reporting.
+ */
+function reportIconDownloads(store: OfficialIconStore = defaultOfficialStore(), opts: { failures?: boolean } = {}): () => void {
+  const tty = process.stderr.isTTY;
+  let last = 0;
+  const offChange = store.onChange((prefix, state) => {
+    const m = store.manifest(prefix)!;
+    if (state === 'downloading') log(store.notice(prefix).replace(/ they're drawn as placeholders until then\.$/, ''));
+    else if (state === 'ready') {
+      if (tty) process.stderr.write('\r\x1b[K');
+      log(`Downloaded ${m.name} ${m.version} (${m.total} icons) to ${store.locate(prefix)?.path}`);
+    } else if (state === 'failed') {
+      if (tty) process.stderr.write('\r\x1b[K');
+      // (Renders print it as a note with their output.)
+      if (opts.failures) log(store.notice(prefix));
+    }
+  });
+  const offProgress = store.onProgress(({ prefix, received, total }) => {
+    if (!tty || Date.now() - last < 200) return;
+    last = Date.now();
+    process.stderr.write(`\r\x1b[K  ${prefix}: ${mb(received)} of ${mb(total)}${received >= total ? ', converting…' : ''}`);
+  });
+  return () => {
+    offChange();
+    offProgress();
+  };
+}
+
+async function cmdIcons(argv: string[]) {
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { force: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
+  const [sub = 'status', only] = positionals;
+  if (values.help) return console.log(HELP.icons);
+  const store = defaultOfficialStore();
+  const downloadable = store.prefixes.filter((p) => store.downloadable(p));
+  if (only && !store.manifest(only)) fail(`unknown icon set "${only}"; the official sets are ${store.prefixes.join(', ')}`);
+  const where: Record<string, string> = { dir: 'DIAGRAMMAR_ICONS_DIR', bundled: 'bundled', checkout: 'source checkout', cache: 'downloaded' };
+  switch (sub) {
+    case 'status': {
+      for (const s of store.status()) {
+        if (only && s.prefix !== only) continue;
+        const state =
+          s.state === 'ready'
+            ? `${where[s.location!.source]}: ${s.location!.path}`
+            : `not downloaded yet (~${mb(s.downloadBytes ?? 0)} from ${s.source} on first use${store.autoDownload ? '' : '; DIAGRAMMAR_ICONS_DOWNLOAD=0'})`;
+        console.log(`${s.prefix.padEnd(6)} ${s.name} ${s.version}: ${state}`);
+      }
+      console.log(`\nCache: ${store.cacheDir}${store.iconsDir ? `\nDIAGRAMMAR_ICONS_DIR: ${store.iconsDir}` : ''}`);
+      const missing = downloadable.filter((p) => store.state(p) !== 'ready');
+      if (missing.length) console.log(`Download now with: ${shellLine(launchCommand(), 'icons', 'install')}`);
+      return;
+    }
+    case 'install': {
+      const todo = only ? [only] : downloadable;
+      if (only && !store.downloadable(only)) return console.log(`${store.manifest(only)!.name} ship with Diagrammar; there's nothing to download.`);
+      const stop = reportIconDownloads(store, { failures: true });
+      let failed = 0;
+      for (const p of todo) {
+        const here = values.force ? undefined : store.verify(p); // a damaged download doesn't count
+        if (here && !values.force) {
+          console.log(`${store.manifest(p)!.name} ${store.manifest(p)!.version}: already here (${here.path})`);
+          continue;
+        }
+        // A copy found elsewhere (the source checkout, DIAGRAMMAR_ICONS_DIR) still gets cached with --force.
+        await store.ensure(p, { force: !!values.force }).catch(() => failed++);
+      }
+      stop();
+      if (failed) process.exitCode = 1;
+      return;
+    }
+    case 'clear': {
+      const removed = store.clear(only);
+      console.log(removed.length ? removed.map((f) => `Removed ${f}`).join('\n') : `Nothing cached in ${store.cacheDir}.`);
+      return;
+    }
+    default:
+      fail(`unknown icons command "${sub}"; use status, install or clear`);
+  }
+}
+
 function formatDiag(file: string, d: Diagnostic) {
   return `${file}:${d.line}:${d.col}: ${d.severity}: ${d.message}${d.hint ? ` (${d.hint})` : ''}`;
 }
@@ -425,11 +529,14 @@ async function cmdRender(argv: string[], cmd = 'render') {
   const format = asked ?? (out === '-' ? 'svg' : fromPath);
   if (!format) fail(`can't tell the format of "${out}"; use .png, .svg, .drawio, .mmd or .excalidraw (or pass --format)`);
   const scale = values.scale ? Number(values.scale) : undefined;
-  const result = await exportSource(source, format, { theme: values.theme, scale }).catch((e) => {
+  const stop = reportIconDownloads();
+  const result = await exportSource(source, format, { theme: values.theme, scale, iconWait: Infinity }).catch((e) => {
     if (e instanceof DiagrammarError) fail(`${e.message}. ${e.hint}`);
     throw e;
   });
+  stop();
   for (const d of result.result.diagnostics) log(formatDiag(input, d));
+  for (const n of result.result.notices) log(`note: ${n}`);
   if (out === '-') process.stdout.write(result.data);
   else {
     await mkdir(dirname(resolve(out)), { recursive: true });
@@ -533,7 +640,10 @@ async function cmdImport(argv: string[]) {
   if (values.render) {
     const format = formatFromPath(values.render);
     if (!format) fail(`can't tell the format of "${values.render}"; use .png, .svg, .drawio, .mmd or .excalidraw`);
-    const out = await exportSource(result.source, format);
+    const stop = reportIconDownloads();
+    const out = await exportSource(result.source, format, { iconWait: Infinity });
+    stop();
+    for (const n of out.result.notices) log(`note: ${n}`);
     await mkdir(dirname(resolve(values.render)), { recursive: true });
     await writeFile(values.render, out.data);
     log(`Wrote ${values.render}`);
@@ -575,7 +685,7 @@ async function cmdCheck(argv: string[]) {
       errors++;
       continue;
     }
-    const { diagnostics } = await renderDiagram(source);
+    const { diagnostics } = await renderDiagram(source, { iconWait: false });
     for (const d of [...diagnostics].sort((a, b) => a.line - b.line || a.col - b.col)) {
       console.log(formatDiag(file, d));
       if (d.severity === 'error') errors++;
@@ -652,6 +762,8 @@ export async function main(argv = process.argv.slice(2)) {
         return await cmdCheck(rest);
       case 'init':
         return await cmdInit(rest);
+      case 'icons':
+        return await cmdIcons(rest);
       case '-v':
       case '--version':
       case 'version':

@@ -1,14 +1,17 @@
 @diagrammar/icons
 =================
 
-The code in this package (scripts/, test/, index.js, index.d.ts) is MIT licensed, like the rest of Diagrammar
+The code in this package (scripts/, src/, test/, index.js, index.d.ts) is MIT licensed, like the rest of Diagrammar
 (see ../../LICENSE).
 
-The icons in sets/ belong to their vendors. They are included only for the use the vendors publish them for,
-drawing architecture diagrams. Microsoft's terms allow copying and distributing its icons for that use, and the
-Kubernetes icons are Apache-2.0; AWS and Google publish their icons for architecture diagrams but give no separate
-redistribution license (LICENSES/ quotes what each says). They are unmodified except for SVG optimization (SVGO:
-metadata and titles removed, styles inlined, ids prefixed), which does not change how they look.
+The icons in sets/ belong to their vendors. They are in this repository only for the use the vendors publish them
+for, drawing architecture diagrams. Microsoft's terms allow copying and distributing its icons for that use, and the
+Kubernetes icons are Apache-2.0, so the published `diagrammar` npm package includes those two sets. AWS and Google
+publish their icons for architecture diagrams but give no redistribution license (LICENSES/ quotes what each says),
+so no npm package includes them: the published CLI downloads them from the vendors' official addresses on first use
+(src/sources.ts pins each download and its SHA-256) and converts them on the user's machine with src/convert.ts.
+The sets are unmodified except for SVG optimization (SVGO: metadata and titles removed, styles inlined, ids
+prefixed), which does not change how they look.
 
 - sets/aws.json — AWS Architecture Icons, © Amazon Web Services, Inc. or its affiliates. Terms: LICENSES/AWS.md
 - sets/azure.json — Azure Architecture Icons, © Microsoft Corporation. Terms: LICENSES/Microsoft-Azure.md

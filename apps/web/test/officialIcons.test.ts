@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ApiIconSource, OfficialIconSource } from '../src/lib/backend/icons';
-import { IconCache, LayoutEngine, svgFor } from '../src/lib/engine';
+import { OFFICIAL_SET_URLS, SERVER_ONLY_SETS } from '../src/lib/backend/officialSets';
+import { IconCache, LayoutEngine, svgFor, viewDiagnostics } from '../src/lib/engine';
 import type { IconSource } from '../src/lib/backend/types';
 
 const dir = new URL('../node_modules/@diagrammar/icons/sets/', import.meta.url);
@@ -83,5 +84,33 @@ describe('dark-background variants in the editor', () => {
     expect(svgFor(v, icons, { theme: 'dark' })).toContain('d="dark"');
     expect(svgFor(v, icons, { theme: 'dark' })).not.toContain('d="light"');
     expect(svgFor(v, icons, { theme: 'default' })).toContain('d="light"');
+  });
+});
+
+describe('AWS and Google Cloud icons (not in the build)', () => {
+  it("aren't among the sets the editor's build ships", () => {
+    expect(Object.keys(OFFICIAL_SET_URLS).sort()).toEqual(['azure', 'k8s']);
+    expect(Object.keys(SERVER_ONLY_SETS).sort()).toEqual(['aws', 'gcp']);
+  });
+
+  it('draw as placeholders without a server, with a note on the node saying how to get them', async () => {
+    const fallback: IconSource = { load: async (names) => Object.fromEntries(names.map((n) => [n, null])), search: async () => [] };
+    const source = new OfficialIconSource({}, fallback, undefined, SERVER_ONLY_SETS);
+    const icons = new IconCache((names) => source.load(names));
+    const v = await new LayoutEngine(false).view('f: Fn [icon: aws:lambda]\nr: Run [icon: gcp:cloud-run]\ng: Fn2 [icon: aws:s3]\n');
+    await icons.ensure(icons.needed(v.diagram));
+    expect(svgFor(v, icons)).toContain('data-fd-placeholder="aws:lambda"');
+    const notes = viewDiagnostics(v.diagram, icons);
+    expect(notes.map((d) => d.message)).toEqual(['aws:lambda is drawn as a placeholder', 'gcp:cloud-run is drawn as a placeholder']);
+    expect(notes[0].hint).toMatch(/npx diagrammar serve/);
+  });
+
+  it('show the notice the server sends when it could not download them', async () => {
+    const notice = "AWS icons couldn't be downloaded (offline)";
+    const fetchFn = (async () => Response.json({ body: `<g data-fd-placeholder="aws:lambda" data-fd-notice="${notice}"></g>`, width: 48, height: 48, placeholder: true, notice })) as unknown as typeof fetch;
+    const icons = new IconCache((names) => new ApiIconSource('', fetchFn).load(names));
+    const v = await new LayoutEngine(false).view('f: Fn [icon: aws:lambda]\n');
+    await icons.ensure(icons.needed(v.diagram));
+    expect(viewDiagnostics(v.diagram, icons)[0].hint).toBe(notice);
   });
 });

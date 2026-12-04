@@ -289,13 +289,15 @@ export function createApp(opts: AppOptions): Hono {
       const name = nameOf(raw.slice(0, -1));
       const file = await store.read(name);
       const scale = c.req.query('scale') ? Number(c.req.query('scale')) : undefined;
-      const out = await exportSource(file.source, format, { icons, theme: c.req.query('theme') || undefined, scale });
+      // AWS and Google Cloud icons are downloaded on first use: an export waits for them (placeholders after 2 min).
+      const out = await exportSource(file.source, format, { icons, theme: c.req.query('theme') || undefined, scale, iconWait: 120_000 });
       const download = c.req.query('download') !== '0';
       return c.body(typeof out.data === 'string' ? out.data : new Uint8Array(out.data), 200, {
         'Content-Type': out.contentType,
         ...(download ? { 'Content-Disposition': `attachment; filename="${basename(name)}.${out.extension}"` } : {}),
-        'Cache-Control': 'no-cache',
-        ETag: `"${file.version}-${format}"`,
+        ...(out.result.notices.length
+          ? { 'Cache-Control': 'no-store', 'X-Diagrammar-Notice': encodeURIComponent(out.result.notices.join(' ')) }
+          : { 'Cache-Control': 'no-cache', ETag: `"${file.version}-${format}"` }),
       });
     }
     if (last === 'history' && raw.length > 1 && method === 'GET') {
@@ -336,12 +338,14 @@ export function createApp(opts: AppOptions): Hono {
       icons,
       theme: typeof body.theme === 'string' ? body.theme : undefined,
       scale: typeof body.scale === 'number' ? body.scale : undefined,
+      iconWait: 60_000,
     });
     const errors = out.result.diagnostics.filter((d) => d.severity === 'error').length;
     return c.body(typeof out.data === 'string' ? out.data : new Uint8Array(out.data), 200, {
       'Content-Type': CONTENT_TYPES[format],
       'X-Diagrammar-Diagnostics': String(out.result.diagnostics.length),
       'X-Diagrammar-Errors': String(errors),
+      ...(out.result.notices.length ? { 'X-Diagrammar-Notice': encodeURIComponent(out.result.notices.join(' ')) } : {}),
     });
   };
   app.post('/api/render.svg', renderRoute('svg'));
@@ -354,9 +358,16 @@ export function createApp(opts: AppOptions): Hono {
     return c.json({ icons: q.trim() ? icons.search(q, limit) : [] });
   });
   app.get('/api/icons/sets', (c) => c.json({ sets: icons.listSets() }));
-  app.get('/api/icons/:prefix/:name', (c) => {
+  app.get('/api/icons/:prefix/:name', async (c) => {
     const full = `${c.req.param('prefix')}:${c.req.param('name').replace(/\.json$/, '')}`;
-    const icon = icons.resolve(full);
+    let icon = icons.resolve(full);
+    // AWS and Google Cloud icons are downloaded on first use: the editor's request waits for that (up to 4 min), then
+    // gets the icon, or a placeholder whose notice says how to install them (not cached, so a reload retries).
+    const pending = icons.placeholderSet(icon);
+    if (pending) {
+      if (await icons.ensureSets([pending], 240_000)) icon = icons.resolve(full);
+      if (icons.placeholderSet(icon)) return c.json({ ...icon!, placeholder: true, notice: icons.notice(pending) }, 200, { 'Cache-Control': 'no-store' });
+    }
     if (!icon) {
       const suggestions = icons.suggest(full, 5);
       return c.json({ error: `Icon "${full}" not found`, hint: suggestions.length ? `Did you mean ${suggestions.join(', ')}?` : 'Search with /api/icons/search?q=', code: 'not_found', suggestions }, 404);
