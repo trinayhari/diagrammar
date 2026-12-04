@@ -1,5 +1,6 @@
 import { DIAGRAM_KIND_INFO } from './diagramKinds.js';
 import { C4_TYPES, C4_TYPE_INFO } from './c4/model.js';
+import { ACTIVITY_EXAMPLES, ACTIVITY_GUIDE } from './activity/guide.js';
 
 function kindTable(): string {
   return ['| kind | pick it for |', '|---|---|', ...DIAGRAM_KIND_INFO.map((k) => `| ${k.name} | ${k.when} |`)].join('\n');
@@ -15,6 +16,10 @@ Pick what the diagram is before writing it. A graph (no kind line) is the defaul
 \`kind <name>\` on the first line and call diagram_syntax with \`kind: "<name>"\` for its statements.
 
 ${kindTable()}
+
+A flowchart of who does what (groups named after roles, teams or systems, with steps and decisions inside) is an
+activity diagram: \`kind activity\` draws each group as a swimlane across the whole drawing, which reads far better
+than boxes placed wherever the layout puts them.
 
 ## Directives (top of file)
 \`\`\`
@@ -129,6 +134,7 @@ layout {
 - Declare nodes first (grouped by tier), then edges; keep labels short (2–4 words).
 - Use groups for boundaries (VPC, cluster, team, region), with a \`kind\` for cloud ones, and colors for meaning, not decoration.
 - direction right for pipelines/request flows, down for hierarchies and org charts.
+- A process where roles or teams take turns (approvals, hand-offs) is clearer as \`kind activity\`, with a lane per role.
 - Use [shape: cylinder] for datastores, [shape: queue] for queues/streams, [shape: person] for actors, [shape: diamond] for decisions.
 - "Where does each piece run?" (a deployment view): nest groups as the environments nest (cloud › cluster › node
   pool), put each app or pod in the group it runs in, managed services in their own group, and say the instance
@@ -831,6 +837,7 @@ The cell
     Meiosis
 `,
   },
+  ...ACTIVITY_EXAMPLES,
 };
 
 /**
@@ -1380,6 +1387,7 @@ groups or layout block: a topic's place comes from the outline.
 `,
     examples: ['mindmap-launch', 'mindmap-study'],
   },
+  activity: { guide: ACTIVITY_GUIDE, examples: Object.keys(ACTIVITY_EXAMPLES) },
 };
 
 /** The reference an agent reads for a kind: SYNTAX_GUIDE for graph, else the kind's own guide. */

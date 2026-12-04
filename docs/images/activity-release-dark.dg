@@ -1,0 +1,31 @@
+kind activity
+title "Release approval"
+direction down
+theme dark
+
+lane dev "Developer" {
+  start [shape: start]
+  pr: Open pull request
+  fix: Address review
+}
+lane ci "CI" {
+  checks: Run checks
+  green: Checks pass? [shape: diamond]
+}
+lane reviewer "Reviewer" {
+  review: Review change
+  approved: Approved? [shape: diamond]
+}
+lane release "Release manager" {
+  ship: Ship release
+  done [shape: final]
+}
+
+start -> pr -> checks -> green
+green -> review: yes
+green -> fix: no
+review -> approved
+approved -> ship: yes
+approved -> fix: changes requested
+fix -> checks
+ship -> done

@@ -16,7 +16,7 @@ drag, rename and restyle what you made. Write diagrams so a person can keep edit
 | `search_icons` | Find icon names: the official cloud icons (`aws:lambda`, `azure:functions`, `gcp:bigquery`, `k8s:pod`), product logos (`logos:postgresql`) and generic icons (`lucide:user`). Never guess icon names. |
 | `create_diagram` | Make a new diagram. Returns diagnostics, a summary, the editor link and a PNG to check. |
 | `import_diagram` | Start from what exists: Terraform, Kubernetes manifests, Helm charts, Docker Compose, SQL DDL or migrations (an ER diagram), AWS Step Functions (a state machine), Mermaid, DOT or draw.io (`source` text or a `path` to a file or folder). Saves and renders it like `create_diagram`, with notes on what was approximated. |
-| `edit_diagram` | Change an existing diagram with operations (`add_node`, `update_node`, `add_edge`, `remove_node`, `add_group`, `add_row`/`update_row`/`remove_row` for tables, …). **Prefer this for changes**: it keeps the human's layout, comments and formatting. |
+| `edit_diagram` | Change an existing diagram with operations (`add_node`, `update_node`, `add_edge`, `remove_node`, `add_group`, `add_row`/`update_row`/`remove_row` for tables, `add_lane` and `update_node {lane}` in activity diagrams, …). **Prefer this for changes**: it keeps the human's layout, comments and formatting. |
 | `read_diagram` | Read a diagram's current source before editing it — a person may have changed it. |
 | `update_diagram` | Replace the whole source (only for rewrites; pass `baseVersion` from `read_diagram`). |
 | `render_diagram`, `export_diagram` | Look at a diagram, or write SVG/PNG/draw.io/Mermaid/Excalidraw files into the repo. |
@@ -54,6 +54,7 @@ another diagram tool, import it instead of retyping it, then edit the result int
    (Amazon States Language, or a SAM/CloudFormation template → a `kind state` machine), or
    `{"from": "mermaid", "source": "flowchart LR ..."}` (also classDiagram, stateDiagram, erDiagram, sequenceDiagram).
    For an overview of a microservices app, add `"foldServices": true` (each Service drawn as its workload).
+   A Mermaid, draw.io or DOT flowchart whose subgraphs are roles or teams: add `"kind": "activity"` to get swimlanes.
    `path` must be inside the folder the server runs in or the workspace; for other files, pass their text as `source`.
 2. Read the importer's notes (what it approximated or left out, objects defined twice) and look at the image.
 3. Tidy with `edit_diagram`: shorter labels, remove noise (config maps, volumes, glue), regroup, label the
@@ -90,6 +91,10 @@ fn ..> stripe: charge (async)
   decisions, `document` files/reports, `cloud` external networks.
 - Colors carry meaning too (e.g. green = data, purple = async/messaging, red = external/risky); use few.
 - `direction right` for request flows and pipelines, `down` for hierarchies and step-by-step flowcharts.
+- A process where people, teams or systems take turns (approvals, hand-offs, "who does what") is an activity
+  diagram: `kind activity`, one `lane id "Role" { … }` per role with its steps inside, a `[shape: start]` and an
+  `[shape: final]`, `[shape: diamond]` decisions with a guard on every branch (`ok -> refund: yes`), and
+  `[shape: fork]` bars for parallel work. Not groups in a graph: lanes line the steps up in bands.
 - Dashed `..>` for async/optional flows, thick `=>` for the main path.
 - Never edit or delete the `layout { }` block unless asked: it holds positions a person dragged into place.
 - After a person has edited a diagram, always `read_diagram` first and use `edit_diagram`. If a write reports a

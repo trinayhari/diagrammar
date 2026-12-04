@@ -9,6 +9,8 @@ import {
   PanelTop,
   RotateCcw,
   Cloud,
+  Inbox,
+  Send,
   Cylinder,
   Diamond,
   Ellipse,
@@ -45,7 +47,7 @@ const ICONS: Record<string, [LucideIcon, string?]> = {
   parallelogram: [RectangleHorizontal, 'skewX(-16deg) scaleX(0.9)'],
   stadium: [Pill, 'rotate(-45deg)'],
   table: [Table2],
-  // UML classes and state machine pseudo-states.
+  // UML classes, state machine pseudo-states (an activity diagram's start, final and bar too) and activity signals.
   class: [PanelTop],
   start: [Disc],
   final: [CircleDot],
@@ -53,6 +55,8 @@ const ICONS: Record<string, [LucideIcon, string?]> = {
   bar: [Minus],
   history: [RotateCcw],
   'deep-history': [Clock],
+  send: [Send],
+  receive: [Inbox],
 };
 
 /** The names people know shapes by, for labels and tooltips. */
@@ -81,6 +85,8 @@ export const SHAPE_LABELS: Record<string, string> = {
   bar: 'Fork / join bar',
   history: 'History',
   'deep-history': 'Deep history',
+  send: 'Send signal',
+  receive: 'Receive signal',
 };
 
 export function ShapeIcon({ shape, size = 15, ...rest }: { shape: Shape | string } & LucideProps) {

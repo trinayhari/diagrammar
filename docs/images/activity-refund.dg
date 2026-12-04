@@ -1,0 +1,26 @@
+kind activity
+title "Refund request"
+
+lane customer "Customer" {
+  start [shape: start]
+  request: Request refund
+  details: Add order details
+  notified: Refund notice [shape: receive]
+}
+lane support "Support" {
+  review: Review request
+  ok: Within policy? [shape: diamond]
+  reject: Send rejection [shape: send]
+}
+lane finance "Finance" {
+  refund: Issue refund
+  done [shape: final]
+}
+
+start -> request -> review -> ok
+ok -> refund: yes
+ok -> details: needs details
+details -> review
+ok -> reject: no
+refund -> notified -> done
+reject -> done

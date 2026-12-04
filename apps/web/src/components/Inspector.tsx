@@ -657,8 +657,8 @@ export function Inspector(props: InspectorProps) {
           )}
           {!n.topic && (
           <>
-          <Field label="Group">
-            <GroupSelect diagram={d} value={n.parent} label="Group" onChange={(g) => apply([groupMembershipOp('node', n.id, g)])} />
+          <Field label={d.kind === 'activity' ? 'Lane' : 'Group'}>
+            <GroupSelect diagram={d} value={n.parent} label={d.kind === 'activity' ? 'Lane' : 'Group'} onChange={(g) => apply([groupMembershipOp('node', n.id, g)])} />
           </Field>
             </>
           )}
@@ -832,19 +832,24 @@ export function Inspector(props: InspectorProps) {
       <Header
         tile={<GroupKindIcon group={g} size={15} />}
         title={g.label || g.id}
-        sub={<span className="ellipsis" title={g.id}>{g.id} · group</span>}
+        sub={<span className="ellipsis" title={g.id}>{g.id} · {g.lane ? 'lane' : 'group'}</span>}
         menu={(close) => (
           <>
-            <MenuItem
-              icon={<Ungroup size={14} />}
-              onClick={() => {
-                close();
-                apply([{ op: 'remove_group', id: g.id, keepMembers: true }], { select: [] });
-              }}
-            >
-              Ungroup (keep members)
-            </MenuItem>
-            <MenuSeparator />
+            {/* A lane's steps can't be left outside every lane: lanes are deleted, not ungrouped. */}
+            {!g.lane && (
+              <>
+                <MenuItem
+                  icon={<Ungroup size={14} />}
+                  onClick={() => {
+                    close();
+                    apply([{ op: 'remove_group', id: g.id, keepMembers: true }], { select: [] });
+                  }}
+                >
+                  Ungroup (keep members)
+                </MenuItem>
+                <MenuSeparator />
+              </>
+            )}
             {deleteItem(close)}
           </>
         )}
@@ -857,14 +862,22 @@ export function Inspector(props: InspectorProps) {
         <Field label="Color" hint={g.color ?? 'auto'}>
           <Swatches value={g.color} onChange={(c) => apply([{ op: 'update_group', id: g.id, attrs: { color: c } }])} />
         </Field>
-        <Field label="Inside">
-          <GroupSelect diagram={d} value={g.parent} exclude={g.id} label="Inside group" onChange={(p) => apply([groupMembershipOp('group', g.id, p)])} />
-        </Field>
-        <Field label="Members" hint={members}>
-          <button type="button" className="btn block" onClick={() => apply([{ op: 'remove_group', id: g.id, keepMembers: true }], { select: [] })}>
-            <Ungroup size={14} /> Ungroup (keep members)
-          </button>
-        </Field>
+        {!g.lane && (
+          <Field label="Inside">
+            <GroupSelect diagram={d} value={g.parent} exclude={g.id} label="Inside group" onChange={(p) => apply([groupMembershipOp('group', g.id, p)])} />
+          </Field>
+        )}
+        {g.lane ? (
+          <Field label="Steps" hint={members}>
+            <span className="muted">Drag steps onto the lane to move them here</span>
+          </Field>
+        ) : (
+          <Field label="Members" hint={members}>
+            <button type="button" className="btn block" onClick={() => apply([{ op: 'remove_group', id: g.id, keepMembers: true }], { select: [] })}>
+              <Ungroup size={14} /> Ungroup (keep members)
+            </button>
+          </Field>
+        )}
       </div>
       <Footer line={g.line} onReveal={props.onReveal} />
     </div>

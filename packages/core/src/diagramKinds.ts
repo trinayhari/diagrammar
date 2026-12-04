@@ -51,6 +51,11 @@ export const DIAGRAM_KIND_INFO: DiagramKindInfo[] = [
     title: 'Mind map',
     when: 'Brainstorms, topic breakdowns, outlines, study notes and hierarchies of ideas around one central topic, written as an indented outline (not systems, flows or anything with arrows). Also from Mermaid mindmap.',
   },
+  {
+    name: 'activity',
+    title: 'Activity diagram (swimlanes)',
+    when: 'Business processes and workflows where roles, teams or systems take turns: who does which step, hand-offs between teams, approvals and rejections, parallel work that splits and joins (fork/join). One swimlane per role, team or system. Answers "who does what, in what order?", "how does a refund / onboarding / release get approved?". From a written procedure, a runbook, a BPMN or UML activity sketch, or a flowchart whose groups are roles.',
+  },
 ];
 
 export const DIAGRAM_KINDS: string[] = DIAGRAM_KIND_INFO.map((k) => k.name);

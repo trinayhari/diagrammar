@@ -22,6 +22,9 @@ export const PSEUDO = { start: 22, final: 26, history: 30, choice: 30 };
 export const CLASS_RADIUS = 4;
 export const SKEW = 16;
 export const NOTE_FOLD = 12;
+/** A fork/join bar's corner radius, and how far a send signal's point (or an accept event's notch) reaches in. */
+export const FORK_RADIUS = 2;
+export const signalPoint = (w: number, h: number) => Math.min(h / 2, w / 4, 18);
 /** A cylinder's lid and a queue's end cap. */
 export const cylinderLid = (h: number) => Math.min(10, h / 6);
 export const queueCap = (w: number) => Math.min(12, w / 8);
@@ -182,6 +185,14 @@ export function nodeOutline(n: DiagramNode, w: number, h: number, labelWidth: nu
       return [roundedRect(0, 0, w, h, 2)];
     case 'class':
       return [roundedRect(0, 0, w, h, CLASS_RADIUS)];
+    case 'send': {
+      const k = signalPoint(w, h);
+      return [[{ x: 0, y: 0 }, { x: w - k, y: 0 }, { x: w, y: h / 2 }, { x: w - k, y: h }, { x: 0, y: h }]];
+    }
+    case 'receive': {
+      const k = signalPoint(w, h);
+      return [[{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }, { x: k, y: h / 2 }]];
+    }
     default:
       return [roundedRect(0, 0, w, h, NODE_RADIUS)];
   }

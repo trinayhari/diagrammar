@@ -15,6 +15,7 @@ import {
 import { renderSequenceBody } from './sequence/render.js';
 import { renderC4Node } from './c4/render.js';
 import { renderMindmapEdge, renderMindmapTopic } from './mindmap/render.js';
+import { LANE_TITLE_LINE, LANE_TITLE_SIZE, laneHeader, type LaneHeader } from './activity/layout.js';
 import { textWidth } from './measure.js';
 import { ACTIVITY_LINE, ACTIVITY_SIZE, activityHeight, choiceGeometry } from './layout.js';
 import { CLASS_NAME_SIZE, CLASS_PAD_X, CLASS_STEREO_SIZE, MEMBER_NOTE_LINE, MEMBER_NOTE_SIZE, MEMBER_SIZE, VIS_W, classGeometry, memberText } from './class.js';
@@ -33,7 +34,7 @@ import {
   TABLE_TITLE_SIZE,
   tableGeometry,
 } from './table.js';
-import { CLASS_RADIUS, PSEUDO, HEX_INSET, NODE_RADIUS, NOTE_FOLD, PERSON_BODY, PERSON_FIGURE, PERSON_HEAD, SKEW, TILE_RADIUS, cylinderLid, documentWave, queueCap } from './outline.js';
+import { CLASS_RADIUS, PSEUDO, signalPoint, HEX_INSET, NODE_RADIUS, NOTE_FOLD, PERSON_BODY, PERSON_FIGURE, PERSON_HEAD, SKEW, TILE_RADIUS, cylinderLid, documentWave, queueCap } from './outline.js';
 import {
   THEME_DEFS,
   edgeColor,
@@ -45,6 +46,7 @@ import {
   officialIconSize,
   themeOf,
   type Theme,
+  lineColor,
 } from './style.js';
 
 export { THEME_DEFS };
@@ -106,9 +108,12 @@ export function renderSvg(d: Diagram, layout: Layout, opts: RenderOptions = {}):
     return k;
   };
   out.push('<g class="fd-groups">');
+  const lanes = d.kind === 'activity' ? laneHeader(d) : undefined;
+  let laneNo = 0;
   for (const g of [...d.groups].sort((a, c) => depth(a) - depth(c))) {
     const box = layout.groups[g.id];
-    if (box) out.push(renderGroup(g, box, theme, depth(g), opts, d.kind === 'state' ? (isRegion(d, g) ? 'region' : 'composite') : undefined));
+    if (box && lanes && g.lane) out.push(renderLane(g, box, theme, lanes, laneNo++));
+    else if (box) out.push(renderGroup(g, box, theme, depth(g), opts, d.kind === 'state' ? (isRegion(d, g) ? 'region' : 'composite') : undefined));
   }
   out.push('</g>');
 
@@ -210,6 +215,29 @@ export function renderGroup(g: DiagramGroup, box: Box, t: Theme, depth: number, 
     : '';
   s += `<text x="${r(box.x + hd.titleX)}" y="${r(box.y + hd.titleCy)}" font-size="12" font-weight="${hd.titleWeight}" fill="${st.title}" dominant-baseline="central" xml:space="preserve">${esc(hd.title)}${cidr}</text>`;
   return s + `</g>`;
+}
+
+/**
+ * A swimlane: a band across the drawing with the lane's title in a header cell at its start (a column when the
+ * flow runs across, a row when it runs down). Every other lane is lightly shaded so the bands read apart.
+ */
+function renderLane(g: DiagramGroup, box: Box, t: Theme, header: LaneHeader, index: number): string {
+  const across = header.across;
+  const st = groupStyle(g, 0, t);
+  const own = !!(g.color || g.fill);
+  const fill = own || index % 2 ? st.fill : 'none';
+  // Lane borders in the node stroke, which reads in every theme; a dark header a step lighter than the bands.
+  const stroke = g.stroke || g.color ? st.stroke : t.nodeStroke;
+  const headFill = own || !t.dark ? st.fill : t.nodeFill;
+  const head = across ? { x: box.x, y: box.y, w: header.size, h: box.h } : { x: box.x, y: box.y, w: box.w, h: header.size };
+  let s = `<g data-fd-kind="group" data-fd-id="${esc(g.id)}" data-fd-lane="1">`;
+  s += `<rect x="${r(box.x)}" y="${r(box.y)}" width="${r(box.w)}" height="${r(box.h)}" fill="${fill}" stroke="${stroke}" stroke-width="1"/>`;
+  s += `<rect x="${r(head.x)}" y="${r(head.y)}" width="${r(head.w)}" height="${r(head.h)}" fill="${headFill}" stroke="${stroke}" stroke-width="1"/>`;
+  const lines = header.lines[g.id] ?? [g.label];
+  const cx = head.x + head.w / 2;
+  const top = head.y + head.h / 2 - (lines.length * LANE_TITLE_LINE) / 2;
+  s += textLines(lines, cx, top, LANE_TITLE_LINE, st.title, 600, LANE_TITLE_SIZE);
+  return s + '</g>';
 }
 
 function roundedPath(pts: Point[], radius = 8): string {
@@ -452,6 +480,14 @@ function shapePath(shape: string, w: number, h: number, fill: string, stroke: st
     case 'cloud': {
       const p = (x: number, y: number) => `${r(x * w)},${r(y * h)}`;
       return `<path d="M${p(0.25, 0.85)}C${p(0.05, 0.85)} ${p(0.02, 0.55)} ${p(0.18, 0.48)}C${p(0.12, 0.22)} ${p(0.38, 0.08)} ${p(0.5, 0.25)}C${p(0.6, 0.05)} ${p(0.88, 0.12)} ${p(0.84, 0.4)}C${p(1.02, 0.45)} ${p(1.0, 0.85)} ${p(0.78, 0.85)}Z" ${a} stroke-linejoin="round"/>`;
+    }
+    case 'send': {
+      const k = signalPoint(w, h);
+      return `<path d="M0,0L${r(w - k)},0L${w},${r(h / 2)}L${r(w - k)},${h}L0,${h}Z" ${a} stroke-linejoin="round"/>`;
+    }
+    case 'receive': {
+      const k = signalPoint(w, h);
+      return `<path d="M0,0L${w},0L${w},${h}L0,${h}L${r(k)},${r(h / 2)}Z" ${a} stroke-linejoin="round"/>`;
     }
     case 'text':
     case 'icon':
@@ -705,11 +741,12 @@ function renderClass(n: DiagramNode, box: Box, t: Theme, opts: RenderOptions): s
   return s + '</g>';
 }
 
-/** A state machine's pseudo-state: start dot, final bullseye, history circle, fork/join bar. */
+/** A pseudo-state of a state machine or a marker of an activity diagram (the same UML notation): start dot, final bullseye, history circle, fork/join bar. */
 function renderPseudo(n: DiagramNode, box: Box, t: Theme): string {
   const { w, h } = box;
   const c = nodeColors(n, t);
-  const ink = c.colored ? c.stroke : t.text;
+  // Solid ink: a fill names its color the way `color` does (a palette name means its strong stroke, not its tint).
+  const ink = n.fill ? lineColor(n.fill, c.fill, t) : c.colored ? c.stroke : t.text;
   const cx = w / 2;
   const cy = h / 2;
   const rad = Math.min(w, h) / 2;

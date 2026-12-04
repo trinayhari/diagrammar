@@ -56,7 +56,7 @@ export function describe(d: Diagram): string {
   else lines.push(`${d.kind !== 'graph' ? `Kind: ${d.kind}, direction` : 'Direction'}: ${d.direction}, theme: ${d.theme}`);
   const inGroup = (parent: string | null, depth: number) => {
     for (const g of d.groups.filter((x) => x.parent === parent)) {
-      lines.push(`${'  '.repeat(depth)}group ${g.id} "${q(g.label)}"${g.kind && d.kind === 'c4' ? ` (${g.kind})` : ''}`);
+      lines.push(`${'  '.repeat(depth)}${g.lane ? 'lane' : 'group'} ${g.id} "${q(g.label)}"${g.kind && d.kind === 'c4' ? ` (${g.kind})` : ''}`);
       inGroup(g.id, depth + 1);
     }
     for (const n of d.nodes.filter((x) => x.parent === parent)) {
@@ -107,7 +107,8 @@ export function describe(d: Diagram): string {
     visit(null, 0);
     return lines.join('\n');
   }
-  lines.push(`Nodes (${d.nodes.length}) and groups (${d.groups.length}):`);
+  if (d.kind === 'activity') lines.push(`Steps (${d.nodes.length}) by lane (${d.groups.filter((g) => g.lane).length}):`);
+  else lines.push(`Nodes (${d.nodes.length}) and groups (${d.groups.length}):`);
   inGroup(null, 1);
   lines.push(`Edges (${d.edges.length}):`);
   for (const e of d.edges) {

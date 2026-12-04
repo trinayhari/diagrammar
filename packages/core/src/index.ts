@@ -5,6 +5,8 @@ export { applyEdit, applyEdits, setNodePositions, EditError, isValidId, printNod
 export type { EditOp, AttrPatch, EditResult } from './edits.js';
 export { layoutDiagram, applyPinned, nodeGeometry, layoutBounds, straightRoute, backEdges, edgeLabelSize, edgeLabelText } from './layout.js';
 export { renderSvg, THEME_DEFS, darkIconVariant } from './render.js';
+export { laneHeader, lanesOf } from './activity/layout.js';
+export type { LaneHeader } from './activity/layout.js';
 export type { RenderOptions, Theme } from './render.js';
 export { PALETTE, PALETTE_NAMES, isColor, cssColor, paletteColor } from './colors.js';
 export type { PaletteColor } from './colors.js';

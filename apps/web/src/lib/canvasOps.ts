@@ -24,7 +24,7 @@ export function freshId(d: Diagram, base = 'node', keepId = false): string {
   const used = new Set([...d.nodes.map((n) => n.id), ...d.groups.map((g) => g.id)]);
   let stem = keepId && isValidId(base) ? base : slugify(base, 'node');
   // "node1", "group1"… for generic stems (and "group" itself is a keyword, not a valid id).
-  const generic = /^(node|group)$/.test(stem);
+  const generic = /^(node|group|lane)$/.test(stem);
   if (!generic && !isValidId(stem)) stem = `n_${stem}`;
   if (!generic && !used.has(stem)) return stem;
   for (let i = generic ? 1 : 2; ; i++) {
@@ -75,7 +75,9 @@ export function deleteOps(d: Diagram, sel: Selection, row?: { table: string; row
     }
     return k;
   };
-  for (const id of [...groups].sort((a, b) => depth(b) - depth(a))) ops.push({ op: 'remove_group', id, keepMembers: true });
+  // A deleted swimlane takes its steps with it (they can't be left outside every lane); other groups keep theirs.
+  for (const id of [...groups].sort((a, b) => depth(b) - depth(a)))
+    ops.push({ op: 'remove_group', id, keepMembers: !d.groups.some((g) => g.id === id && g.lane && d.kind === 'activity') });
   return ops;
 }
 
@@ -118,10 +120,18 @@ export function movedPositions(start: Record<string, Point>, dx: number, dy: num
   return out;
 }
 
+/** Activity diagrams are laid out automatically, in their lanes: canvas gestures never pin positions there. */
+export const unpinned = (d: Pick<Diagram, 'kind'>) => d.kind === 'activity';
+
+/** Drop the `move` ops (pins) from canvas ops on a diagram that has no pins. */
+const placeable = (d: Diagram, ops: EditOp[]) => (unpinned(d) ? ops.filter((o) => o.op !== 'move') : ops);
+
 /** Write a drag's result into the source. */
 export function commitMove(source: string, positions: Record<string, Point>): string {
+  const d = parseCached(source).diagram;
+  if (unpinned(d)) return source;
   // A node can disappear mid-drag (an agent removed it); setNodePositions throws for unknown ids.
-  const ids = new Set(parseCached(source).diagram.nodes.map((n) => n.id));
+  const ids = new Set(d.nodes.map((n) => n.id));
   const known = Object.fromEntries(Object.entries(positions).filter(([id]) => ids.has(id)));
   return Object.keys(known).length ? setNodePositions(source, known) : source;
 }
@@ -222,20 +232,38 @@ export function connectToNewNodeOps(d: Diagram, from: string, at: Point, size = 
   const fromNode = d.nodes.find((n) => n.id === from);
   const attrs: Attrs = {};
   const table = fromNode?.shape === 'table';
-  if (fromNode?.shape && !OWN_SHAPES.includes(fromNode.shape)) attrs.shape = fromNode.shape;
+  // In an activity diagram the next thing in the flow is a plain step (not another decision or signal).
+  if (fromNode?.shape && d.kind !== 'activity' && !OWN_SHAPES.includes(fromNode.shape)) attrs.shape = fromNode.shape;
   // In a class diagram a new class is named by its id; elsewhere the node gets a label to type over.
   const cls = d.kind === 'class';
   const nid = cls ? freshClassId(d) : id;
   return {
     id: nid,
-    ops: [
+    ops: placeable(d, [
       cls ? { op: 'add_node', id: nid, attrs, group: fromNode?.parent ?? null } : { op: 'add_node', id, label: d.kind === 'state' ? 'New state' : 'New node', attrs, group: fromNode?.parent ?? null },
       // From a table, a new table: a body with a key row (in `kind er` every node is one).
       ...(table ? newTableRows(id) : []),
       { op: 'add_edge', from, to: nid },
       { op: 'move', id: nid, x: Math.round(at.x - size.w / 2), y: Math.round(at.y - size.h / 2) },
-    ],
+    ]),
   };
+}
+
+/**
+ * Where a step added from the toolbar goes in an activity diagram: the lane of the selected step (or the selected
+ * lane), else the first lane; undefined for other kinds (top level).
+ */
+export function defaultLane(d: Diagram, sel: Selection): string | undefined {
+  if (d.kind !== 'activity') return undefined;
+  for (const k of sel) {
+    const r = parseRefKey(k);
+    if (r.kind === 'node') {
+      const p = d.nodes.find((n) => n.id === r.id)?.parent;
+      if (p) return p;
+    }
+    if (r.kind === 'group' && d.groups.some((g) => g.id === r.id && g.lane)) return r.id;
+  }
+  return d.groups.find((g) => g.lane)?.id;
 }
 
 /** Add a node with a shape, optionally pinned at a point (double-click on the canvas). */
@@ -287,7 +315,7 @@ export function addNodeOps(d: Diagram, opts: { shape?: string; label?: string; a
   const ops: EditOp[] = [{ op: 'add_node', id, label, attrs, group: opts.group ?? null }];
   if (table) ops.push(...newTableRows(id));
   if (opts.at) ops.push({ op: 'move', id, x: Math.round(opts.at.x - 60), y: Math.round(opts.at.y - 22) });
-  return { ops, id };
+  return { ops: placeable(d, ops), id };
 }
 
 /** Group the selected nodes (or add an empty group). New group goes in the members' common parent. */
@@ -299,6 +327,13 @@ export function addGroupOps(d: Diagram, sel: Selection): { ops: EditOp[]; id: st
     .filter((id) => d.nodes.some((n) => n.id === id));
   const parents = new Set(members.map((id) => d.nodes.find((n) => n.id === id)!.parent));
   const parent = parents.size === 1 ? [...parents][0] : null;
+  if (d.kind === 'activity') {
+    // Lanes: a new lane after the others, taking the selected steps from whichever lanes they're in.
+    const lane = freshId(d, 'lane');
+    const ops: EditOp[] = [{ op: 'add_lane', id: lane, label: 'New lane', members }];
+    if (!members.length) ops.push({ op: 'add_node', id: freshId(d, 'node'), label: 'New step', lane });
+    return { ops, id: lane };
+  }
   const id = freshId(d, 'group');
   // Members from different parents can't share a group without moving them; keep only those in the common parent.
   const kept = members.filter((m) => d.nodes.find((n) => n.id === m)!.parent === parent);
@@ -349,7 +384,7 @@ export function duplicateOps(d: Diagram, sel: Selection, boxes: Record<string, {
     const b = boxes[n.id];
     if (b) ops.push({ op: 'move', id, x: Math.round(b.x + 32), y: Math.round(b.y + 32) });
   }
-  return { ops, ids };
+  return { ops: placeable(d, ops), ids };
 }
 
 /** Apply ops, returning the new source (or the error, with its hint, for a toast). */
@@ -525,7 +560,7 @@ export function reparentOps(d: Diagram, roots: Array<{ kind: string; id: string 
     if (parentOfIn(d, r) === target) continue;
     ops.push(groupMembershipOp(r.kind as 'node' | 'group', r.id, target));
   }
-  if (!ops.length) return [];
+  if (!ops.length || unpinned(d)) return ops;
   const moved = Object.keys(positions).filter((id) => d.nodes.some((n) => n.id === id));
   const manual = d.nodes.every((n) => moved.includes(n.id) || d.positions[n.id]);
   if (manual) for (const id of moved) ops.push({ op: 'move', id, x: positions[id].x, y: positions[id].y });

@@ -12,6 +12,7 @@ import { TABLE_HEADER, TABLE_PAD_X, monoWidth, tableGeometry } from '../table.js
 import { paletteColor } from '../colors.js';
 import { edgeColor, guideColor, lineColor, type Theme } from '../style.js';
 import { BADGE_R, FRAME_LABEL_SIZE, FRAME_OP_SIZE, MSG_SIZE, NOTE_SIZE, messageLines } from '../sequence/layout.js';
+import { isAcross, laneHeader } from '../activity/layout.js';
 import { base64Encode, cssOr, groupColors, groupDepth, hash32, iconSvgDocument, nodeColors, opaque } from './common.js';
 import { CLASS_PAD_X, VIS_W, classGeometry, memberText } from '../class.js';
 import { PSEUDO } from '../outline.js';
@@ -153,6 +154,16 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
       continue;
     }
     const top = topGroup(diagram, g.id);
+    if (diagram.kind === 'activity' && g.lane) {
+      // A swimlane: a square band, and its title centred in a shaded header cell at the band's start.
+      const hs = laneHeader(diagram).size;
+      const across = isAcross(diagram);
+      const head = across ? { x: p.x, y: p.y, w: hs, h: box.h } : { x: p.x, y: p.y, w: box.w, h: hs };
+      base(id, 'rectangle', { x: p.x, y: p.y, w: box.w, h: box.h }, { strokeColor: opaque(c.stroke), backgroundColor: 'transparent', roundness: null, strokeWidth: 1 });
+      base(uid('lanehead', g.id), 'rectangle', head, { strokeColor: opaque(c.stroke), backgroundColor: c.fill ? opaque(c.fill) : 'transparent', roundness: null, strokeWidth: 1 });
+      text(uid('grouplabel', g.id), g.label, { x: head.x + head.w / 2, y: head.y + head.h / 2 }, { size: 13, color: opaque(c.text), container: uid('lanehead', g.id) });
+      continue;
+    }
     // A state machine's concurrent region is dashed and unfilled, as the SVG draws it.
     const region = diagram.kind === 'state' && isRegion(diagram, g);
     base(id, 'rectangle', { x: p.x, y: p.y, w: box.w, h: box.h }, {
@@ -250,8 +261,8 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
       return id;
     }
     if (n.shape === 'start' || n.shape === 'final' || n.shape === 'history' || n.shape === 'deep-history' || n.shape === 'bar') {
-      // Pseudo-states: a filled dot, a ring around a dot, an "H" circle, a filled bar.
-      const ink = opaque(c.colored ? c.stroke : c.theme.text);
+      // Pseudo-states (and an activity's markers): a filled dot, a ring around a dot, an "H" circle, a filled bar.
+      const ink = opaque(n.fill ? lineColor(n.fill, c.fill, c.theme) : c.colored ? c.stroke : c.theme.text);
       const fill = { ...style, strokeColor: ink, backgroundColor: ink, strokeWidth: 1 };
       if (n.shape === 'bar') return base(id, 'rectangle', { x: p.x, y: p.y, w: box.w, h: box.h }, fill).id;
       if (n.shape === 'start') return base(id, 'ellipse', { x: p.x + 2, y: p.y + 2, w: box.w - 4, h: box.h - 4 }, fill).id;
@@ -578,7 +589,7 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
     const extra = extraRank.get(el.id);
     if (extra !== undefined) return extra;
     if (el.type === 'frame') return 4; // Excalidraw keeps a frame's children below the frame itself
-    if (/^(group|grouplabel|title)-/.test(el.id)) return 1;
+    if (/^(group|grouplabel|lanehead|title)-/.test(el.id)) return 1;
     if (el.type === 'arrow' || el.id.startsWith('edgelabel-')) return 2;
     return 3;
   };

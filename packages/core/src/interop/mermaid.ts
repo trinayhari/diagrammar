@@ -2,6 +2,7 @@
  * Mermaid interop: export a diagram as a Mermaid `flowchart`, and import Mermaid flowcharts
  * (`flowchart` / `graph`) into Diagrammar source.
  */
+import { toActivity } from './activity.js';
 import type { ArrowHead, Attrs, Diagram, DiagramNode, Direction, EdgeStyle, Shape } from '../types.js';
 import { exportMermaidEr, importMermaidEr } from './mermaid-er.js';
 import { exportMermaidClass, importMermaidClass } from './mermaid-class.js';
@@ -45,7 +46,7 @@ const CLASSIC: Partial<Record<Shape, [string, string]>> = {
   hexagon: ['{{', '}}'],
   parallelogram: ['[/', '/]'],
 };
-const EXTENDED: Partial<Record<Shape, string>> = { document: 'doc', cloud: 'cloud', queue: 'h-cyl', note: 'notch-rect', person: 'person', text: 'text' };
+const EXTENDED: Partial<Record<Shape, string>> = { document: 'doc', cloud: 'cloud', queue: 'h-cyl', note: 'notch-rect', person: 'person', text: 'text', start: 'sm-circ', final: 'fr-circ', bar: 'fork', receive: 'odd' };
 const LEGACY_FALLBACK: Partial<Record<Shape, [string, string]>> = {
   document: ['[', ']'],
   cloud: ['((', '))'],
@@ -54,7 +55,15 @@ const LEGACY_FALLBACK: Partial<Record<Shape, [string, string]>> = {
   person: ['((', '))'],
   text: ['[', ']'],
   icon: ['(', ')'],
+  start: ['((', '))'],
+  final: ['(((', ')))'],
+  bar: ['[', ']'],
+  send: ['[', ']'],
+  // Mermaid's asymmetric shape is notched on the left, like an accept event.
+  receive: ['>', ']'],
 };
+/** Shapes Mermaid draws without a label (as Diagrammar does). */
+const UNLABELLED = new Set<Shape>(['start', 'final', 'bar']);
 
 /** Export a diagram as Mermaid flowchart text. */
 export function exportMermaid(diagram: Diagram, opts: MermaidExportOptions = {}): string {
@@ -82,6 +91,8 @@ export function exportMermaid(diagram: Diagram, opts: MermaidExportOptions = {})
   const out: string[] = [];
   if (diagram.title) out.push('---', `title: ${JSON.stringify(diagram.title)}`, '---');
   out.push(`flowchart ${MERMAID_DIR[diagram.direction]}`);
+  // Mermaid has no swimlanes: lanes are subgraphs, and this comment brings them back as lanes on import.
+  if (diagram.kind === 'activity') out.push(`  ${ACTIVITY_MARK}`);
 
   const nodeLine = (n: DiagramNode): string => {
     const id = mid(n.id);
@@ -89,7 +100,7 @@ export function exportMermaid(diagram: Diagram, opts: MermaidExportOptions = {})
     if (n.shape === 'icon' && opts.icons && n.icon) return `${id}@{ icon: "${n.icon}", form: "square", label: "${label}", pos: "b" }`;
     const classic = CLASSIC[n.shape];
     if (classic) return `${id}${classic[0]}"${label}"${classic[1]}`;
-    if (!opts.legacyShapes && EXTENDED[n.shape]) return `${id}@{ shape: ${EXTENDED[n.shape]}, label: "${label}" }`;
+    if (!opts.legacyShapes && EXTENDED[n.shape]) return UNLABELLED.has(n.shape) ? `${id}@{ shape: ${EXTENDED[n.shape]} }` : `${id}@{ shape: ${EXTENDED[n.shape]}, label: "${label}" }`;
     const fb = LEGACY_FALLBACK[n.shape] ?? ['(', ')'];
     return `${id}${fb[0]}"${label}"${fb[1]}`;
   };
@@ -249,6 +260,18 @@ defShapes('fr-rect subproc subprocess subroutine framed-rectangle div-rect div-p
 defShapes('cyl cylinder database db lin-cyl disk lined-cylinder datastore data-store bucket', 'cylinder');
 defShapes('h-cyl das horizontal-cylinder', 'queue');
 defShapes('circle circ dbl-circ double-circle sm-circ small-circle start fr-circ framed-circle stop f-circ filled-circle junction cross-circ crossed-circle summary', 'circle');
+/** Imported as an activity diagram, Mermaid's start/stop circles, fork bar and odd shape are its markers and accept event. */
+const ACTIVITY_SHAPES: Record<string, Shape> = {
+  'sm-circ': 'start',
+  'small-circle': 'start',
+  start: 'start',
+  'fr-circ': 'final',
+  'framed-circle': 'final',
+  stop: 'final',
+  fork: 'bar',
+  join: 'bar',
+  odd: 'receive',
+};
 defShapes('diam decision diamond question', 'diamond');
 defShapes('hex hexagon prepare', 'hexagon');
 defShapes('lean-r lean-right in-out lean-l lean-left out-in trap-b priority trapezoid trapezoid-bottom trap-t manual inv-trapezoid trapezoid-top sl-rect manual-input sloped-rectangle', 'parallelogram');
@@ -341,12 +364,22 @@ function statements(src: string): string[] {
   return out.map((s) => s.trim()).filter(Boolean);
 }
 
-/** Import a Mermaid flowchart (`flowchart` or `graph`) as Diagrammar source. */
-export function importMermaid(text: string): ImportResult {
-  return safely('Mermaid', () => importMermaidUnsafe(text));
+/** Written by exportMermaid for an activity diagram (a Mermaid comment): its subgraphs are lanes. */
+const ACTIVITY_MARK = '%% diagrammar: kind activity';
+
+/**
+ * Import a Mermaid flowchart (`flowchart` or `graph`) as Diagrammar source. `activity: true` (or our own export's
+ * `%% diagrammar: kind activity` comment) imports it as an activity diagram, subgraphs as lanes.
+ */
+export function importMermaid(text: string, opts: { activity?: boolean } = {}): ImportResult {
+  return safely('Mermaid', () => {
+    const activity = !!opts.activity || /^[ \t]*%%[ \t]*diagrammar:[ \t]*kind activity[ \t]*$/m.test(text);
+    const res = importMermaidUnsafe(text, activity);
+    return activity ? toActivity(res) : res;
+  });
 }
 
-function importMermaidUnsafe(text: string): ImportResult {
+function importMermaidUnsafe(text: string, activity = false): ImportResult {
   const warnings: string[] = [];
   const warnOnce = new Set<string>();
   const warn = (w: string) => {
@@ -735,7 +768,8 @@ function importMermaidUnsafe(text: string): ImportResult {
     if (p.img) warn('Image nodes (@{ img: ... }) were imported as plain boxes.');
     if (p.shape) {
       const s = p.shape.toLowerCase();
-      if (hasOwn(NEW_SHAPES, s)) {
+      if (activity && hasOwn(ACTIVITY_SHAPES, s)) node.shape = ACTIVITY_SHAPES[s];
+      else if (hasOwn(NEW_SHAPES, s)) {
         node.shape = NEW_SHAPES[s];
       } else {
         warn(`Mermaid shape "${p.shape}" has no Diagrammar equivalent; drew it as a box.`);

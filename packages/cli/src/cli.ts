@@ -15,7 +15,7 @@ import { createApp, startServer, type RunningServer } from './http.js';
 import { createMcpServer } from './mcp.js';
 import { launchCommand, packageVersion, shellLine } from './paths.js';
 import { EXPORT_FORMATS, EXTENSIONS, exportSource, formatFromPath, renderDiagram, type ExportFormat } from './rendering.js';
-import { FORMAT_LABEL, IMPORT_FORMATS, ImportError, convertImport, helmTemplate, isEmptyImport, parseImportFormat, phraseWarning, readImportPath } from './importing.js';
+import { FORMAT_LABEL, IMPORT_FORMATS, ImportError, checkImportKind, convertImport, helmTemplate, isEmptyImport, parseImportFormat, phraseWarning, readImportPath } from './importing.js';
 import { DiagramStore, normalizeName } from './store.js';
 import { env, isSourceFile, stripSourceExt } from './names.js';
 
@@ -112,6 +112,7 @@ Options:
       --force           Replace an existing file or diagram
       --title <text>    Diagram title
       --direction <d>   right, down, left or up
+      --kind activity   mermaid/dot/drawio: an activity diagram, top-level subgraphs as swimlanes
   -r, --render <file>   Also render the result (e.g. out.png, out.svg)
       --rbac            kubernetes/helm: also draw RBAC objects
       --fold-services   kubernetes/helm: draw a ClusterIP Service as part of the one workload behind it
@@ -576,6 +577,7 @@ async function cmdImport(argv: string[]) {
       force: { type: 'boolean' },
       title: { type: 'string' },
       direction: { type: 'string' },
+      kind: { type: 'string' },
       render: { type: 'string', short: 'r' },
       rbac: { type: 'boolean' },
       'fold-services': { type: 'boolean' },
@@ -593,6 +595,8 @@ async function cmdImport(argv: string[]) {
   if (!from) fail(`unknown import format "${fromArg}"; use one of: ${IMPORT_FORMATS.join(', ')}`);
   if (values.out && values.name) fail('pass either -o (a file) or --name (a diagram in the workspace), not both');
   if (values.direction && !['right', 'down', 'left', 'up'].includes(values.direction)) fail(`invalid direction "${values.direction}"; use right, down, left or up`);
+  const kindCheck = checkImportKind(values.kind, from!);
+  if (kindCheck.error) fail(kindCheck.error);
   if (from !== 'helm' && (values.values || values.release || values.namespace)) fail('--values, --release and --namespace are for "import helm" only');
   if (values.out && !isSourceFile(values.out.toLowerCase())) fail(`-o writes Diagrammar source; use a .dg file (e.g. ${values.out.replace(/\.[^./\\]*$/, '')}.dg), and --render for an image`);
   const dir = values.dir ?? defaultDir();
@@ -617,7 +621,7 @@ async function cmdImport(argv: string[]) {
       notes = res.notes;
       if (res.isDir) log(`Read ${res.files.length} file${res.files.length === 1 ? '' : 's'} from ${res.display}`);
     }
-    result = await convertImport(from, inputData, { title, direction: values.direction as 'right' | undefined, rbac: values.rbac, foldServices: values['fold-services'], keepGlue: values['keep-glue'] });
+    result = await convertImport(from, inputData, { title, direction: values.direction as 'right' | undefined, kind: kindCheck.kind, rbac: values.rbac, foldServices: values['fold-services'], keepGlue: values['keep-glue'] });
   } catch (e) {
     if (e instanceof ImportError) fail(`${e.message}\n${cliPhrase(e.hint)}`);
     throw e;

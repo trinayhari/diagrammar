@@ -183,7 +183,7 @@ export function completionContext(before: string, inLayout = false, inTable = fa
   }
   if (inQuotes(before)) return null;
   const head = open >= 0 ? before.slice(0, open) : before;
-  const target: Target = /^\s*group\s/.test(head) ? 'group' : ARROW_RE.test(head.split(':')[0]) ? 'edge' : 'node';
+  const target: Target = /^\s*(group|lane)\s/.test(head) ? 'group' : ARROW_RE.test(head.split(':')[0]) ? 'edge' : 'node';
   if (open >= 0 && !before.slice(open).includes(']')) {
     const inside = before.slice(open + 1);
     // split on unquoted commas

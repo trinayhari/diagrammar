@@ -40,7 +40,11 @@ export type Shape =
   | 'choice'
   | 'bar'
   | 'history'
-  | 'deep-history';
+  | 'deep-history'
+  // Activity diagrams' signals: send (arrow-ended pentagon) and receive / accept event (notched box). Their start,
+  // final and fork/join bar are the state machine's pseudo-state shapes (the same UML notation).
+  | 'send'
+  | 'receive';
 
 export const SHAPES: Shape[] = [
   'rect',
@@ -67,6 +71,8 @@ export const SHAPES: Shape[] = [
   'bar',
   'history',
   'deep-history',
+  'send',
+  'receive',
 ];
 
 export type EdgeStyle = 'solid' | 'dashed' | 'dotted';
@@ -239,6 +245,8 @@ export interface DiagramGroup {
    * header icon unless `icon` overrides it.
    */
   kind?: string;
+  /** Declared with `lane` (a swimlane of an activity diagram) rather than `group`. */
+  lane?: boolean;
   line: number;
   attrs: Attrs;
 }

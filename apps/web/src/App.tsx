@@ -15,7 +15,7 @@ import { TopBar, type Appearance, type LayoutMode } from './components/TopBar';
 import { Avatar, Button, cx, useCopy, useToast } from './components/ui';
 import { agentStatus, describeChange, initialsOf, presenceTickMs, summarize } from './lib/agents';
 import { ApiBackend, detectBackend, NotFoundError, type AgentPresence, type Backend, type DiagramMeta } from './lib/backend';
-import { addGroupOps, addNodeOps, commitMove, deleteOps, draggedNodes, duplicateOps, movedMessageId, sequenceStepOps, tryApply } from './lib/canvasOps';
+import { addGroupOps, addNodeOps, commitMove, defaultLane, deleteOps, draggedNodes, duplicateOps, movedMessageId, sequenceStepOps, tryApply } from './lib/canvasOps';
 import { diffLines, merge3 } from './lib/diff';
 import { IconCache, LayoutEngine, parseCached, displayTheme, svgFor, viewDiagnostics, type View } from './lib/engine';
 import { INTEROP_EXPORTS, download, exportFileName, exportInterop, svgToPng } from './lib/exporters';
@@ -663,7 +663,7 @@ export function App() {
   const addNode = (shape: Shape) => {
     const v = viewRef.current;
     if (!v) return;
-    const { ops, id } = addNodeOps(v.diagram, { shape });
+    const { ops, id } = addNodeOps(v.diagram, { shape, group: defaultLane(v.diagram, selRef.current) });
     applyOps(ops, { select: [`node:${id}`], editLabel: `node:${id}` });
   };
 

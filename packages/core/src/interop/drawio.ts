@@ -31,6 +31,8 @@ import {
   cssOr,
   type ImportResult,
 } from './common.js';
+import { laneHeader } from '../activity/layout.js';
+import { toActivity } from './activity.js';
 import { groupKindAttrs, iconForAwsGroup, iconForAwsShape, iconForK8sShape, iconForVendorImage } from './icons.js';
 import { paletteColor, tint } from '../colors.js';
 import { edgeColor, guideColor, lineColor, type Theme } from '../style.js';
@@ -97,6 +99,10 @@ function shapeStyle(shape: Shape): Record<string, string> {
       return { rounded: '1', arcSize: '50', whiteSpace: 'wrap', html: '1' };
     case 'text':
       return { text: flag, html: '1', align: 'center', verticalAlign: 'middle', strokeColor: 'none', fillColor: 'none', whiteSpace: 'wrap' };
+    case 'send':
+      return { shape: 'mxgraph.sysml.sendSigAct', whiteSpace: 'wrap', html: '1' };
+    case 'receive':
+      return { shape: 'mxgraph.sysml.accEvent', whiteSpace: 'wrap', html: '1' };
     default:
       return { rounded: '1', absoluteArcSize: '1', arcSize: '24', whiteSpace: 'wrap', html: '1' };
   }
@@ -161,8 +167,13 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
     const p = parentBox(g.parent && layout.groups[g.parent] ? g.parent : null);
     const a = abs(box);
     const aws = AWS_GROUP_STYLE[c.kind ?? ''];
+    // Swimlanes as draw.io's own swimlane shape: the title in a header column (flow across) or row (flow down).
+    const lane = diagram.kind === 'activity' && g.lane;
+    const across = diagram.direction === 'right' || diagram.direction === 'left';
     const style = styleString({
-      ...(aws
+      ...(lane
+        ? { swimlane: '\u0001', horizontal: across ? 0 : 1, startSize: laneHeader(diagram).size, fdLane: 1 }
+        : aws
         ? // AWS boundaries as draw.io's own AWS group shapes, which draw the group icon in the corner.
           { shape: 'mxgraph.aws4.group', grIcon: `mxgraph.aws4.${aws}`, points: AWS_GROUP_POINTS, spacingLeft: 30, spacingTop: 4 }
         : { rounded: c.radius ? 1 : 0, absoluteArcSize: 1, arcSize: c.radius * 2, spacingLeft: 10, spacingTop: 6 }),
@@ -178,6 +189,7 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
       fillColor: c.fill ? opaque(c.fill) : 'none',
       strokeColor: opaque(c.stroke),
       fontColor: opaque(c.text),
+      ...(lane ? { align: 'center', verticalAlign: 'middle', fillColor: opaque(c.fill ?? bg.background), swimlaneFillColor: opaque(bg.background) } : {}),
       dashed: c.dashed ? 1 : undefined,
       fdGroup: 1, // stays a group on re-import even when empty
       fdKind: g.kind,
@@ -211,6 +223,7 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
       return;
     }
     const c = nodeColors(n, theme);
+    // A fork bar reaching across lanes stays in its own lane (draw.io draws a child past its container's edge).
     const parent = n.parent && layout.groups[n.parent] ? n.parent : null;
     const p = parentBox(parent);
     const a = abs(box);
@@ -247,8 +260,8 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
       style = { ...shapeStyle('person'), ...colorStyle };
       geo = { x: a.x + box.w / 2 - 16, y: a.y, w: 32, h: 44 };
     } else if (n.shape === 'start' || n.shape === 'final' || n.shape === 'bar') {
-      // A state machine's start dot, final bullseye (draw.io's UML endState) and fork/join bar, filled in ink.
-      const ink = opaque(c.colored ? c.stroke : c.theme.text);
+      // A start dot, final bullseye (draw.io's UML endState) and fork/join bar, filled in ink (a fill names the ink).
+      const ink = opaque(n.fill ? lineColor(n.fill, c.fill, c.theme) : c.colored ? c.stroke : c.theme.text);
       style =
         n.shape === 'bar'
           ? { rounded: 0, html: 1, fillColor: ink, strokeColor: ink }
@@ -274,6 +287,8 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
     if (n.shape !== 'icon' && n.shape !== 'text') style.strokeWidth = 1.25;
     if (n.icon) style.fdIcon = n.icon;
     style.fdShape = n.shape; // exact round trip through draw.io (it keeps unknown style keys)
+    // An activity diagram's markers in the default ink: re-imported without a fill (the ink isn't a color the author chose).
+    if (diagram.kind === 'activity' && (n.shape === 'start' || n.shape === 'final' || n.shape === 'bar') && !c.colored && !c.filled) style.fdInk = 1;
     if (n.width) style.fdWidth = n.width;
     if (n.height) style.fdHeight = n.height;
     cellBox.set(id, geo);
@@ -1320,6 +1335,11 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
       // Diagrammar draws a person's or an icon's label below it, on the background: drop light text colors
       // that were meant to sit on the shape's fill (C4 people have white labels).
       if (colors.text && (info.shape === 'person' || info.icon) && light(colors.text)) delete colors.text;
+      // Our own markers' default ink (the theme's text color) isn't a color the author chose.
+      if (v.style.fdInk === '1') {
+        delete colors.fill;
+        delete colors.stroke;
+      }
       Object.assign(attrs, colors);
     }
     if (v.style.fdWidth) attrs.width = v.style.fdWidth;
@@ -1472,6 +1492,8 @@ async function importDrawioUnsafe(xml: string, opts: DrawioImportOptions): Promi
     spreadApart(pinned, b.positions);
   }
   const source = b.toString();
+  // An activity diagram exported by Diagrammar (its swimlanes carry fdLane) comes back as one.
+  if (cells.some((c) => c.style.fdLane === '1')) return toActivity({ source, warnings });
   // A drawing of only tables is an ER diagram: say so, so it reads (and exports to Mermaid) as one.
   const parsed = parse(source).diagram;
   if (parsed.nodes.length && parsed.nodes.every((n) => n.shape === 'table') && !parsed.kindSet) return { source: applyEdit(source, { op: 'set', key: 'kind', value: 'er' }), warnings };

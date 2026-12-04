@@ -1,0 +1,28 @@
+kind activity
+title "Employee onboarding"
+
+lane hr "HR" {
+  start [shape: start]
+  offer: Offer accepted
+  paperwork: Collect paperwork
+  split [shape: fork]
+  merged [shape: join]
+  day1: First-day welcome
+  done [shape: final]
+}
+lane it "IT" {
+  laptop: Order laptop
+  accounts: Create accounts
+  n1: Needs the signed contract [shape: note]
+}
+lane manager "Hiring manager" {
+  buddy: Assign a buddy
+  plan: Write 30-day plan
+}
+
+start -> offer -> paperwork -> split
+split -> laptop & accounts & buddy
+buddy -> plan
+laptop & accounts & plan -> merged
+merged -> day1 -> done
+n1 .. accounts

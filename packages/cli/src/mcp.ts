@@ -30,7 +30,7 @@ import { ConflictError, ExistsError, DiagrammarError, NotFoundError } from './er
 import { DATA_DIRS } from './names.js';
 import { defaultIcons, type IconRegistry } from './icons.js';
 import { packageVersion } from './paths.js';
-import { FORMAT_LABEL, IMPORT_FORMATS, IMPORT_LIMITS, ImportError, convertImport, defaultReadRoots, helmTemplate, isEmptyImport, phraseWarning, readImportPath, suggestName, type ImportFormat } from './importing.js';
+import { FORMAT_LABEL, IMPORT_FORMATS, IMPORT_LIMITS, ImportError, checkImportKind, convertImport, defaultReadRoots, helmTemplate, isEmptyImport, phraseWarning, readImportPath, suggestName, type ImportFormat } from './importing.js';
 import { EXPORT_FORMATS, exportSource, formatFromPath, renderDiagram, type ExportFormat } from './rendering.js';
 import { svgSize, svgToPng } from './png.js';
 import { normalizeName, summarizeChange, type DiagramStore } from './store.js';
@@ -321,6 +321,7 @@ export const editOpSchema = z.discriminatedUnion('op', [
       id: nodeId,
       label: z.string().optional().describe('Display text (defaults to the id); \\n breaks the line'),
       group: z.string().nullable().optional().describe('Id of the group to put it in; omit for top level'),
+      lane: z.string().nullable().optional().describe('Activity diagrams: id of the lane to put the step in (same as group)'),
       attrs: attrs.optional(),
       parent: z.string().nullable().optional().describe('Mind maps only: the topic to add it under (omit for a branch of the central topic)'),
     })
@@ -335,6 +336,7 @@ export const editOpSchema = z.discriminatedUnion('op', [
       attrs: attrPatch.optional(),
       group: z.string().nullable().optional().describe('Move into this group (null = top level)'),
       parent: z.string().nullable().optional().describe('Mind maps only: move the topic, with its subtopics, under this topic'),
+      lane: z.string().nullable().optional().describe('Activity diagrams: move the step into this lane (same as group)'),
     })
     .describe('Change a node\'s label, attributes or group, e.g. {"op":"update_node","id":"api","label":"API v2","attrs":{"color":"blue"}}; in a mind map, parent moves a topic'),
   z.object({ op: z.literal('remove_node'), id: nodeId }).describe('Remove a node and the edges touching it (in a mind map: the topic and everything under it)'),
@@ -390,6 +392,21 @@ export const editOpSchema = z.discriminatedUnion('op', [
     .object({ op: z.literal('remove_group'), id: z.string(), keepMembers: z.boolean().optional().describe('true (recommended) keeps its nodes, moving them out; false deletes them too') })
     .describe('Remove a group'),
   z
+    .object({
+      op: z.literal('add_lane'),
+      id: z.string(),
+      label: z.string().optional(),
+      attrs: attrs.optional(),
+      members: z.array(z.string()).optional().describe('Ids of existing steps to move into the new lane'),
+    })
+    .describe('Activity diagrams: add a swimlane (after the others), e.g. {"op":"add_lane","id":"legal","label":"Legal","members":["review"]}'),
+  z
+    .object({ op: z.literal('update_lane'), id: z.string(), label: z.string().optional(), attrs: attrPatch.optional() })
+    .describe('Activity diagrams: rename or recolor a lane'),
+  z
+    .object({ op: z.literal('remove_lane'), id: z.string(), keepMembers: z.boolean().optional().describe('true (default) keeps its steps but leaves them outside every lane (move them first with update_node {id, lane}); false deletes them too') })
+    .describe('Activity diagrams: remove a lane'),
+  z
     .object({ op: z.literal('set'), key: z.enum(['kind', 'title', 'direction', 'theme', 'spacing', 'autonumber', 'mirror']), value: z.union([z.string(), z.number(), z.null()]) })
     .describe(
       `Set a directive, e.g. {"op":"set","key":"direction","value":"down"}. theme: ${THEMES.join(' | ')}; null removes it. Sequence diagrams: autonumber "on" or a start number, mirror "on" | "off" | "auto"`,
@@ -437,7 +454,7 @@ export const editOpSchema = z.discriminatedUnion('op', [
     .describe('Remove a table row and the edges at it'),
   z
     .object({ op: z.literal('move'), id: nodeId, x: z.number(), y: z.number() })
-    .describe('Pin a node at x, y (top-left, px) in the layout block. Rarely needed: layout is automatic'),
+    .describe('Pin a node at x, y (top-left, px) in the layout block. Rarely needed: layout is automatic (not in activity diagrams, which have no pins)'),
   z
     .object({ op: z.literal('unpin'), ids: z.array(z.string()).optional().describe('Nodes to return to automatic layout; omit for all') })
     .describe('Remove pinned positions. Only when the user asks to re-layout'),
@@ -513,11 +530,13 @@ export function toEditOp(op: EditOpInput): EditOp {
     case 'add_edge':
     case 'add_group':
     case 'add_frame':
+    case 'add_lane':
       return { ...op, ...('label' in op ? { label: labelText(op.label) } : {}), attrs: stringifyAttrs(op.attrs) as Record<string, string> | undefined } as EditOp;
     case 'update_node':
     case 'update_edge':
     case 'update_group':
     case 'update_frame':
+    case 'update_lane':
       return { ...op, ...('label' in op ? { label: labelText(op.label) } : {}), attrs: stringifyAttrs(op.attrs) } as EditOp;
     case 'set':
       return { op: 'set', key: op.key, value: op.value === null ? null : String(op.value) };
@@ -761,7 +780,7 @@ Example: {"name": "shop/checkout", "source": "title \\"Checkout\\"\\ndirection r
       title: 'Import a diagram from another format',
       description: `Turn existing infrastructure or diagrams into a Diagrammar diagram: Terraform (.tf), Kubernetes manifests, Helm charts (rendered with helm template), Docker Compose, SQL DDL (CREATE TABLE) or a folder of migrations → an ER diagram, AWS Step Functions (an Amazon States Language definition, .asl.json, or a SAM / CloudFormation template defining AWS::StepFunctions::StateMachine or AWS::Serverless::StateMachine) → a state machine, Mermaid flowcharts, erDiagrams, sequence diagrams (as kind sequence), classDiagrams (as kind class), stateDiagrams (as kind state), C4 diagrams (kind c4) and mindmaps (kind mindmap), Graphviz DOT or draw.io files. Saves it (like create_diagram) and returns the importer's notes on what it approximated or skipped, diagnostics, a structure summary, the editor URL and a PNG. Then look at the image and tidy it with edit_diagram.
 Pass source (the text) or path (a file or folder, relative to ${cwd} or absolute). path must be inside ${readRoots.join(' or ')} (hidden files and folders are never read); for files elsewhere, read them yourself and pass source. Folders: kubernetes reads every .yaml/.yml/.json below it, terraform every .tf (modules included), sql every .sql (migrations, applied in file-name order; *.down.sql skipped); compose finds compose.yaml / docker-compose.yml. helm needs path: a chart folder (with Chart.yaml) or .tgz on disk.
-Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "path": "deploy/k8s", "name": "shop/k8s"} · {"from": "sql", "path": "db/migrations", "name": "db/schema"} · {"from": "stepfunctions", "path": "statemachine/order.asl.json"} · {"from": "helm", "path": "charts/web", "values": ["charts/web/values-prod.yaml"]} · {"from": "mermaid", "source": "flowchart LR\\n  a --> b"}`,
+Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "path": "deploy/k8s", "name": "shop/k8s"} · {"from": "sql", "path": "db/migrations", "name": "db/schema"} · {"from": "stepfunctions", "path": "statemachine/order.asl.json"} · {"from": "helm", "path": "charts/web", "values": ["charts/web/values-prod.yaml"]} · {"from": "mermaid", "source": "flowchart LR\\n  a --> b"} · {"from": "mermaid", "path": "refund.mmd", "kind": "activity"} (subgraphs as swimlanes)`,
       inputSchema: {
         from: z.enum(IMPORT_FORMATS as [ImportFormat, ...ImportFormat[]]).describe('Input format'),
         name: z.string().optional().describe('Diagram name to save as, e.g. "infra/aws". Default: from the file, folder or chart name'),
@@ -776,6 +795,7 @@ Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "pa
         keepGlue: z.boolean().optional().describe('terraform: keep glue resources (associations, attachments, policies, subnet groups…) as nodes; left out by default'),
         title: z.string().optional().describe('Diagram title (default: the importer\'s)'),
         direction: z.enum(['right', 'down', 'left', 'up']).optional().describe('Flow direction (default: the importer\'s)'),
+        kind: z.enum(['graph', 'activity']).optional().describe('mermaid/dot/drawio: "activity" imports a flowchart whose subgraphs are roles, teams or systems as an activity diagram, each top-level subgraph a swimlane. Default: a graph'),
         overwrite: z.boolean().optional().describe('Replace an existing diagram with this name'),
       },
       annotations: { destructiveHint: false, openWorldHint: false },
@@ -791,6 +811,8 @@ Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "pa
       if (args.rbac && from !== 'kubernetes' && from !== 'helm') return fail(`rbac is for from: "kubernetes" or "helm"; from is "${from}".`);
       if (args.foldServices && from !== 'kubernetes' && from !== 'helm') return fail(`foldServices is for from: "kubernetes" or "helm"; from is "${from}".`);
       if (args.keepGlue && from !== 'terraform') return fail(`keepGlue is for from: "terraform"; from is "${from}".`);
+      const kindCheck = checkImportKind(args.kind, from);
+      if (kindCheck.error) return fail(`${kindCheck.error}\nHint: pass kind: "activity" only with from: "mermaid", "dot" or "drawio" (a flowchart whose subgraphs are roles or teams), or leave it out.`);
       const ctx = { cwd, workspace: store.dir, roots: readRoots };
       let input: { text: string } | { files: { path: string; content: string }[] };
       let what: string;
@@ -820,7 +842,7 @@ Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "pa
         throw e;
       }
       const title = args.title ?? (chart ? `${chart} (Helm chart)` : undefined);
-      const result = await convertImport(from, input, { title, direction: args.direction, rbac: args.rbac, foldServices: args.foldServices, keepGlue: args.keepGlue });
+      const result = await convertImport(from, input, { title, direction: args.direction, kind: kindCheck.kind, rbac: args.rbac, foldServices: args.foldServices, keepGlue: args.keepGlue });
       const warnings = [...notes, ...result.warnings].map((w) => phraseWarning(w, 'mcp'));
       const shown = warnings.slice(0, 25).map((w) => `- ${w}`);
       if (warnings.length > shown.length) shown.push(`- … ${warnings.length - shown.length} more`);
@@ -856,7 +878,7 @@ Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "pa
           ? `\nNext: look at the image, then tidy it with edit_diagram — shorter topics (update_node), drop what doesn't matter (remove_node), move topics under better parents (update_node with parent); the structure below lists every id.`
           : parsed.kind === 'sequence'
           ? `\nNext: look at the image, then tidy it with edit_diagram — shorter labels (update_node, update_edge), drop noise (remove_edge), and use the sequence ops (move_edge, add_frame, add_note) for the flow; the structure below lists every id.`
-          : `\nNext: look at the image, then tidy it for the reader with edit_diagram — shorter labels (update_node), drop what doesn't matter (remove_node), regroup (add_group with members), label the important edges. Ids come from the input${sampleId ? ` (e.g. "${sampleId}")` : ''}; the structure below lists them all.${big ? ` With ${parsed.nodes.length} nodes this is a big picture: consider removing detail (volumes, config objects) or importing a smaller part (a sub-folder or one file) for each diagram.` : ''}`,
+          : `\nNext: look at the image, then tidy it for the reader with edit_diagram — shorter labels (update_node), drop what doesn't matter (remove_node), ${parsed.kind === 'activity' ? 'move steps between lanes (update_node {id, lane}) or add lanes (add_lane with members), put a guard on every decision branch' : 'regroup (add_group with members)'}, label the important edges. Ids come from the input${sampleId ? ` (e.g. "${sampleId}")` : ''}; the structure below lists them all.${big ? ` With ${parsed.nodes.length} nodes this is a big picture: consider removing detail (volumes, config objects) or importing a smaller part (a sub-folder or one file) for each diagram.` : ''}`,
       ];
       return { content: await diagramReport(`${existing ? 'Replaced' : 'Imported'} "${name}" from the ${what}`, name, result.source, res.version, extra) };
     }),

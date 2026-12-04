@@ -302,7 +302,7 @@ function tokenCode(stream: StringStream, state: State): string | null {
       state.directive = d[0];
       return 'keyword';
     }
-    if (stream.match(/^group(?=\s+[A-Za-z_])/) && !/^group\s*(:|->|<-|--|&|\[)/.test(stream.string.trim())) {
+    if (stream.match(/^(group|lane)(?=\s+[A-Za-z_])/) && !/^(group|lane)\s*(:|->|<-|--|&|\[)/.test(stream.string.trim())) {
       state.isGroup = true;
       return 'keyword';
     }

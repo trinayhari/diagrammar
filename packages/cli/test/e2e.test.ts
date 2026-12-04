@@ -238,6 +238,13 @@ describe('diagrammar import / export', () => {
     const mmd = spawnSync(process.execPath, [cli, 'import', 'mermaid', '-', '--direction', 'down'], { input: 'flowchart LR\n  a --> b\n', encoding: 'utf8' });
     expect(mmd.stdout).toContain('direction down');
     expect(mmd.stdout).toContain('a -> b');
+    const lanes = spawnSync(process.execPath, [cli, 'import', 'mermaid', '-', '--kind', 'activity'], { input: 'flowchart LR\n  subgraph x [Ops]\n    a --> b\n  end\n', encoding: 'utf8' });
+    expect(lanes.status).toBe(0);
+    expect(lanes.stdout).toMatch(/^kind activity\n/);
+    expect(lanes.stdout).toContain('lane x "Ops" {');
+    const wrong = spawnSync(process.execPath, [cli, 'import', 'k8s', '-', '--kind', 'activity'], { input: yaml, encoding: 'utf8' });
+    expect(wrong.status).toBe(1);
+    expect(wrong.stderr).toMatch(/kind "activity" is for from/);
   });
 
   it('saves into a workspace with --name, and explains mistakes', async () => {

@@ -1,4 +1,4 @@
-import { edgeLabelSize, layoutBounds, type Box, type EditOp, type Layout, type Point } from '@diagrammar/core';
+import { edgeLabelSize, laneHeader, layoutBounds, type Box, type EditOp, type Layout, type Point } from '@diagrammar/core';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   addNodeOps,
@@ -600,7 +600,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
         }
         return;
       }
-      if (!readOnly && kind !== 'edge' && view && (next.includes(key) || !additive)) {
+      // Swimlanes span the whole drawing: they're selected, not dragged (steps are dragged between them).
+      const laneGrab = kind === 'group' && !!view && view.diagram.kind === 'activity';
+      if (!readOnly && kind !== 'edge' && !laneGrab && view && (next.includes(key) || !additive)) {
         const ids = draggedNodes(view.diagram, next.includes(key) ? next : [key]);
         const starts: Record<string, Point> = {};
         for (const id of ids) {
@@ -665,7 +667,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
         return;
       }
       // Over another group (or out of this one), the drop changes membership: preview it and say so.
-      const over = v ? dropTargetGroup(v.diagram, v.layout.groups, world, g.roots) : g.parent;
+      let over = v ? dropTargetGroup(v.diagram, v.layout.groups, world, g.roots) : g.parent;
+      // Steps of an activity diagram always belong to a lane: off the lanes, a drop leaves them where they were.
+      if (v?.diagram.kind === 'activity' && over === null) over = g.parent;
       const r = el.current!.getBoundingClientRect();
       const target = over !== g.parent ? { group: over, at: { x: e.clientX - r.left, y: e.clientY - r.top } } : undefined;
       if (target || g.target) setGestureBoth({ ...g, target });
@@ -817,7 +821,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
     if (key) {
       // On a group: its title bar edits the label; empty space inside adds a node to the group.
       const gb = view.layout.groups[parseRefKey(key).id];
-      if (gb && at.y - gb.y < 34) {
+      const lane = view.diagram.groups.find((g) => g.id === parseRefKey(key).id)?.lane && view.diagram.kind === 'activity' ? laneHeader(view.diagram) : null;
+      const onTitle = gb && (lane ? (lane.across ? at.x - gb.x < lane.size : at.y - gb.y < lane.size) : at.y - gb.y < 34);
+      if (onTitle) {
         startEdit(key);
         return;
       }
