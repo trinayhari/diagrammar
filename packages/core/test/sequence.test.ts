@@ -299,6 +299,15 @@ describe('sequence: layout', () => {
     expect((await layoutDiagram(clean('kind sequence\na -> b'))).extras!.copies).toEqual([]);
   });
 
+  it('gives boxed heads one height, all heads one bottom, so lifelines start together', async () => {
+    const l = await layoutDiagram(clean('kind sequence\nu: User [shape: person]\napi: API\ndb: Orders [shape: cylinder]\nq: Events [shape: queue]\nu -> api -> db -> q'));
+    const { u, api, db, q } = l.nodes;
+    expect(new Set([api.h, db.h, q.h]).size).toBe(1);
+    expect(new Set([api.y, db.y, q.y]).size).toBe(1);
+    expect(new Set([u, api, db, q].map((b) => b.y + b.h)).size).toBe(1);
+    expect(new Set(l.extras!.lines!.map((li) => li.points[0].y)).size).toBe(1);
+  });
+
   it('wraps a box around its members, heads and lifelines', async () => {
     const d = clean(SRC);
     const l = await layoutDiagram(d);

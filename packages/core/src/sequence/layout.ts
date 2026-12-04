@@ -7,7 +7,7 @@
  * boxes are groups) plus `extras`: lifelines, bars, frames, notes, bottom copies of the heads and number badges.
  */
 import type { Box, Diagram, DiagramNode, EdgeRoute, Layout, LayoutExtras, Point, SequenceModel } from '../types.js';
-import { nodeGeometry } from '../layout.js';
+import { figureNode, nodeGeometry } from '../layout.js';
 import { textWidth, wrapText } from '../measure.js';
 import { flag } from './model.js';
 
@@ -65,7 +65,14 @@ export function layoutSequence(d: Diagram): Layout {
   const idx = new Map(order.map((id, i) => [id, i]));
   const byId = new Map(d.nodes.map((n) => [n.id, n]));
   const nodes = order.map((id) => byId.get(id)!) as DiagramNode[];
-  const geo = nodes.map((n) => nodeGeometry(n));
+  const geo = nodes.map((n) => ({ ...nodeGeometry(n) }));
+  // Heads drawn as boxes (rect, cylinder, queue…) share one height, so their tops and bottoms line up, as in UML
+  // tools; people and icon tiles keep theirs (their label sits under the figure), aligned by the bottom.
+  const boxed = nodes.map((n) => !figureNode(n) && n.shape !== 'text' && !n.height);
+  const boxH = Math.max(0, ...geo.filter((_, i) => boxed[i]).map((g) => g.h));
+  geo.forEach((g, i) => {
+    if (boxed[i]) g.h = boxH;
+  });
   const edges = new Map(d.edges.map((e) => [e.id, e]));
   const notes = new Map(seq.notes.map((n) => [n.id, n]));
   const N = nodes.length;

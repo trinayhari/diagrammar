@@ -92,33 +92,6 @@ Rendered with `diagrammar render` from the sources in [docs/images](docs/images)
 | ![Refund decision flowchart](docs/images/refund-decision.png) | ![Terraform import, dark theme](docs/images/terraform-import.png) |
 | **Flowchart**: decisions, a note, coloured outcomes. | **Imported from Terraform** (`diagrammar import terraform`), dark theme. |
 
-### Diagram kinds
-
-Most diagrams are graphs: things and how they connect (no `kind` line needed). For other questions, the first
-line names the kind, and agents pick it from the table in [docs/SYNTAX.md](docs/SYNTAX.md#choosing-a-kind):
-
-- **`kind sequence`**: who calls whom, in what order. Participants side by side, messages top to bottom in line
-  order, with `alt`/`loop`/`par` frames, notes, activation bars, boxes and numbering. Imports and exports Mermaid
-  `sequenceDiagram`; in the editor, dragging a participant or a message reorders its line.
-  Reference: [docs/kinds/sequence.md](docs/kinds/sequence.md).
-
-  ```
-  kind sequence
-  user: User [shape: person]
-  api: API
-  user -> api: POST /login [activate]
-  alt "password ok" {
-    api ..> user: 200 + cookie [deactivate]
-  } else "wrong password" {
-    api ..> user: 401 [deactivate]
-  }
-  ```
-
-| | |
-|---|---|
-| ![Sign in with OAuth 2.0, a sequence diagram](docs/images/sequence-oauth.png) | ![Checkout with card payment, a sequence diagram](docs/images/sequence-checkout.png) |
-| **OAuth login** ([source](docs/images/sequence-oauth.dg)): a box, activations, a note, alt/else, numbering. | **Checkout** ([source](docs/images/sequence-checkout.dg)): a retry loop, alt/else, an async event. |
-
 <details>
 <summary>More: serverless on AWS, sketch theme, the editor in dark mode, connecting an agent</summary>
 
@@ -160,6 +133,28 @@ users.org_id -> organizations.id
 ![A SaaS billing schema, dark theme](docs/images/er-saas-billing-dark.png)
 
 </details>
+
+**Sequence diagrams (`kind sequence`)** show who calls whom, in what order: participants side by side, messages
+top to bottom in line order, with `alt`/`loop`/`par` frames, notes, activation bars, boxes and numbering. Imports
+and exports Mermaid `sequenceDiagram`; in the editor, dragging a participant or a message reorders its line.
+Reference: [docs/kinds/sequence.md](docs/kinds/sequence.md).
+
+```
+kind sequence
+user: User [shape: person]
+api: API
+user -> api: POST /login [activate]
+alt "password ok" {
+  api ..> user: 200 + cookie [deactivate]
+} else "wrong password" {
+  api ..> user: 401 [deactivate]
+}
+```
+
+| | |
+|---|---|
+| ![Sign in with OAuth 2.0, a sequence diagram](docs/images/sequence-oauth.png) | ![Checkout with card payment, a sequence diagram](docs/images/sequence-checkout.png) |
+| **OAuth login** ([source](docs/images/sequence-oauth.dg)): a box, activations, a note, alt/else, numbering. | **Checkout** ([source](docs/images/sequence-checkout.dg)): a retry loop, alt/else, an async event. |
 
 ## Command line
 
@@ -295,7 +290,7 @@ Server) is a good MCP server for one-shot cloud diagrams, built on the Python
 | Other inputs | Mermaid, Graphviz DOT, draw.io | – |
 | Outputs | SVG, PNG, draw.io, Mermaid, Excalidraw | PNG, draw.io |
 | Icons | The current official AWS (850+ incl. resources and group icons), Azure (600+), Google Cloud and Kubernetes icon sets, plus thousands of product/brand logos and generic icons | The `diagrams` package's 2000+ AWS, GCP, Azure, Kubernetes and on-prem icons |
-| Diagram kinds | Architecture, infrastructure, flowcharts, data flows, database schemas (ER) | Infrastructure, plus what the `diagrams` package can draw |
+| Diagram kinds | Architecture, infrastructure, flowcharts, data flows, database schemas (ER), sequence diagrams | Infrastructure, plus what the `diagrams` package can draw |
 | License | MIT | Apache-2.0 |
 
 Pick diagram-mcp-server when you need on-prem and SaaS icon sets Diagrammar doesn't have, in a picture you won't
