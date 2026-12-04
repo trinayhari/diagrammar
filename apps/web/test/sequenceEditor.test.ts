@@ -103,3 +103,22 @@ describe('sequence history summaries', () => {
     expect(summarizeChange('a -> b', 'a -> b\nc')).toBe('Added 1 node');
   });
 });
+
+describe('sequence hit-testing', () => {
+  /** A fake element chain, innermost first, supporting `[data-fd-kind]` and `[data-fd-kind="x"]` lookups. */
+  const el = (chain: Array<Record<string, string>>) => ({
+    closest: (sel: string) => {
+      const m = /^\[data-fd-kind(?:="([^"]+)")?\]$/.exec(sel);
+      if (!m) return null;
+      const hit = chain.find((a) => 'data-fd-kind' in a && (!m[1] || a['data-fd-kind'] === m[1]));
+      return hit ? { getAttribute: (n: string) => hit[n] ?? null } : null;
+    },
+  });
+  it("a message's label or number selects the message", async () => {
+    const { hitKey } = await import('../src/lib/model');
+    const edge = { 'data-fd-kind': 'edge', 'data-fd-id': 'api->db#2' };
+    expect(hitKey(el([{ 'data-fd-kind': 'edge-label' }, edge]))).toBe('edge:api->db#2');
+    expect(hitKey(el([{ 'data-fd-kind': 'badge' }, edge]))).toBe('edge:api->db#2');
+    expect(hitKey(el([{ 'data-fd-kind': 'lifeline' }]))).toBeNull();
+  });
+});

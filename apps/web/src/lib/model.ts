@@ -102,6 +102,11 @@ export function hitKey(target: unknown): string | null {
     const table = el.getAttribute('data-fd-table');
     return table ? `node:${table}` : null;
   }
+  // A part of an edge (its label, a sequence message's number) selects the edge it belongs to.
+  if (kind === 'edge-label' || kind === 'badge') {
+    const edge = (target as HitElement).closest('[data-fd-kind="edge"]');
+    return edge ? `edge:${edge.getAttribute('data-fd-id')}` : null;
+  }
   if (!['node', 'edge', 'group'].includes(kind)) return null;
   return `${kind}:${el.getAttribute('data-fd-id')}`;
 }

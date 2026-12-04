@@ -574,6 +574,12 @@ export function sequenceStepOps(d: Diagram, sel: Selection, dx: number, dy: numb
     }
     const target = step([...new Set(order.map((id) => parentOf(id) ?? id))], r.id);
     if (!target) return [];
+    // Next to a box: step into it, at its near end (another step moves it on inside, or out again).
+    if (r.kind === 'node' && d.groups.some((g) => g.id === target)) {
+      const members = order.filter((id) => parentOf(id) === target);
+      const edge = dx < 0 ? members[members.length - 1] : members[0];
+      if (edge) return [{ op: 'update_node', id: r.id, group: target }, dx < 0 ? { op: 'reorder_node', id: r.id, after: edge } : { op: 'reorder_node', id: r.id, before: edge }];
+    }
     return [dx < 0 ? { op: 'reorder_node', id: r.id, before: target } : { op: 'reorder_node', id: r.id, after: target }];
   }
   return [];

@@ -212,6 +212,8 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
           validFor: /^\w*$/,
         };
       case 'ref':
+        // Notes and activations name participants only, never boxes.
+        if (/^\s*(note|activate|deactivate)\s/.test(before)) return { from, options: ids().filter((o) => o.type === 'variable'), validFor: /^[\w.-]*$/ };
         return rowRef(c.prefix) ?? { from, options: ids(), validFor: /^[\w.-]*$/ };
       case 'notePosition':
         if (!sequence()) return null;

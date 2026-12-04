@@ -621,7 +621,7 @@ export function Inspector(props: InspectorProps) {
                     <button
                       type="button"
                       key={flag}
-                      className={cx('seg', on && 'on')}
+                      className={cx('seg seg-text', on && 'on')}
                       onClick={() => apply([{ op: 'update_edge', id: e.id, attrs: { [flag]: on ? null : 'true' } }])}
                       data-tip={tip}
                       aria-label={tip}

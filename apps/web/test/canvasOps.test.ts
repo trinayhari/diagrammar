@@ -265,14 +265,24 @@ a -> b: four
 
   it('arrow keys step a participant or a message one place', () => {
     const d = parse(seq).diagram;
-    // a box is one step from outside, and its members step out of it at its ends
-    expect(sequenceStepOps(d, ['node:user'], 1, 0)).toEqual([{ op: 'reorder_node', id: 'user', after: 'app' }]);
+    // next to a box, a participant steps into it at the near end; its members step out of it at its ends
+    expect(sequenceStepOps(d, ['node:user'], 1, 0)).toEqual([
+      { op: 'update_node', id: 'user', group: 'app' },
+      { op: 'reorder_node', id: 'user', before: 'web' },
+    ]);
     expect(sequenceStepOps(d, ['node:web'], 1, 0)).toEqual([{ op: 'reorder_node', id: 'web', after: 'db' }]);
     expect(sequenceStepOps(d, ['node:web'], -1, 0)).toEqual([
       { op: 'update_node', id: 'web', group: null },
       { op: 'reorder_node', id: 'web', before: 'app' },
     ]);
-    expect(sequenceStepOps(d, ['node:idp'], -1, 0)).toEqual([{ op: 'reorder_node', id: 'idp', before: 'app' }]);
+    expect(sequenceStepOps(d, ['node:idp'], -1, 0)).toEqual([
+      { op: 'update_node', id: 'idp', group: 'app' },
+      { op: 'reorder_node', id: 'idp', after: 'db' },
+    ]);
+    const into = tryApply(seq, sequenceStepOps(d, ['node:idp'], -1, 0));
+    const inside = 'source' in into ? parse(into.source).diagram : d;
+    expect(inside.sequence!.participants).toEqual(['user', 'web', 'db', 'idp']);
+    expect(inside.nodes.find((n) => n.id === 'idp')!.parent).toBe('app');
     expect(sequenceStepOps(d, ['node:idp'], 1, 0)).toEqual([]);
     expect(sequenceStepOps(d, ['group:app'], 1, 0)).toEqual([{ op: 'reorder_node', id: 'app', after: 'idp' }]);
     expect(sequenceStepOps(d, ['edge:db->web'], 0, -1)).toEqual([{ op: 'move_edge', id: 'db->web', before: 'web->db' }]);
