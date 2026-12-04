@@ -8,3 +8,9 @@ coverage
 test-results
 playwright-report
 .package.json.monorepo
+# AWS and Google Cloud icon artwork: their vendors don't allow redistributing it (packages/icons/NOTICE).
+# `pnpm icons:fetch` downloads it into the CLI's cache; build:icons writes these locally.
+packages/icons/sets/aws.json
+packages/icons/sets/gcp.json
+apps/site/public/icons/aws-*.svg
+apps/site/public/icons/gcp-*.svg

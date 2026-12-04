@@ -301,4 +301,4 @@ coloured group titles.
 ## 6. Files
 - `brand/mark*.svg`, `brand/lockup-*.svg`, `brand/wordmark.svg`, `brand/app-icon*.svg`, `brand/favicon-16.svg`, `brand/favicon-32.svg`
 - `brand/img/` generated renders (hero-diagram, card-code, card-hand, card-agent); the editor artboard's export is the site's `apps/site/media/editor-screenshot.png`
-- `brand/logos/` Iconify logos (formats, agents, Stripe); the site's vendor icons are exported from `packages/icons/sets` by `apps/site/scripts/make-assets.mjs`
+- `brand/logos/` Iconify logos (formats, agents, Stripe); the site's vendor icons are exported by `apps/site/scripts/make-assets.mjs` (Azure, Kubernetes, from `packages/icons/sets`) and `vendor-icons.mjs` (AWS, Google Cloud, downloaded; not committed)

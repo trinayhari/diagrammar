@@ -4,7 +4,7 @@
 //     <prefix>.meta.json; no artwork), so search and placeholders work before the icons are downloaded on first use
 //   - the vendors' terms (LICENSES/), which NOTICE points to
 // test/pack.test.ts checks that no AWS or Google Cloud artwork ends up in the package.
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,14 +23,8 @@ for (const s of OFFICIAL_ICON_SETS) {
     copyFileSync(join(icons, s.file), join(out, `${s.prefix}.json`));
     shipped.push(`${s.prefix} (${s.total} icons)`);
   } else {
-    const set = JSON.parse(readFileSync(join(icons, s.file), 'utf8'));
-    const names = {
-      prefix: s.prefix,
-      version: s.version,
-      icons: Object.keys(set.icons),
-      aliases: Object.fromEntries(Object.entries(set.aliases ?? {}).map(([a, v]) => [a, v.parent])),
-    };
-    writeFileSync(join(out, `${s.prefix}.names.json`), JSON.stringify(names) + '\n');
+    // Committed in packages/icons (the artwork itself isn't in the repository).
+    copyFileSync(join(icons, 'sets', `${s.prefix}.names.json`), join(out, `${s.prefix}.names.json`));
     shipped.push(`${s.prefix} (names only; downloaded on first use)`);
   }
 }

@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { requireOfficialSetPath } from '@diagrammar/icons/locate';
 import { ensureBuilt, pkg } from './build.js';
 import { tempDir } from './helpers.js';
 
@@ -86,7 +87,8 @@ describe('npm pack', () => {
     const sets = join(pkg, '..', 'icons', 'sets');
     const samples: string[] = [];
     for (const prefix of ['aws', 'gcp']) {
-      const set = JSON.parse(readFileSync(join(sets, `${prefix}.json`), 'utf8')) as { icons: Record<string, { body: string }> };
+      // Not in the repository: the download `pnpm icons:fetch` caches.
+      const set = JSON.parse(readFileSync(requireOfficialSetPath(prefix), 'utf8')) as { icons: Record<string, { body: string }> };
       const bodies = Object.values(set.icons);
       // Path data from icons across the set: long enough to be unique to the artwork.
       for (let i = 0; i < bodies.length; i += Math.max(1, Math.floor(bodies.length / 40))) {

@@ -1,0 +1,23 @@
+Diagrammar
+==========
+
+Diagrammar's code is MIT licensed (LICENSE), © Trinayaan Hariharan. This repository also contains third-party
+material under its own terms:
+
+- packages/icons: the official cloud icon sets. Azure's and the Kubernetes icons are committed; AWS's and Google
+  Cloud's are not (their vendors don't allow redistributing them) and are downloaded with `pnpm icons:fetch` or by
+  the CLI on first use. See packages/icons/NOTICE and packages/icons/LICENSES/.
+- Fonts: Geist, Geist Mono and Geist Pixel, © Vercel, SIL Open Font License 1.1 (https://github.com/vercel/geist-font):
+  packages/cli/fonts, apps/site/src/fonts and apps/site/scripts/fonts (each with its OFL.txt).
+- brand/logos and apps/web/src/assets/clients: product and format logos taken unmodified from Iconify icon sets:
+  - Iconify `logos` (SVG Logos by Gil Barbara, CC0 1.0, https://github.com/gilbarbara/logos): claude, docker,
+    github, helm, kubernetes, mermaid, openai, stripe, svg, terraform, vscode
+  - Iconify `simple-icons` (Simple Icons, CC0 1.0, https://github.com/simple-icons/simple-icons): cursor, drawio
+  - Iconify `devicon` (Devicon, MIT, https://github.com/devicons/devicon): excalidraw
+  - Iconify `lucide` (Lucide, ISC, https://github.com/lucide-icons/lucide): dot (git-fork), http (globe), png (image)
+  apps/site/public/logos holds copies of some of them.
+- The editor and the CLI draw other icons from the @iconify-json packages they depend on (logos, simple-icons,
+  lucide, devicon, mdi), each under its own license.
+
+The logos and icons are trademarks of their owners and are used to name the tools and services Diagrammar works with
+or draws; that doesn't imply endorsement.

@@ -4,8 +4,9 @@
   "type": "module",
   "packageManager": "pnpm@10.0.0",
   "scripts": {
+    "icons:fetch": "pnpm --filter @diagrammar/icons run vendor:fetch",
     "build": "pnpm -r build",
-    "test": "pnpm -r test",
+    "test": "pnpm icons:fetch && pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "dev": "pnpm --filter @diagrammar/web dev"
   },

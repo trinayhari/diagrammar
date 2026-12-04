@@ -12,8 +12,10 @@
  *   1. $DIAGRAMMAR_ICONS_DIR: <prefix>.json or <prefix>-<version>.json (a copy of a cache or of packages/icons/sets);
  *      the vendor's zips there are used instead of downloading them (for machines without internet)
  *   2. the package's dist/icons (the bundled sets)
- *   3. the source checkout's packages/icons/sets (the monorepo, so tests and the editor work offline)
+ *   3. the source checkout's packages/icons/sets (the monorepo: Azure and Kubernetes; AWS and Google Cloud only when
+ *      built there with build:icons, since they aren't committed)
  *   4. the cache: $DIAGRAMMAR_ICON_CACHE, else $XDG_CACHE_HOME/diagrammar/icons, else ~/.cache/diagrammar/icons
+ *      (in the monorepo, `pnpm icons:fetch` fills it the same way a first-use download does)
  * $DIAGRAMMAR_ICONS_DOWNLOAD=0 turns off downloading on first use (`diagrammar icons install` still downloads).
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -101,7 +103,10 @@ export interface DownloadProgress {
 
 type Listener = (prefix: string, state: OfficialSetState) => void;
 
-/** $DIAGRAMMAR_ICON_CACHE, else $XDG_CACHE_HOME/diagrammar/icons, else ~/.cache/diagrammar/icons (%LOCALAPPDATA% on Windows). */
+/**
+ * $DIAGRAMMAR_ICON_CACHE, else $XDG_CACHE_HOME/diagrammar/icons, else ~/.cache/diagrammar/icons (%LOCALAPPDATA% on Windows).
+ * packages/icons/locate.js has the same rule for the repository's scripts and tests (a test checks they agree).
+ */
 export function iconCacheDir(): string {
   const own = env('ICON_CACHE');
   if (own) return resolve(own);

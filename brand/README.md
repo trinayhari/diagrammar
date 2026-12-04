@@ -39,8 +39,8 @@ PNG exports of every SVG, 512 and 1024 px on the long side, are in [png/](png) (
 ## Imagery and logos
 
 - [img/](img): glossy voxel renders for the landing page (generated; 1536×1024 on `#F8F8F8`).
-- [logos/](logos): product and format logos from Iconify's `logos`, `simple-icons` and `lucide` sets, under their
-  own licences.
+- [logos/](logos): product and format logos from Iconify's `logos`, `simple-icons`, `devicon` and `lucide` sets, under their
+  own licences (the root [NOTICE](../NOTICE) lists each logo's set and license).
 
 ## Regenerating
 

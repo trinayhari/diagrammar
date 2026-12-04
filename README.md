@@ -79,7 +79,9 @@ node packages/cli/dist/cli.js serve --dir ./diagrams --open
 cd packages/cli && npm link && cd ../..     # optional: a `diagrammar` command that runs this checkout
 ```
 
-A checkout uses the icon sets built into `packages/icons/sets`, so nothing is downloaded.
+AWS's and Google's terms don't allow redistributing their icons, so they aren't in the repository: a checkout
+downloads them on first use like the published CLI, or ahead of time with `pnpm icons:fetch` (the tests and the
+landing page need them; `pnpm test` runs it for you).
 
 ## Use with your agent
 
@@ -261,11 +263,12 @@ contract between the packages: the HTTP API, events, MCP behaviour and core expo
 
 ```bash
 pnpm install
+pnpm icons:fetch                       # once: the AWS and Google Cloud icons (not committed), into ~/.cache/diagrammar/icons
 pnpm -r build                          # core, editor, then the CLI (which bundles the editor)
 pnpm dev                               # editor dev server on :5173 (proxies /api and /mcp to :5178)
 pnpm --filter @diagrammar/site dev     # the landing page on :5173 (apps/site)
 node packages/cli/dist/cli.js serve    # the real server, for the dev editor or on its own
-pnpm -r typecheck && pnpm -r test      # vitest across packages
+pnpm -r typecheck && pnpm test        # vitest across packages (fetches the icons first if needed)
 pnpm --filter @diagrammar/web e2e      # Playwright: real server + Chrome + an MCP agent (after a build)
 pnpm --filter @diagrammar/core gen-docs  # regenerate docs/SYNTAX.md after changing the guide
 ```
@@ -290,6 +293,6 @@ theme. The landing page is [apps/site](apps/site).
 [MIT](LICENSE) © Trinayaan Hariharan. The bundled Geist fonts are under the SIL Open Font License 1.1
 ([packages/cli/fonts/OFL.txt](packages/cli/fonts/OFL.txt)). The npm package ships Azure's icons (Microsoft allows
 copying and distributing them for architecture diagrams) and the Kubernetes icons (Apache-2.0); AWS and Google Cloud
-icons aren't redistributed: the CLI downloads them from the vendors, under the vendors' terms, on first use (see
-[packages/cli/NOTICE](packages/cli/NOTICE) and [packages/icons/NOTICE](packages/icons/NOTICE)). The other icons come
-from their Iconify sets under their own licenses.
+icons aren't redistributed, here or on npm: the CLI downloads them from the vendors, under the vendors' terms, on
+first use (see [packages/cli/NOTICE](packages/cli/NOTICE) and [packages/icons/NOTICE](packages/icons/NOTICE)). The
+other icons and the logos in `brand/logos` come from their Iconify sets under their own licenses ([NOTICE](NOTICE)).

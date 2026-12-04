@@ -14,6 +14,13 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # AWS and Google Cloud icons aren't in the repository (their vendors don't allow redistributing them): download
+      # the pinned releases once, as the CLI does on first use, and keep the converted sets between runs.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/diagrammar/icons
+          key: icons-${{ hashFiles('packages/icons/index.js') }}
+      - run: pnpm icons:fetch
       - run: pnpm -r build
       - run: pnpm -r typecheck
       - run: pnpm -r test

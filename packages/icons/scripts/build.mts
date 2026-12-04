@@ -1,44 +1,25 @@
 /**
  * Builds sets/{aws,azure,gcp,k8s}.json (Iconify JSON) and their sets/*.meta.json from the vendors' official
- * downloads (src/sources.ts pins each one), plus index.js, the manifest the server and the editor read. The
- * conversion itself is src/convert.ts, which the published CLI also runs to download the AWS and Google Cloud icons
- * on first use.
+ * downloads (src/sources.ts pins each one), plus index.js, the manifest the server and the editor read, and
+ * sets/{aws,gcp}.names.json (names only). The conversion itself is src/convert.ts, which the published CLI also runs
+ * to download the AWS and Google Cloud icons on first use. sets/aws.json and sets/gcp.json are git-ignored: their
+ * vendors don't allow redistributing them (../NOTICE); everyone else gets them with `pnpm icons:fetch`.
  *
  *   pnpm --filter @diagrammar/icons build:icons                  # download (cached in .cache/), convert, write
  *   pnpm --filter @diagrammar/icons build:icons --update-hashes  # accept new downloads at the pinned URLs
  *   pnpm --filter @diagrammar/icons check-sources                # is a newer release out?
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { SET_INFO, convertAws, convertAzure, convertGcp, convertK8s, serializeSet, unzipSvgs, type SetBuilder, type SetInfo } from '../src/convert.ts';
 import { AWS, AZURE, GCP, K8S, type ZipSource } from '../src/sources.ts';
+import { ROOT, download as get } from './download.mts';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const CACHE = join(ROOT, '.cache');
 const OUT = join(ROOT, 'sets');
 const args = new Set(process.argv.slice(2));
 const UPDATE = args.has('--update-hashes');
-
-async function download(url: string, file: string, sha256?: string): Promise<Buffer> {
-  mkdirSync(CACHE, { recursive: true });
-  const path = join(CACHE, file);
-  let buf: Buffer;
-  if (existsSync(path)) buf = readFileSync(path);
-  else {
-    const res = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0 (diagrammar icons build)' } });
-    if (!res.ok) throw new Error(`GET ${url}: ${res.status}`);
-    buf = Buffer.from(await res.arrayBuffer());
-    writeFileSync(path, buf);
-  }
-  const got = createHash('sha256').update(buf).digest('hex');
-  if (sha256 && got !== sha256) {
-    if (UPDATE) console.log(`  ${file}: new sha256 ${got}, ${buf.length} bytes (update src/sources.ts)`);
-    else throw new Error(`${url} changed: sha256 ${got}, expected ${sha256}. Run with --update-hashes to accept it.`);
-  }
-  return buf;
-}
+const download = (url: string, file: string, sha256?: string) => get(url, file, sha256, { update: UPDATE });
 
 const unzip = async (src: ZipSource, file: string) => unzipSvgs(new Uint8Array(await download(src.url, file, src.sha256)));
 
@@ -52,6 +33,13 @@ function write(set: SetBuilder, info: SetInfo) {
   );
   if (args.has('--verbose')) for (const s of set.skipped) console.log(`  skipped ${s}`);
   return { ...info, total: out.total, aliases: out.aliases, bytes: out.bytes, sha256: createHash('sha256').update(out.json).digest('hex') };
+}
+
+/** The names of a set the npm package may not ship (no artwork): committed, so search works before a download. */
+function writeNames(prefix: string, version: string) {
+  const set = JSON.parse(readFileSync(join(OUT, `${prefix}.json`), 'utf8')) as { icons: Record<string, unknown>; aliases?: Record<string, { parent: string }> };
+  const names = { prefix, version, icons: Object.keys(set.icons), aliases: Object.fromEntries(Object.entries(set.aliases ?? {}).map(([a, v]) => [a, v.parent])) };
+  writeFileSync(join(OUT, `${prefix}.names.json`), JSON.stringify(names) + '\n');
 }
 
 async function checkSources() {
@@ -96,6 +84,7 @@ async function main() {
     },
     { ...write(await convertK8s(k8sFile), SET_INFO.k8s), redistributable: K8S.redistributable, download: undefined },
   ];
+  for (const b of built) if (!b.redistributable) writeNames(b.prefix, b.version);
   const manifest = built.map(({ prefix, name, version, released, release, page, author, license, description, samples, total, aliases, bytes, sha256, redistributable, download }) => ({
     prefix,
     name,
