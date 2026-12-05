@@ -13,6 +13,8 @@ import {
 } from './layout.js';
 import { renderSequenceBody } from './sequence/render.js';
 import { textWidth } from './measure.js';
+import { ACTIVITY_LINE, ACTIVITY_SIZE, activityHeight, choiceGeometry } from './layout.js';
+import { CLASS_NAME_SIZE, CLASS_PAD_X, CLASS_STEREO_SIZE, MEMBER_NOTE_LINE, MEMBER_NOTE_SIZE, MEMBER_SIZE, VIS_W, classGeometry, memberText } from './class.js';
 import {
   BADGE_GAP,
   BADGE_H,
@@ -28,7 +30,7 @@ import {
   TABLE_TITLE_SIZE,
   tableGeometry,
 } from './table.js';
-import { HEX_INSET, NODE_RADIUS, NOTE_FOLD, PERSON_BODY, PERSON_FIGURE, PERSON_HEAD, SKEW, TILE_RADIUS, cylinderLid, documentWave, queueCap } from './outline.js';
+import { CLASS_RADIUS, PSEUDO, HEX_INSET, NODE_RADIUS, NOTE_FOLD, PERSON_BODY, PERSON_FIGURE, PERSON_HEAD, SKEW, TILE_RADIUS, cylinderLid, documentWave, queueCap } from './outline.js';
 import {
   THEME_DEFS,
   edgeColor,
@@ -103,7 +105,7 @@ export function renderSvg(d: Diagram, layout: Layout, opts: RenderOptions = {}):
   out.push('<g class="fd-groups">');
   for (const g of [...d.groups].sort((a, c) => depth(a) - depth(c))) {
     const box = layout.groups[g.id];
-    if (box) out.push(renderGroup(g, box, theme, depth(g), opts));
+    if (box) out.push(renderGroup(g, box, theme, depth(g), opts, d.kind === 'state' ? (isRegion(d, g) ? 'region' : 'composite') : undefined));
   }
   out.push('</g>');
 
@@ -145,12 +147,25 @@ const CHIP = { light: '#eaf0fd', dark: '#1c2340', darkText: '#9eb1ff' };
 const CUBE_GLYPH =
   '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>';
 
-export function renderGroup(g: DiagramGroup, box: Box, t: Theme, depth: number, opts: RenderOptions): string {
+/**
+ * A state machine's concurrent region: a group inside a composite state whose children are all groups (two or
+ * more), as Mermaid's `--` and a Step Functions Parallel's branches are.
+ */
+export function isRegion(d: Diagram, g: DiagramGroup): boolean {
+  if (!g.parent) return false;
+  const siblings = d.groups.filter((x) => x.parent === g.parent);
+  return siblings.length >= 2 && !d.nodes.some((n) => n.parent === g.parent);
+}
+
+export function renderGroup(g: DiagramGroup, box: Box, t: Theme, depth: number, opts: RenderOptions, state?: 'composite' | 'region'): string {
   const st = groupStyle(g, depth, t);
   const hd = groupHeader(g);
   const sw = st.strokeWidth;
+  // In a state machine a group is a composite state (a divider under its name) or a dashed concurrent region.
+  const dash = state === 'region' ? '5 4' : st.dash;
   let s = `<g data-fd-kind="group" data-fd-id="${esc(g.id)}"${st.kind ? ` data-fd-group-kind="${st.kind}"` : ''}>`;
-  s += `<rect x="${r(box.x)}" y="${r(box.y)}" width="${r(box.w)}" height="${r(box.h)}"${st.radius ? ` rx="${st.radius}"` : ''} fill="${st.fill}" stroke="${st.stroke}" stroke-width="${sw}"${st.dash ? ` stroke-dasharray="${st.dash}"` : ''}/>`;
+  s += `<rect x="${r(box.x)}" y="${r(box.y)}" width="${r(box.w)}" height="${r(box.h)}"${st.radius ? ` rx="${st.radius}"` : ''} fill="${state === 'region' ? 'none' : st.fill}" stroke="${st.stroke}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
+  if (state === 'composite') s += `<path d="M${r(box.x)},${r(box.y + 32)}L${r(box.x + box.w)},${r(box.y + 32)}" stroke="${st.stroke}" stroke-width="${sw}"/>`;
   if (hd.icon) {
     const ic = hd.icon;
     s += iconSvg(ic.name, box.x + ic.x, box.y + ic.y, ic.size, opts, g.id, st.title, t, ic.own);
@@ -195,12 +210,16 @@ function roundedPath(pts: Point[], radius = 8): string {
 }
 
 /** Length of an arrow head along the line: a filled triangle 8 × 8 (10 × 10 on thick edges); a diamond 10 × 7. */
-export function arrowLength(kind: string, thickness: number): number {
+export function arrowLength(kind: string, thickness: number, uml = false): number {
   switch (kind) {
     case 'arrow':
       return Math.max(8, 8 + (thickness - 1.5) * 2);
     case 'diamond':
-      return 10 + Math.max(0, thickness - 1.5) * 2;
+    case 'hollow-diamond':
+      // A composition's or aggregation's diamond (`rel`) is drawn UML-sized, a third longer.
+      return (uml ? 14 : 10) + Math.max(0, thickness - 1.5) * 2;
+    case 'triangle':
+      return 12 + Math.max(0, thickness - 1.5) * 2;
     case 'circle':
       return 7;
     case 'open':
@@ -214,7 +233,7 @@ export function arrowLength(kind: string, thickness: number): number {
 /** Crow's-foot marks, measured back along the line from the border: bars, the foot's three prongs, the open circle. */
 const CROW = { foot: 12, spread: 6.5, r: 3.75 };
 
-export function arrowHead(kind: string, tip: Point, from: Point, color: string, bg: string, thickness: number, spread = CROW.spread): string {
+export function arrowHead(kind: string, tip: Point, from: Point, color: string, bg: string, thickness: number, spread = CROW.spread, uml = false): string {
   if (kind === 'none') return '';
   const ang = Math.atan2(tip.y - from.y, tip.x - from.x);
   const pt = (along: number, across: number) => ({
@@ -232,9 +251,20 @@ export function arrowHead(kind: string, tip: Point, from: Point, color: string, 
       return `<path d="M${r(a.x)},${r(a.y)}L${r(tip.x)},${r(tip.y)}L${r(c.x)},${r(c.y)}" fill="none" stroke="${color}" stroke-width="${Math.max(1.5, thickness)}" stroke-linecap="round" stroke-linejoin="round"/>`;
     }
     case 'diamond': {
-      const DL = arrowLength('diamond', thickness);
+      const DL = arrowLength('diamond', thickness, uml);
       const DW = DL * 0.7;
       return poly([tip, pt(DL / 2, DW / 2), pt(DL, 0), pt(DL / 2, -DW / 2)]);
+    }
+    case 'hollow-diamond':
+    case 'triangle': {
+      // UML's hollow heads: drawn in the background color with the line's stroke, inset so the stroke ends at the tip.
+      const sw = Math.max(1.25, Math.min(thickness, 2.5));
+      const HL = arrowLength(kind, thickness, uml);
+      const ps =
+        kind === 'triangle'
+          ? [pt(sw, 0), pt(HL, HL * 0.45), pt(HL, -HL * 0.45)]
+          : [pt(sw * 0.8, 0), pt(HL / 2, HL * 0.35), pt(HL, 0), pt(HL / 2, -HL * 0.35)];
+      return `<path d="M${ps.map((p) => `${r(p.x)},${r(p.y)}`).join('L')}Z" fill="${bg}" stroke="${color}" stroke-width="${sw}" stroke-linejoin="miter"/>`;
     }
     case 'circle': {
       const c = pt(3.5, 0);
@@ -287,16 +317,52 @@ function renderEdge(e: DiagramEdge, pts: Point[], label: Box | undefined, t: The
   const dotted = e.style === 'dotted';
   const width = dotted ? Math.max(2, e.thickness + 0.5) : e.thickness;
   const dash = e.style === 'dashed' ? ' stroke-dasharray="6 4"' : dotted ? ' stroke-dasharray="0 4.5" stroke-linecap="round"' : '';
-  const cut = (kind: string) => Math.max(0, arrowLength(kind, e.thickness) - 1);
+  const uml = e.rel === 'composes' || e.rel === 'aggregates';
+  const cut = (kind: string) => Math.max(0, arrowLength(kind, e.thickness, uml) - 1);
   const trimmed = trim(pts, cut(e.arrowStart), cut(e.arrowEnd));
   const d = roundedPath(trimmed);
   let s = `<g data-fd-kind="edge" data-fd-id="${esc(e.id)}">`;
   s += `<path d="${d}" fill="none" stroke="transparent" stroke-width="14" data-fd-hit="1"/>`;
   s += `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}"${dash} stroke-linejoin="round"/>`;
-  s += arrowHead(e.arrowEnd, pts[pts.length - 1], pts[pts.length - 2], color, t.background, e.thickness, endSpread);
-  s += arrowHead(e.arrowStart, pts[0], pts[1], color, t.background, e.thickness, startSpread);
+  s += arrowHead(e.arrowEnd, pts[pts.length - 1], pts[pts.length - 2], color, t.background, e.thickness, endSpread, uml);
+  s += arrowHead(e.arrowStart, pts[0], pts[1], color, t.background, e.thickness, startSpread, uml);
+  if (e.fromLabel) s += endLabel(e.fromLabel, pts[0], pts[1], arrowLength(e.arrowStart, e.thickness, uml), t, pts[2]);
+  if (e.toLabel) s += endLabel(e.toLabel, pts[pts.length - 1], pts[pts.length - 2], arrowLength(e.arrowEnd, e.thickness, uml), t, pts[pts.length - 3]);
   if (e.label && label) s += pill(e.label, label, t);
   return s + '</g>';
+}
+
+/** End label size: 11/500, with a 3 px halo in the background color so it reads over lines. */
+const END_LABEL_SIZE = 11;
+
+/**
+ * A multiplicity or role name by an edge's end (`[from: "1", to: "0..*"]`): just past the head, beside a vertical
+ * line (to its right) or above a horizontal one.
+ */
+function endLabel(text: string, tip: Point, next: Point, head: number, t: Theme, after?: Point): string {
+  const dx = next.x - tip.x;
+  const dy = next.y - tip.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const u = { x: dx / len, y: dy / len };
+  const tw = textWidth(text, END_LABEL_SIZE);
+  const along = Math.max(head, 4) + 8;
+  // The side away from where the line turns next, so the label doesn't sit on the line's next stretch.
+  const turn = after ? (Math.abs(u.y) >= Math.abs(u.x) ? after.x - next.x : after.y - next.y) : 0;
+  let x: number;
+  let y: number;
+  let anchor: 'start' | 'middle' | 'end';
+  if (Math.abs(u.y) >= Math.abs(u.x)) {
+    const left = turn > 0.5;
+    x = tip.x + u.x * along + (left ? -6 : 6);
+    y = tip.y + u.y * (along + 2);
+    anchor = left ? 'end' : 'start';
+  } else {
+    const below = turn < -0.5;
+    x = tip.x + u.x * (along + tw / 2);
+    y = tip.y + u.y * along + (below ? 9 : -9);
+    anchor = 'middle';
+  }
+  return `<text x="${r(x)}" y="${r(y)}" font-size="${END_LABEL_SIZE}" font-weight="500" fill="${t.edgeLabelText}" stroke="${t.background}" stroke-width="3" paint-order="stroke" stroke-linejoin="round" text-anchor="${anchor}" dominant-baseline="central" data-fd-kind="end-label">${esc(text)}</text>`;
 }
 
 /** An edge label: a pill (20 tall, radius 10, 1 px border) with 11/500 text, centered on the label box. */
@@ -562,8 +628,91 @@ function renderTable(n: DiagramNode, box: Box, t: Theme, opts: RenderOptions): s
   return s + '</g>';
 }
 
+/**
+ * A UML class: a name compartment (stereotype in «», the name bold, italic when abstract), then fields, then
+ * methods, each member as `+ name(params): type` with the type muted; static members underlined, abstract ones in
+ * italics. Members are `data-fd-kind="row"` elements, as a table's rows are.
+ */
+function renderClass(n: DiagramNode, box: Box, t: Theme, opts: RenderOptions): string {
+  const geo = classGeometry(n);
+  const { w, h } = box;
+  const c = nodeColors(n, t);
+  const R = CLASS_RADIUS;
+  const sw = t.nodeStrokeWidth;
+  const headerFill = c.colored || n.fill ? c.fill : t.tileFill;
+  const bodyFill = n.fill ? c.fill : t.nodeFill;
+  const hh = Math.min(geo.header, h);
+  const abstract = n.stereotype === 'abstract';
+  let s = `<g data-fd-kind="node" data-fd-id="${esc(n.id)}" data-fd-shape="class" transform="translate(${r(box.x)},${r(box.y)})">`;
+  if (n.note || n.link) s += `<title>${esc([n.note, n.link].filter(Boolean).join('\n'))}</title>`;
+  s += `<rect width="${w}" height="${h}" fill="transparent" data-fd-hit="1"/>`;
+  s += `<rect width="${w}" height="${h}" rx="${R}" fill="${bodyFill}"/>`;
+  s +=
+    hh >= h
+      ? `<rect width="${w}" height="${h}" rx="${R}" fill="${headerFill}"/>`
+      : `<path d="M0,${R}A${R},${R} 0 0 1 ${R},0L${w - R},0A${R},${R} 0 0 1 ${w},${R}L${w},${hh}L0,${hh}Z" fill="${headerFill}"/>`;
+  const nameW = textWidth(n.label, CLASS_NAME_SIZE, true);
+  const iconW = n.icon ? 28 : 0;
+  const nameX = w / 2 - (nameW + iconW) / 2 + iconW;
+  const nameCy = hh - 9 - 9;
+  if (geo.stereotype)
+    s += `<text x="${r(w / 2)}" y="${r(nameCy - 16)}" font-size="${CLASS_STEREO_SIZE}" fill="${t.mutedText}" text-anchor="middle" dominant-baseline="central">«${esc(geo.stereotype)}»</text>`;
+  if (n.icon) s += inlineIcon(n, nameX - iconW, nameCy - 10, c, t, opts);
+  s += `<text x="${r(nameX)}" y="${r(nameCy)}" font-size="${CLASS_NAME_SIZE}" font-weight="600"${abstract ? ' font-style="italic"' : ''} fill="${c.text}" dominant-baseline="central" xml:space="preserve">${esc(n.label)}</text>`;
+  for (const y of geo.dividers) s += `<path d="M0,${y}L${w},${y}" stroke="${c.stroke}" stroke-width="${sw}"/>`;
+  const anyVis = geo.members.some((m) => m.row.visibility);
+  for (const m of geo.members) {
+    const row = m.row;
+    const txt = memberText(row);
+    s += `<g data-fd-kind="row" data-fd-id="${esc(n.id + '.' + row.name)}" data-fd-table="${esc(n.id)}" data-fd-row="${esc(row.name)}">`;
+    if (row.note) s += `<title>${esc(row.note)}</title>`;
+    s += `<rect y="${m.y}" width="${w}" height="${m.h}" fill="transparent"/>`;
+    if (row.visibility)
+      s += `<text x="${CLASS_PAD_X}" y="${r(m.cy)}" font-family="${esc(t.monoFont)}" font-size="${MEMBER_SIZE}" fill="${t.mutedText}" dominant-baseline="central">${esc(row.visibility)}</text>`;
+    const style = `${row.abstract ? ' font-style="italic"' : ''}${row.static ? ' text-decoration="underline"' : ''}`;
+    s += `<text x="${CLASS_PAD_X + (anyVis ? VIS_W : 0)}" y="${r(m.cy)}" font-size="${MEMBER_SIZE}" fill="${c.text}" dominant-baseline="central" xml:space="preserve"${style}>${esc(txt.name)}${txt.rest ? `<tspan fill="${t.mutedText}">${esc(txt.rest)}</tspan>` : ''}</text>`;
+    m.noteLines.forEach((l, k) => {
+      s += `<text x="${CLASS_PAD_X + (anyVis ? VIS_W : 0)}" y="${r(m.cy + 14 + k * MEMBER_NOTE_LINE)}" font-size="${MEMBER_NOTE_SIZE}" fill="${t.mutedText}" dominant-baseline="central">${esc(l)}</text>`;
+    });
+    s += '</g>';
+  }
+  s += `<rect x="${sw / 2}" y="${sw / 2}" width="${r(w - sw)}" height="${r(h - sw)}" rx="${R}" fill="none" stroke="${c.stroke}" stroke-width="${sw}"/>`;
+  return s + '</g>';
+}
+
+/** A state machine's pseudo-state: start dot, final bullseye, history circle, fork/join bar. */
+function renderPseudo(n: DiagramNode, box: Box, t: Theme): string {
+  const { w, h } = box;
+  const c = nodeColors(n, t);
+  const ink = c.colored ? c.stroke : t.text;
+  const cx = w / 2;
+  const cy = h / 2;
+  const rad = Math.min(w, h) / 2;
+  let s = `<g data-fd-kind="node" data-fd-id="${esc(n.id)}" data-fd-shape="${n.shape}" transform="translate(${r(box.x)},${r(box.y)})">`;
+  if (n.note || n.link) s += `<title>${esc([n.note, n.link].filter(Boolean).join('\n'))}</title>`;
+  s += `<rect width="${w}" height="${h}" fill="transparent" data-fd-hit="1"/>`;
+  switch (n.shape) {
+    case 'start':
+      s += `<circle cx="${r(cx)}" cy="${r(cy)}" r="${r(rad - 2)}" fill="${ink}"/>`;
+      break;
+    case 'final':
+      s += `<circle cx="${r(cx)}" cy="${r(cy)}" r="${r(rad - 1)}" fill="${t.background}" stroke="${ink}" stroke-width="1.75"/>`;
+      s += `<circle cx="${r(cx)}" cy="${r(cy)}" r="${r(rad - 6)}" fill="${ink}"/>`;
+      break;
+    case 'bar':
+      s += `<rect width="${w}" height="${h}" rx="2" fill="${ink}"/>`;
+      break;
+    default:
+      s += `<circle cx="${r(cx)}" cy="${r(cy)}" r="${r(rad - 1)}" fill="${c.fill}" stroke="${c.stroke}" stroke-width="${t.nodeStrokeWidth}"/>`;
+      s += `<text x="${r(cx)}" y="${r(cy)}" font-size="12" font-weight="600" fill="${c.text}" text-anchor="middle" dominant-baseline="central">${n.shape === 'deep-history' ? 'H*' : 'H'}</text>`;
+  }
+  return s + '</g>';
+}
+
 export function renderNode(n: DiagramNode, box: Box, t: Theme, opts: RenderOptions): string {
   if (n.shape === 'table') return renderTable(n, box, t, opts);
+  if (n.shape === 'class') return renderClass(n, box, t, opts);
+  if (n.shape === 'start' || n.shape === 'final' || n.shape === 'bar' || n.shape === 'history' || n.shape === 'deep-history') return renderPseudo(n, box, t);
   const geo = nodeGeometry(n);
   const { lines, sub, fontSize, lineHeight } = geo;
   const { w, h } = box;
@@ -583,10 +732,30 @@ export function renderNode(n: DiagramNode, box: Box, t: Theme, opts: RenderOptio
   } else if (n.shape === 'person') {
     s += personFigure(w / 2, c, t);
     s += labelsBelow(PERSON_FIGURE + ICON_LABEL_GAP);
+  } else if (n.shape === 'choice') {
+    // Drawn in the line color, so the small diamond reads as part of the flow; its label beside or above it.
+    const k = PSEUDO.choice / 2 - 0.75;
+    const cg = choiceGeometry(n);
+    const [cx, cy] = [w / 2, h / 2];
+    s += `<path d="M${r(cx)},${r(cy - k)}L${r(cx + k)},${r(cy)}L${r(cx)},${r(cy + k)}L${r(cx - k)},${r(cy)}Z" fill="${c.fill}" stroke="${c.colored ? c.stroke : t.edge}" stroke-width="1.5" stroke-linejoin="round"/>`;
+    s += textLines(lines, cg.labelX, cg.labelTop, lineHeight, c.text, 500, fontSize, cg.anchor);
+    if (sub.length) s += textLines(sub, cg.labelX, cg.labelTop + lines.length * lineHeight + 1, SUB_LINE_HEIGHT, t.mutedText, 400, SUB_SIZE, cg.anchor);
   } else {
+    // A state's activity lines (`entry / …`) go under a divider; the label centers in the room above them.
+    const act = activityHeight(n);
     s += shapePath(n.shape, w, h, c.fill, c.stroke, t.nodeStrokeWidth);
-    let cy = h / 2;
-    if (n.shape === 'cylinder') cy = h / 2 + cylinderLid(h) / 2;
+    if (act) {
+      const y0 = h - act;
+      s += `<path d="M0,${r(y0)}L${w},${r(y0)}" stroke="${c.stroke}" stroke-width="${t.nodeStrokeWidth}"/>`;
+      n.rows!.forEach((row, i) => {
+        s += `<g data-fd-kind="row" data-fd-id="${esc(n.id + '.' + row.name)}" data-fd-table="${esc(n.id)}" data-fd-row="${esc(row.name)}">`;
+        s += `<rect y="${r(y0 + 6 + i * ACTIVITY_LINE)}" width="${w}" height="${ACTIVITY_LINE}" fill="transparent"/>`;
+        s += `<text x="14" y="${r(y0 + 6 + i * ACTIVITY_LINE + ACTIVITY_LINE / 2)}" font-size="${ACTIVITY_SIZE}" fill="${t.mutedText}" dominant-baseline="central" xml:space="preserve">${esc(row.name)}</text></g>`;
+      });
+    }
+    const bodyH = h - act;
+    let cy = bodyH / 2;
+    if (n.shape === 'cylinder') cy = bodyH / 2 + cylinderLid(h) / 2;
     if (n.shape === 'document') cy = h / 2 - 3;
     if (n.shape === 'note') cy = h / 2 + 1;
     // A cloud's body runs from the dip between its top bumps (a quarter down) to its flat bottom.

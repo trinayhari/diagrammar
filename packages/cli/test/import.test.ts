@@ -598,3 +598,58 @@ describe('import sql', () => {
     expect(await res.json()).toMatchObject({ code: 'empty_import', hint: expect.stringMatching(/No CREATE TABLE/) });
   });
 });
+
+describe('import stepfunctions', () => {
+  it('import_diagram reads an Amazon States Language file into a state machine', async () => {
+    const { tools } = await client.listTools();
+    const tool = tools.find((t) => t.name === 'import_diagram')!;
+    expect(tool.description).toContain('AWS Step Functions');
+    expect(JSON.stringify(tool.inputSchema)).toContain('stepfunctions');
+    const r = await call('import_diagram', { from: 'stepfunctions', path: fixture('stepfunctions/order-processing.asl.json'), name: 'flows/order' });
+    expect(r.isError).toBe(false);
+    expect(r.text).toMatch(/^Imported "flows\/order" from the Step Functions .*order-processing\.asl\.json/);
+    expectPng(r.images);
+    const { diagram } = await saved('flows/order');
+    expect(diagram.diagnostics).toEqual([]);
+    expect(diagram.kind).toBe('state');
+    expect(diagram.groups.map((g) => g.id)).toEqual(['fulfill_order', 'fulfill_order_b1', 'fulfill_order_b2', 'ship_items']);
+    expect(diagram.nodes.find((n) => n.id === 'check_amount')!.shape).toBe('choice');
+    // The example id in its "Next:" note is a real state, never a [*] node no edit takes.
+    expect(r.text).not.toMatch(/e\.g\. "[^"]*_(start|end)"/);
+  });
+
+  it('import_diagram takes a SAM template as source, and the sfn alias', async () => {
+    const r = await call('import_diagram', { from: 'stepfunctions', source: await readFile(fixture('stepfunctions/sam-template.yaml'), 'utf8'), name: 'flows/report' });
+    expect(r.isError).toBe(false);
+    expect((await saved('flows/report')).file.source).toContain('build_report: BuildReport [icon: aws:lambda, sublabel: Lambda: ReportFunction · retry\u00a0×2]');
+    const empty = await call('import_diagram', { from: 'stepfunctions', source: '{"hello": 1}' });
+    expect(empty.isError).toBe(true);
+    expect(empty.text).toMatch(/No Step Functions state machine found/);
+  });
+
+  it('reads .json and .yaml files only, and names the diagram after the file', async () => {
+    const res = await readImportPath('stepfunctions', fixture('stepfunctions/order-processing.asl.json'), { cwd: dir });
+    expect(res.files.map((f) => f.path)).toEqual(['order-processing.asl.json']);
+    await expect(readImportPath('stepfunctions', fixture('sql-migrations/README.md'), { cwd: dir })).rejects.toMatchObject({ hint: expect.stringMatching(/\.asl\.json/) });
+    await expect(readImportPath('stepfunctions', fixture('stepfunctions'), { cwd: dir })).rejects.toMatchObject({ message: expect.stringMatching(/is a folder/) });
+    expect(suggestName('stepfunctions', '/src/shop/statemachine/order.asl.json')).toBe('order');
+    expect(suggestName('stepfunctions', '/src/shop/statemachine')).toBe('shop/statemachine');
+  });
+
+  it('POST /api/import takes from: "stepfunctions" (and aliases such as sfn and asl)', async () => {
+    const app = createApp({ store, webDir: join(dir, 'noweb') });
+    const post = (json: unknown) => app.request('/api/import', { method: 'POST', body: JSON.stringify(json), headers: { 'Content-Type': 'application/json' } });
+    const def = JSON.stringify({ StartAt: 'Hello', States: { Hello: { Type: 'Pass', End: true } } });
+    let res = await post({ from: 'stepfunctions', source: def, name: 'sfn-http' });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ name: 'sfn-http', errors: 0 });
+    expect((await store.read('sfn-http')).source).toContain('[*] -> hello');
+    for (const alias of ['sfn', 'asl', 'step-functions']) {
+      res = await post({ from: alias, source: def, name: `sfn-${alias}` });
+      expect(res.status).toBe(201);
+    }
+    res = await post({ from: 'stepfunctions', source: 'Resources: {}' });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: 'empty_import', hint: expect.stringMatching(/No Step Functions state machine/) });
+  });
+});

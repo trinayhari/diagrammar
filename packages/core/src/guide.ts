@@ -440,6 +440,131 @@ deactivate api
 note right of queue: email + fulfillment consume this
 `,
   },
+  'class-payments': {
+    description: 'Class diagram (kind class): a payments domain model with an interface, implementations, composition, aggregation, an enum and a value object',
+    source: `kind class
+title "Payments domain model"
+
+Customer {
+  +id: CustomerId
+  +email: string
+  +defaultMethod(): PaymentMethod
+}
+PaymentMethod [interface] {
+  +authorize(amount: Money): Authorization
+  +refund(charge: Charge, amount: Money): Refund
+}
+Card {
+  -last4: string
+  -expiry: YearMonth
+  +authorize(amount: Money): Authorization
+  +refund(charge: Charge, amount: Money): Refund
+}
+BankAccount {
+  -iban: string
+  +authorize(amount: Money): Authorization
+  +refund(charge: Charge, amount: Money): Refund
+}
+Payment {
+  +id: PaymentId
+  +amount: Money
+  +status: PaymentStatus
+  +capture(): Charge
+  +cancel(reason: string): void
+}
+Charge {
+  +amount: Money
+  +capturedAt: Instant
+}
+Refund {
+  +amount: Money
+  +reason: string
+}
+PaymentStatus [enum] { PENDING; AUTHORIZED; CAPTURED; FAILED; REFUNDED }
+Money [stereotype: value] {
+  +amount: Decimal
+  +currency: Currency
+  +static of(amount: Decimal, currency: Currency): Money
+}
+
+Card -> PaymentMethod [rel: implements]
+BankAccount -> PaymentMethod [rel: implements]
+Customer -> PaymentMethod: pays with [rel: aggregates, from: "1", to: "1..*"]
+Customer -> Payment: makes [from: "1", to: "0..*"]
+Payment -> Charge [rel: composes, from: "1", to: "0..*"]
+Charge -> Refund [rel: composes, from: "1", to: "0..*"]
+Payment -> PaymentMethod: charged to [to: "1"]
+Payment -> PaymentStatus [rel: depends]
+Payment -> Money [rel: depends]
+`,
+  },
+  'class-observer': {
+    description: 'Class diagram (kind class): the Observer design pattern, interfaces and their implementations',
+    source: `kind class
+title "Observer pattern"
+
+Subject [interface] {
+  +attach(o: Observer): void
+  +detach(o: Observer): void
+  +notify(): void
+}
+Observer [interface] {
+  +update(subject: Subject): void
+}
+WeatherStation {
+  -observers: List<Observer>
+  -temperature: number
+  +attach(o: Observer): void
+  +detach(o: Observer): void
+  +notify(): void
+  +setTemperature(t: number): void
+}
+PhoneDisplay {
+  +update(subject: Subject): void
+}
+WindowDisplay {
+  -lastReading: number
+  +update(subject: Subject): void
+}
+
+WeatherStation -> Subject [rel: implements]
+PhoneDisplay -> Observer [rel: implements]
+WindowDisplay -> Observer [rel: implements]
+Subject -> Observer: notifies [rel: aggregates, from: "1", to: "0..*"]
+`,
+  },
+  'state-order': {
+    description: 'State machine (kind state): an order lifecycle with a choice, guards, an entry action and a composite fulfilment state',
+    source: `kind state
+title "Order lifecycle"
+
+[*] -> cart
+cart -> checkout: checkout
+checkout -> cart: back
+checkout -> payment_check: submit
+payment_check: "Payment OK?" [choice]
+payment_check -> paid: [authorized]
+payment_check -> payment_failed: [declined]
+payment_failed: Payment failed {
+  entry / email customer
+}
+payment_failed -> checkout: retry [attempts < 3]
+payment_failed -> cancelled: give up
+
+group fulfilment "Fulfilment" {
+  [*] -> picking
+  picking -> packed: all items picked
+  packed -> shipped: carrier pickup
+  shipped -> delivered: delivered scan
+  delivered -> [*]
+}
+paid -> fulfilment
+fulfilment -> completed
+paid -> cancelled: cancel / refund
+cancelled -> [*]
+completed -> [*]
+`,
+  },
   'er-blog': {
     description: 'ER diagram (kind er) imported from SQL migrations: a blog with posts, comments, a self reference and a tag join table',
     source: `kind er
@@ -767,6 +892,216 @@ declaration line; to move a message, move its line.
 - Declare every participant at the top, in the order the flow first reaches them; put the caller (a person) first.
 - Show replies (\`..>\`) where they carry something (a token, an error); a fire-and-forget event is \`[async]\`.
 - Use alt for success vs failure, loop for retries and polling, par for fan-out, and a note for an invariant.
+`,
+  },
+  class: {
+    examples: ['class-payments', 'class-observer'],
+    guide: `# Class diagrams (\`kind class\`)
+
+Object-oriented and domain models in UML: classes, interfaces and enums with their fields and methods, and how they
+relate (inheritance, implementation, composition, aggregation, dependency, association) with multiplicities. Put
+\`kind class\` on the first line: every node is then a class box with a name compartment, its fields, then its
+methods. To draw an existing model, import it instead: import_diagram with from: "mermaid" (a classDiagram).
+
+## Classes
+\`\`\`
+kind class
+title "Shapes"
+
+Shape [abstract] {
+  #name: string
+  +area(): number
+  +static count: int
+}
+Circle {
+  -radius: number
+  +area(): number
+}
+Drawable [interface] { +draw(ctx: Canvas): void }
+Color [enum] { RED; GREEN; BLUE }          # one-line body: members split by ";"
+Repo: Repo<T> [interface] {               # generics go in the label
+  +find(id: string): T
+}
+Money [stereotype: value]                  # a class with no members yet
+\`\`\`
+- \`Name {\` opens a class, one member per line, \`}\` on its own line closes it; \`Name { a; b }\` is a one-line body;
+  \`Name\` alone is a class with no members. Attributes go before the brace: \`Order [color: blue] {\`.
+- \`[interface]\`, \`[enum]\` and \`[abstract]\` stand alone; \`[stereotype: entity]\` sets any other stereotype. The
+  stereotype is drawn «…» above the name; an abstract class's name is in italics. \`interface Drawable {\`,
+  \`enum Color {\`, \`abstract class Shape {\` and \`class Circle {\` are read the same way.
+- Generic classes keep a plain id and put the type parameters in the label: \`Repo: Repo<T>\`, \`Page: Page<T, K>\`.
+
+## Members
+- A field is \`[visibility] name: type\`; a method is \`[visibility] name(params): returnType\` (\`()\` makes it a
+  method; the return type is optional). Enum values are bare names (\`RED\`).
+- Visibility: \`+\` public, \`-\` private, \`#\` protected, \`~\` package. In a class body \`#name\` is a protected member,
+  not a comment (a comment there needs a space: \`# note\`).
+- \`static\` and \`abstract\` go before the name: \`+static of(amount: Decimal): Money\`, \`+abstract area(): number\`.
+  Static members are drawn underlined, abstract ones in italics. Flags after the member also work:
+  \`+count: int [static, note: "cached"]\`; \`note: "…"\` draws a short comment under the member.
+- Write types the way the language does (\`List<Order>\`, \`string[]\`, \`Map<K, V>\`, \`Promise<void>\`).
+
+## Relationships
+\`\`\`
+Circle -> Shape [rel: extends]                 # inheritance: hollow triangle at the parent
+Circle -> Drawable [rel: implements]           # realization: dashed, hollow triangle
+Order -> OrderLine [rel: composes, from: "1", to: "1..*"]   # composition: filled diamond at the whole
+Team -> Player [rel: aggregates, to: "0..*"]   # aggregation: hollow diamond at the whole
+Order -> Clock [rel: depends]                  # dependency: dashed, open arrow
+Customer -> Order: places [from: "1", to: "0..*"]          # association: open arrow (the default)
+Student -- Course [from: "*", to: "*"]         # association without direction
+\`\`\`
+- Write every relationship from the child, the whole or the user to the parent, the part or the thing used:
+  \`Child -> Parent [rel: extends]\`, \`Whole -> Part [rel: composes]\`. The diagram draws the UML heads.
+- \`rel\` is one of extends, implements, composes, aggregates, depends, associates (the default for an edge without
+  one). \`from\` and \`to\` put a multiplicity or a role name by each end ("1", "0..1", "*", "1..*", "items").
+- An edge label (\`: places\`) is the association's name. \`arrow\`, \`start\` and \`style\` still override the heads
+  (\`[arrow: triangle]\`, \`[start: hollow-diamond]\`; these heads work in any diagram).
+
+## Packages
+Group classes into packages with groups:
+\`\`\`
+group billing "billing" {
+  Invoice { +total: Money }
+  Payment
+}
+\`\`\`
+
+## Editing (edit_diagram)
+Members are a class's rows: add_row {table: "Circle", name: "radius", type: "number", visibility: "-"},
+add_row {table: "Circle", name: "area", params: "", type: "number", visibility: "+"} (params makes it a method;
+static, abstract, note, after also work), update_row {table, name, newName, type, params, visibility, static, …}
+and remove_row {table, name}. Set a stereotype with update_node {id, attrs: {interface: "true"}} or
+{stereotype: "entity"}; relationships are add_edge {from, to, attrs: {rel: "extends"}}.
+
+## Layout
+Class diagrams read top down (\`direction down\` is the default): parents and interfaces sit above what extends or
+implements them, wholes above their parts. Groups and pinned positions (\`layout { }\`) work as in graphs.
+
+## Tips
+- Show the members that explain the design (the public API, the fields that carry the model); leave out getters,
+  setters and boilerplate. 4–12 classes per diagram reads best; split a big model by package.
+- Put the abstraction (interface, base class) in the diagram whenever implementations share one, and use
+  \`[rel: implements]\` / \`[rel: extends]\` rather than labelled plain lines.
+- Use composes when the part can't exist without the whole (an order's lines), aggregates when it can (a team's
+  players), and a plain association otherwise.
+
+## Example
+\`\`\`
+kind class
+Animal [abstract] {
+  +name: string
+  +abstract speak(): string
+}
+Dog { +speak(): string }
+Cat { +speak(): string }
+Owner { +pets: List<Animal> }
+Dog -> Animal [rel: extends]
+Cat -> Animal [rel: extends]
+Owner -> Animal: owns [rel: aggregates, from: "1", to: "0..*"]
+\`\`\`
+`,
+  },
+  state: {
+    examples: ['state-order'],
+    guide: `# State machines (\`kind state\`)
+
+The states something moves through and the events that move it: an order's or a job's lifecycle, a subscription,
+a ticket, UI and protocol states. Put \`kind state\` on the first line: every node is a state (a rounded box), every
+edge a transition. To draw an existing machine, import it instead: import_diagram with from: "stepfunctions" (AWS
+Step Functions: Amazon States Language JSON, or a SAM / CloudFormation template) or from: "mermaid" (a
+stateDiagram).
+
+## States and transitions
+\`\`\`
+kind state
+title "Job"
+
+[*] -> queued                          # [*] as a source: the start
+queued -> running: start
+running -> running: tick / count++     # a self-transition
+running -> failed: error [retries >= 3] / page on-call
+running -> succeeded: done
+failed -> queued: retry
+succeeded -> [*]                       # [*] as a target: a final state
+failed -> [*]
+
+running: Running {                     # activities, drawn under the name
+  entry / start timer
+  do / poll worker
+  exit / stop timer
+}
+\`\`\`
+- A state is declared like any node (\`queued\`, \`running: Running [color: blue]\`) or just used in a transition.
+- A transition's label is \`event [guard] / action\`, all three optional: \`submit\`, \`[total > 100]\`,
+  \`timeout / retry++\`. Brackets in a label are its guard; attributes go last: \`a -> b: error [n > 3] [color: red]\`.
+- \`[*]\` is the start when it's a transition's source and a final state when it's its target. Inside a composite
+  state (a group) it's that composite's own start and end.
+- A state's \`{ … }\` body lists its activities, one per line: \`entry / …\`, \`do / …\`, \`exit / …\` or any text.
+
+## Pseudo-states
+\`\`\`
+check [choice]                 # a small diamond; its transitions carry the guards
+check -> approved: [score > 700]
+check -> rejected: [else]
+split [fork]                   # a bar: one transition in, several out
+merge [join]                   # a bar: several in, one out
+resume [history]               # H (deep-history: H*)
+\`\`\`
+\`[choice]\`, \`[fork]\`, \`[join]\`, \`[history]\` and \`[deep-history]\` stand alone (or \`[shape: choice]\`). A choice's
+label, when it isn't its id, is drawn under the diamond: \`check: "Credit OK?" [choice]\`.
+
+## Composite states and concurrent regions
+\`\`\`
+group active "Active" {
+  [*] -> browsing
+  browsing -> checkout: buy
+}
+idle -> active: login          # into the composite (to its [*])
+active -> idle: logout         # out of it, from any state inside
+group printing "Printing" {    # two or more groups inside a composite are concurrent regions (dashed)
+  group paper "Paper" {
+    [*] -> feeding
+  }
+  group ink "Ink" {
+    [*] -> heating
+  }
+}
+\`\`\`
+A group is a composite state, drawn as a state with its own states inside; an edge to or from the group is a
+transition into or out of the composite.
+
+## Notes
+A note is a node of its own with a dotted line: \`oncall: "pages on-call" [shape: note]\` then \`oncall .. failed\`.
+
+## Editing (edit_diagram)
+add_edge {from: "[*]", to: "queued"} adds a start transition (pass group: "active" to put it inside a composite);
+edge ids keep \`[*]\` as written: \`[*]->queued\`, \`failed->[*]\`. Activities are rows: add_row {table: "running",
+name: "entry / start timer"}, remove_row {table, name}. Turn a state into a choice with update_node {id, attrs:
+{choice: "true"}}. The start and final nodes are \`_start\` / \`_end\` (\`active._start\` inside group active).
+
+## Layout
+States flow top down (\`direction down\`, the default); \`direction right\` reads like a timeline. Self-transitions
+loop beside the state. Pinned positions (\`layout { }\`) work as in graphs.
+
+## Tips
+- Name states as statuses (\`pending\`, \`paid\`, \`shipped\`), transitions as events (\`pay\`, \`ship\`, \`cancel\`).
+- Show the failure and cancel paths; they're usually what the reader is after.
+- Use a composite state for a phase with its own sub-steps, and a choice where one event can lead to different
+  states depending on data.
+
+## Example
+\`\`\`
+kind state
+[*] -> draft
+draft -> review: submit
+review -> check: decide
+check [choice]
+check -> published: [approved]
+check -> draft: [changes requested] / notify author
+published -> archived: archive
+archived -> [*]
+\`\`\`
 `,
   },
 };

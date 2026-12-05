@@ -128,6 +128,8 @@ export function App() {
   const [booting, setBooting] = useState(true);
   const [fileDrag, setFileDrag] = useState(false);
   const [tool, setTool] = useState<Tool>('select');
+  /** A row picked out of its node on the canvas (a table's column, a class's member), shown in the inspector. */
+  const [activeRow, setActiveRow] = useState<{ table: string; row: string } | null>(null);
   const [cursor, setCursor] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const [agents, setAgents] = useState<AgentPresence[]>([]);
   const [agentChange, setAgentChange] = useState<AgentChange | null>(null);
@@ -1030,6 +1032,12 @@ export function App() {
               rightInset={inspectorOpen ? 296 : 0}
               tool={tool}
               onToolDone={() => setTool('select')}
+              onRowSelect={(r) => {
+                setActiveRow(r);
+                // The row's own line in the code pane, as clicking it in the inspector does.
+                const line = r && view?.diagram.nodes.find((n) => n.id === r.table)?.rows?.find((x) => x.name === r.row)?.line;
+                if (line) peekLine(line);
+              }}
               agent={agentMarks}
               problems={preview ? undefined : problems}
               emptyHint={
@@ -1085,6 +1093,7 @@ export function App() {
                   onSelect={selectFromCanvas}
                   onReveal={revealLine}
                   onPeek={peekLine}
+                  activeRow={activeRow}
                 />
               )}
               {!preview && (
@@ -1102,6 +1111,7 @@ export function App() {
                   onAutoLayout={() => applyOps([{ op: 'unpin' }])}
                   hasPins={hasPins}
                   direction={view?.diagram.direction ?? 'right'}
+                  kind={view?.diagram.kind}
                   onDirection={(d) => setDirective('direction', d)}
                   onUndo={doUndo}
                   onRedo={doRedo}

@@ -1,0 +1,54 @@
+kind class
+title "Payments domain model"
+
+Customer {
+  +id: CustomerId
+  +email: string
+  +defaultMethod(): PaymentMethod
+}
+PaymentMethod [interface] {
+  +authorize(amount: Money): Authorization
+  +refund(charge: Charge, amount: Money): Refund
+}
+Card {
+  -last4: string
+  -expiry: YearMonth
+  +authorize(amount: Money): Authorization
+  +refund(charge: Charge, amount: Money): Refund
+}
+BankAccount {
+  -iban: string
+  +authorize(amount: Money): Authorization
+  +refund(charge: Charge, amount: Money): Refund
+}
+Payment {
+  +id: PaymentId
+  +amount: Money
+  +status: PaymentStatus
+  +capture(): Charge
+  +cancel(reason: string): void
+}
+Charge {
+  +amount: Money
+  +capturedAt: Instant
+}
+Refund {
+  +amount: Money
+  +reason: string
+}
+PaymentStatus [enum] { PENDING; AUTHORIZED; CAPTURED; FAILED; REFUNDED }
+Money [stereotype: value] {
+  +amount: Decimal
+  +currency: Currency
+  +static of(amount: Decimal, currency: Currency): Money
+}
+
+Card -> PaymentMethod [rel: implements]
+BankAccount -> PaymentMethod [rel: implements]
+Customer -> PaymentMethod: pays with [rel: aggregates, from: "1", to: "1..*"]
+Customer -> Payment: makes [from: "1", to: "0..*"]
+Payment -> Charge [rel: composes, from: "1", to: "0..*"]
+Charge -> Refund [rel: composes, from: "1", to: "0..*"]
+Payment -> PaymentMethod: charged to [to: "1"]
+Payment -> PaymentStatus [rel: depends]
+Payment -> Money [rel: depends]

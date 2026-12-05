@@ -1,0 +1,50 @@
+kind state
+title "Order processing (imported from Step Functions)"
+direction down
+
+validate_order: ValidateOrder [icon: aws:lambda, sublabel: Lambda: validate-order · retry ×3]
+check_amount: CheckAmount [choice]
+manual_review: ManualReview [icon: aws:sqs, sublabel: SQS: sendMessage (callback)]
+order_complete: OrderComplete [sublabel: succeed]
+refund_payment: RefundPayment [icon: aws:lambda, sublabel: Lambda: refund-payment]
+reject_order: RejectOrder [sublabel: pass]
+order_failed: OrderFailed [color: red, sublabel: The order could not be completed]
+
+group fulfill_order "FulfillOrder" {
+  group fulfill_order_b1 "Branch 1" {
+    reserve_inventory: ReserveInventory [icon: aws:dynamodb, sublabel: DynamoDB updateItem: Inventory]
+    [*] -> reserve_inventory
+    reserve_inventory -> [*]
+  }
+  group fulfill_order_b2 "Branch 2" {
+    charge_payment: ChargePayment [icon: aws:lambda, sublabel: Lambda: charge-payment · retry ×2]
+    [*] -> charge_payment
+    charge_payment -> [*]
+  }
+}
+
+group ship_items "ShipItems (map, max 10)" {
+  create_shipment: CreateShipment [icon: aws:lambda, sublabel: Lambda: create-shipment · retry ×3]
+  wait_for_pickup: WaitForPickup [sublabel: wait 1h]
+  notify_customer: NotifyCustomer [icon: aws:sns, sublabel: SNS: publish]
+  [*] -> create_shipment
+  create_shipment -> wait_for_pickup
+  wait_for_pickup -> notify_customer
+  notify_customer -> [*]
+}
+
+[*] -> validate_order
+validate_order -> check_amount
+validate_order -> reject_order: ValidationError [style: dashed]
+check_amount -> manual_review: "[$.total > 1000 and $.customer.verified == false]"
+check_amount -> reject_order: "[$.fraudScore >= 80]"
+check_amount -> fulfill_order: default
+manual_review -> fulfill_order
+manual_review -> reject_order: States.Timeout [style: dashed]
+fulfill_order -> ship_items
+fulfill_order -> refund_payment: any error [style: dashed]
+ship_items -> order_complete
+order_complete -> [*]
+refund_payment -> order_failed
+reject_order -> order_failed
+order_failed -> [*]

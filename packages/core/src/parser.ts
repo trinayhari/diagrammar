@@ -20,6 +20,8 @@ import { DIAGRAM_KINDS, isDiagramKind } from './diagramKinds.js';
 import { CARD_HINT, CROWS_FOOT, parseCardinality, parseRow, splitInlineRows } from './table.js';
 import type { TableRow } from './types.js';
 import { buildSequence, FRAME_OPS, SEQ_EDGE_FLAGS } from './sequence/model.js';
+import { CLASS_FLAGS, REL_HINT, parseMember, relHeads, relOf, stereotypeOf } from './class.js';
+import { STATE_FLAGS, STATE_FLAG_SHAPES, START, parseActivity, pseudoId } from './state.js';
 
 /** A short "Did you mean" hint for a likely typo, or the fallback (usually the list of valid values). */
 function suggestOr(word: string, candidates: Iterable<string>, fallback: string): string {
@@ -171,6 +173,8 @@ class Cursor {
   constructor(
     public text: string,
     public offset: number,
+    /** Attribute words this kind accepts without a value (`[interface]`, `[choice]`). */
+    public flags: readonly string[] = [],
   ) {}
   get col() {
     return this.offset + this.pos + 1;
@@ -227,6 +231,26 @@ class Cursor {
     }
     throw new ParseError('Unterminated string', start, 'Close the string with a double quote (").');
   }
+  /**
+   * A transition's label in kind state: raw text up to a `[` that starts attributes (its first key a known edge
+   * attribute followed by ":"), so a guard stays in the label: `error [retries > 3] / count++`.
+   */
+  transitionLabel(): string {
+    this.ws();
+    // A quoted event may still be followed by a guard: `"log in" [ok] / greet`.
+    const head = this.peek('"') ? this.quoted() : '';
+    let out = '';
+    while (this.pos < this.text.length) {
+      if (this.text[this.pos] === '[') {
+        // `[to == done]` is a guard; `[to: "1"]` attributes (written with ":", as they're always printed).
+        const m = /^\[\s*([A-Za-z][A-Za-z0-9_-]*)\s*:(?!:)/.exec(this.rest());
+        if (m && EDGE_ATTRS.includes(m[1].toLowerCase())) break;
+      }
+      out += this.text[this.pos++];
+    }
+    const rest = unescapeLabel(out.trim());
+    return head ? (rest ? `${head} ${rest}` : head) : rest;
+  }
   /** A label: quoted string, or raw text up to one of the stop characters. */
   label(stops: string): string {
     this.ws();
@@ -251,7 +275,8 @@ class Cursor {
       if (!m) throw new ParseError(`Expected an attribute name`, this.col, 'Attributes look like [key: value, key2: value2].');
       this.pos += m[0].length;
       this.ws();
-      if (flags.includes(m[0].toLowerCase()) && (this.peek(',') || this.peek(']'))) {
+      if ((flags.includes(m[0].toLowerCase()) || this.flags.includes(m[0].toLowerCase())) && (this.peek(',') || this.peek(']'))) {
+        // A bare flag: a sequence message's `[activate]`, or this kind's own (`Shape [abstract]`, `check [choice]`).
         attrs[m[0].toLowerCase()] = 'true';
         this.eat(',');
         continue;
@@ -260,7 +285,11 @@ class Cursor {
         throw new ParseError(
           `Expected ":" after attribute "${m[0]}"`,
           this.col,
-          `Write it as [${m[0]}: value].${flags.length ? ` These stand alone: ${flags.map((f) => `[${f}]`).join(', ')}.` : ''}`,
+          (() => {
+            const all = [...flags, ...this.flags];
+            const near = closest(m[0].toLowerCase(), all);
+            return near ? `Did you mean [${near}]? Or write it as [${m[0]}: value].` : `Write it as [${m[0]}: value].${all.length ? ` These stand alone: ${all.map((f) => `[${f}]`).join(', ')}.` : ''}`;
+          })(),
         );
       this.ws();
       let value: string;
@@ -292,7 +321,7 @@ const STRING_START = ' \t:=[,';
  */
 export function stripTrailingComment(line: string): string {
   if (line.startsWith('#') || line.startsWith('//')) return line;
-  let quoted = false;
+  let quoted = line[0] === '"';
   for (let i = 1; i < line.length; i++) {
     const ch = line[i];
     if (ch === '\\' && quoted) {
@@ -322,8 +351,20 @@ const DIRECTIVES = ['kind', 'title', 'direction', 'theme', 'spacing'] as const;
 // Statement parser
 // ---------------------------------------------------------------------------
 
+/** The kind named by the first `kind` line, lower-cased ("graph" when there's none). */
+export function kindOf(lines: string[]): string {
+  for (const raw of lines) {
+    const m = /^kind\s+([A-Za-z][\w-]*)$/.exec(stripTrailingComment(raw.trim()).trim());
+    if (m) return m[1].toLowerCase();
+  }
+  return 'graph';
+}
+
 export function parseStatements(source: string): { statements: Statement[]; diagnostics: Diagnostic[]; lines: string[] } {
   const lines = source.split(/\r?\n/);
+  // Class members and state activities read differently from table rows; bare flags are the kind's own.
+  const kind = kindOf(lines);
+  const flags: readonly string[] = kind === 'class' ? CLASS_FLAGS : kind === 'state' ? STATE_FLAGS : [];
   const diagnostics: Diagnostic[] = [];
   const root: Statement[] = [];
   /** Open groups and (in sequence diagrams) frames, innermost last. */
@@ -337,7 +378,7 @@ export function parseStatements(source: string): { statements: Statement[]; diag
   const err = (line: number, col: number, message: string, hint?: string) =>
     diagnostics.push({ severity: 'error', line, col, message, hint });
   const addRow = (st: NodeStmt, text: string, col: number, lineNo: number, indent: string) => {
-    const res = parseRow(text, col);
+    const res = kind === 'class' ? parseMember(text, col) : kind === 'state' ? parseActivity(text, col) : parseRow(text, col);
     for (const w of res.warnings) diagnostics.push({ severity: 'warning', line: lineNo, col: w.col, message: w.message, hint: w.hint });
     if (res.error) err(lineNo, res.error.col, res.error.message, res.error.hint);
     else if (res.row) st.rows!.push({ ...res.row, line: lineNo, indent });
@@ -356,7 +397,9 @@ export function parseStatements(source: string): { statements: Statement[]; diag
     const lineNo = i + 1;
     const raw = lines[i];
     const indent = /^[ \t]*/.exec(raw)![0];
-    const code = stripTrailingComment(raw.slice(indent.length));
+    const body = raw.slice(indent.length);
+    // In a class body `#name` is a protected member, not a comment: its own trailing comment still goes.
+    const code = table && kind === 'class' && /^#[A-Za-z_$"]/.test(body) ? '#' + stripTrailingComment(' ' + body.slice(1)).slice(1) : stripTrailingComment(body);
     const text = code.replace(/[ \t]+$/, '');
     if (!text) continue;
     /** Where this line's trailing comment starts (1-based column), or 0. */
@@ -369,9 +412,10 @@ export function parseStatements(source: string): { statements: Statement[]; diag
         table = null;
         continue;
       }
-      if (text.startsWith('#') || text.startsWith('//')) continue;
+      // In a class, `#name` (no space) is a protected member, not a comment.
+      if ((text.startsWith('#') && !(kind === 'class' && /^#[A-Za-z_$"]/.test(text))) || text.startsWith('//')) continue;
       if (/^layout\s*\{/.test(text) || /^group\s+\S.*\{$/.test(text) || /\{$/.test(text)) {
-        err(lineNo, indent.length + 1, `Table "${table.id}" is never closed`, `Close the table with "}" on its own line after its last row (line ${table.line} opens it).`);
+        err(lineNo, indent.length + 1, `${bodyWord(kind)} "${table.id}" is never closed`, `Close it with "}" on its own line after its last ${kind === 'class' ? 'member' : kind === 'state' ? 'activity' : 'row'} (line ${table.line} opens it).`);
         table.endLine = lineNo - 1;
         table = null;
         // Read this line as what it is.
@@ -411,7 +455,7 @@ export function parseStatements(source: string): { statements: Statement[]; diag
       continue;
     }
 
-    const c = new Cursor(text, indent.length);
+    const c = new Cursor(text, indent.length, flags);
     try {
       if (seq && sequenceLine(text, c, base, stack, current, lineNo)) continue;
 
@@ -468,6 +512,39 @@ export function parseStatements(source: string): { statements: Statement[]; diag
         continue;
       }
 
+      // `note right of x: text` (Mermaid, PlantUML): a note is a node of its own here.
+      const note = (kind === 'state' || kind === 'class') && /^note\s+(?:(left|right|top|bottom|over)\s+)?(?:of|for)\s+([A-Za-z_][\w.-]*)\s*:?\s*(.*)$/.exec(text);
+      if (note) {
+        const target = note[2];
+        const body = note[3].replace(/^"|"$/g, '') || 'note';
+        const nid = `${target.replace(/\./g, '_')}_note`;
+        throw new ParseError(
+          'Notes are nodes of their own',
+          1,
+          `Write the note as a node with a dotted line to ${target}: ${nid}: "${body.replace(/"/g, '\\"')}" [shape: note], then ${nid} .. ${target}`,
+        );
+      }
+      if (kind === 'state' && /^state\s+(?:"|[A-Za-z_])/.test(text) && !/^state\s*(:|->|<-|--|\.\.|=>|==|&|\[)/.test(text)) {
+        const m = /^state\s+(?:"([^"]*)"\s+as\s+)?([A-Za-z_][\w-]*)/.exec(text);
+        const id = m?.[2] ?? 'composite';
+        throw new ParseError(
+          'Write states without "state"',
+          1,
+          /\{\s*$/.test(text)
+            ? `A composite state is a group: group ${id}${m?.[1] ? ` "${m[1]}"` : ''} {, with its states and transitions inside.`
+            : `Declare a state as ${id}${m?.[1] ? `: ${m[1]}` : ''}; <<choice>>, <<fork>> and <<join>> are [choice], [fork], [join].`,
+        );
+      }
+      // `interface Drawable {`, `abstract class Shape`: the keyword is the class's stereotype.
+      let classKeyword: string | undefined;
+      if (kind === 'class') {
+        const km = /^(abstract\s+class|class|interface|enum)\s+(?=[A-Za-z_])/.exec(text);
+        if (km && !/^\w+\s*(:|->|<-|--|\.\.|=>|==|&|\[)/.test(text)) {
+          classKeyword = km[1].startsWith('abstract') ? 'abstract' : km[1] === 'class' ? '' : km[1];
+          c.pos = km[0].length;
+        }
+      }
+
       // nodes and edges
       const refs: string[][] = [];
       const ops: ArrowOp[] = [];
@@ -475,14 +552,17 @@ export function parseStatements(source: string): { statements: Statement[]; diag
         const ids: string[] = [];
         for (;;) {
           c.ws();
-          const id = c.id();
+          // `[*]`: a state machine's start (as a source) or final state (as a target).
+          const id = kind === 'state' && c.eat(START) ? START : c.id();
           if (!id)
             throw new ParseError(
               ids.length || refs.length ? 'Expected a node id' : `Cannot parse "${text}"`,
               c.col,
-              ids.length || refs.length
-                ? 'Node ids start with a letter or "_" and contain letters, digits, "_", "-" or ".".'
-                : 'A line is a node ("id: Label"), an edge ("a -> b"), a group ("group id {"), or a directive (title, direction, theme).',
+              c.peek(START)
+                ? '"[*]" is a state machine\'s start and end: put "kind state" on the first line.'
+                : ids.length || refs.length
+                  ? 'Node ids start with a letter or "_" and contain letters, digits, "_", "-" or ".".'
+                  : 'A line is a node ("id: Label"), an edge ("a -> b"), a group ("group id {"), or a directive (title, direction, theme).',
             );
           ids.push(id);
           c.ws();
@@ -503,7 +583,7 @@ export function parseStatements(source: string): { statements: Statement[]; diag
       let attrs: Attrs = {};
       c.ws();
       if (c.eat(':')) {
-        label = c.label('[{');
+        label = kind === 'state' && ops.length ? c.transitionLabel() : c.label('[{');
         if (!label && commentCol && c.eol())
           diagnostics.push({
             severity: 'warning',
@@ -516,6 +596,8 @@ export function parseStatements(source: string): { statements: Statement[]; diag
       c.ws();
       const attrsAt = c.peek('[') ? c.pos : -1;
       if (attrsAt >= 0) attrs = c.attrs(seq && ops.length ? SEQ_EDGE_FLAGS : []);
+      if (classKeyword) attrs = { [classKeyword]: 'true', ...attrs };
+      if (classKeyword !== undefined && (ops.length || refs[0].length > 1)) throw new ParseError(`"${text.split(/\s/)[0]}" only starts a class declaration`, 1, 'Declare the class on its own line (interface Drawable { … }), then write its relationships: Circle -> Drawable [rel: implements].');
       if (!c.eol()) {
         const restAt = c.pos;
         const col = c.col;
@@ -548,9 +630,13 @@ export function parseStatements(source: string): { statements: Statement[]; diag
           const close = closingBrace(rest);
           if (close < 0)
             throw new ParseError(
-              `Table "${st.id}" has rows after "{"`,
+              `${bodyWord(kind)} "${st.id}" has ${kind === 'class' ? 'members' : kind === 'state' ? 'activities' : 'rows'} after "{"`,
               openCol,
-              `Put each row on its own line and close the table with "}" on its own line, or write a one-line table as ${st.id} { id: uuid [pk]; name: text }.`,
+              kind === 'class'
+                ? `Put each member on its own line and close the class with "}" on its own line, or write a one-line class as ${st.id} { +x: int; +run(): void }.`
+                : kind === 'state'
+                  ? `Put each activity on its own line and close the state with "}" on its own line, or write ${st.id} { entry / start; exit / stop }.`
+                  : `Put each row on its own line and close the table with "}" on its own line, or write a one-line table as ${st.id} { id: uuid [pk]; name: text }.`,
             );
           const bodyCol = c.col;
           for (const r of splitInlineRows(rest.slice(0, close))) addRow(st, r.text, bodyCol + r.at, lineNo, indent);
@@ -574,15 +660,15 @@ export function parseStatements(source: string): { statements: Statement[]; diag
         // Sequence statements in a graph: say which kind they belong to.
         const hint = seq && /(?:-->>?|->>|--?[x)])/.test(text)
           ? `Mermaid's arrows aren't Diagrammar's: write "a -> b: call" for a call, "b ..> a: reply" for a reply, and add [async] for an open arrow.`
-          : !seq && SEQUENCE_WORDS.test(text)
+          : !seq && SEQUENCE_WORDS.test(text) && !((kind === 'state' || kind === 'class') && /^note\b/i.test(text))
             ? `Frames, notes and activations belong to sequence diagrams: put "kind sequence" on the first line (diagram_syntax {kind: "sequence"} has the syntax).`
-            : e.hint;
+            : kind === 'class' ? classHint(text) ?? e.hint : e.hint;
         err(lineNo, e.col, e.message, commentCol ? ((hint ?? '') + commentHint).trim() : hint);
       } else throw e;
     }
   }
   if (table) {
-    err(table.line, table.indent.length + 1, `Table "${table.id}" is never closed`, 'Add a line with "}" after its last row.');
+    err(table.line, table.indent.length + 1, `${bodyWord(kind)} "${table.id}" is never closed`, `Add a line with "}" after its last ${kind === 'class' ? 'member' : kind === 'state' ? 'activity' : 'row'}.`);
     table.endLine = lines.length;
   }
   for (const g of stack)
@@ -602,12 +688,33 @@ function closingBrace(body: string): number {
       if (ch === '\\') i++;
       else if (ch === '"') inQ = false;
     } else if (ch === '"') inQ = true;
-    else if (ch === '[') depth++;
-    else if (ch === ']') depth = Math.max(0, depth - 1);
-    else if (ch === '}' && !depth) return i;
+    else if (ch === '[' || ch === '(' || ch === '{') depth++;
+    else if (ch === ']' || ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === '}') {
+      if (!depth) return i;
+      depth--;
+    }
   }
   return -1;
 }
+
+/** A hint for Java/TypeScript-style class lines: generics in the id, `extends`/`implements` clauses. */
+function classHint(text: string): string | undefined {
+  const t = text.replace(/^(abstract\s+class|class|interface|enum)\s+/, '');
+  const gen = /^([A-Za-z_]\w*)\s*(<[^>]*>)/.exec(t);
+  if (gen) return `Generics go in the label, the id stays plain: ${gen[1]}: ${gen[1]}${gen[2]}${/\{\s*$/.test(text) ? ' {' : ''}`;
+  const ext = /^([A-Za-z_]\w*)\s+(extends|implements)\s+([A-Za-z_][\w, ]*)/.exec(t);
+  if (ext)
+    return `Relationships are edges: declare ${ext[1]} on its own line, then ${ext[3]
+      .split(/\s*,\s*/)
+      .filter(Boolean)
+      .map((p) => `${ext[1]} -> ${p} [rel: ${ext[2]}]`)
+      .join(', ')}.`;
+  return undefined;
+}
+
+/** What a node with a `{ … }` body is called in diagnostics. */
+const bodyWord = (kind: string) => (kind === 'class' ? 'Class' : kind === 'state' ? 'State' : 'Table');
 
 function directiveHint(name: string) {
   switch (name) {
@@ -754,9 +861,9 @@ function sequenceLine(
 // ---------------------------------------------------------------------------
 
 const NODE_ATTRS = ['shape', 'icon', 'sublabel', 'color', 'fill', 'stroke', 'text', 'width', 'height', 'link', 'note'];
-const EDGE_ATTRS = ['style', 'color', 'thickness', 'arrow', 'start', 'card'];
+const EDGE_ATTRS = ['style', 'color', 'thickness', 'arrow', 'start', 'card', 'from', 'to'];
 const GROUP_ATTRS = ['kind', 'icon', 'color', 'fill', 'stroke'];
-export const ARROW_HEADS: ArrowHead[] = ['none', 'arrow', 'open', 'diamond', 'circle', ...CROWS_FOOT];
+export const ARROW_HEADS: ArrowHead[] = ['none', 'arrow', 'open', 'diamond', 'circle', 'triangle', 'hollow-diamond', ...CROWS_FOOT];
 export const THEMES = ['default', 'dark', 'mono', 'sketch'];
 
 const DIRECTION_ALIASES: Record<string, Direction> = {
@@ -800,9 +907,13 @@ export function parse(source: string): ParseResult {
 
   const nodes = new Map<string, DiagramNode>();
   const groups = new Map<string, DiagramGroup>();
-  // In `kind er` nodes are tables unless they say otherwise. Read ahead, so a node above the kind line is one too.
+  // In `kind er` nodes are tables unless they say otherwise, in `kind class` classes. Read ahead, so a node above
+  // the kind line is one too.
   const firstKind = statements.find((s): s is DirectiveStmt => s.kind === 'directive' && s.name === 'kind');
-  const er = firstKind?.value.trim().toLowerCase() === 'er';
+  const kindName = firstKind && isDiagramKind(firstKind.value.trim().toLowerCase()) ? firstKind.value.trim().toLowerCase() : 'graph';
+  const er = kindName === 'er';
+  const nodeAttrs = kindName === 'class' ? [...NODE_ATTRS, 'stereotype', ...CLASS_FLAGS] : kindName === 'state' ? [...NODE_ATTRS, ...STATE_FLAGS] : NODE_ATTRS;
+  let directionSet = false;
 
   const checkAttrs = (line: number, attrs: Attrs, allowed: string[], what: string) => {
     for (const k of Object.keys(attrs)) {
@@ -830,7 +941,10 @@ export function parse(source: string): ParseResult {
         } else err(s.line, `Unknown diagram kind "${v}"`, suggestOr(k, DIAGRAM_KINDS, `Use one of: ${DIAGRAM_KINDS.join(', ')}; or leave the kind line out for a graph.`));
       } else if (s.name === 'direction') {
         const d = DIRECTION_ALIASES[v.toLowerCase()];
-        if (d) diagram.direction = d;
+        if (d) {
+          diagram.direction = d;
+          directionSet = true;
+        }
         else err(s.line, `Unknown direction "${v}"`, suggestOr(v, Object.keys(DIRECTION_ALIASES), 'Use one of: right, down, left, up.'));
       } else if (s.name === 'theme') {
         if (THEMES.includes(v)) {
@@ -875,24 +989,35 @@ export function parse(source: string): ParseResult {
         err(s.line, `Duplicate id "${s.id}"`, `"${s.id}" is already declared on line ${(nodes.get(s.id) ?? groups.get(s.id))!.line}. Add attributes to that line instead.`);
         continue;
       }
-      checkAttrs(s.line, s.attrs, NODE_ATTRS, 'node');
+      checkAttrs(s.line, s.attrs, nodeAttrs, 'node');
       const rows = s.rows?.map(({ indent: _, ...r }) => r);
-      if (rows && s.attrs.shape && s.attrs.shape.toLowerCase() !== 'table')
+      if (rows && s.attrs.shape && kindName === 'state') {
+        // A state's body is its activities, drawn in any shape that has room for them.
+      } else if (rows && s.attrs.shape && kindName === 'class' && s.attrs.shape.toLowerCase() !== 'class')
+        warn(s.line, `"${s.id}" has a { … } body, so it's drawn as a class, not a ${s.attrs.shape}`, `Remove [shape: ${s.attrs.shape}], or remove the body to draw a ${s.attrs.shape}.`);
+      else if (rows && s.attrs.shape && kindName !== 'class' && s.attrs.shape.toLowerCase() !== 'table')
         warn(s.line, `"${s.id}" has a { … } body, so it's drawn as a table, not a ${s.attrs.shape}`, `Remove [shape: ${s.attrs.shape}], or remove the body to draw a ${s.attrs.shape}.`);
       // `a: A { shape: x }` is a table with a row "shape"; more likely attributes in the wrong brackets.
-      if (rows?.length && s.endLine === s.line && !er && rows.every((r) => NODE_ATTRS.includes(r.name.toLowerCase()) && r.type && !r.pk && !r.fk))
+      if (rows?.length && s.endLine === s.line && kindName === 'graph' && rows.every((r) => NODE_ATTRS.includes(r.name.toLowerCase()) && r.type && !r.pk && !r.fk))
         warn(
           s.line,
           `"${s.id}" is drawn as a table with a row "${rows[0].name}"`,
           `Use square brackets for attributes, e.g. ${s.id}: ${s.label ?? s.id} [${rows.map((r) => `${r.name}: ${r.type}`).join(', ')}]; a { … } body lists a table's rows.`,
         );
       const seen = new Map<string, number>();
-      for (const r of rows ?? []) {
+      for (const r of kindName === 'state' ? [] : (rows ?? [])) {
+        if (kindName === 'class') {
+          // Overloads share a name; the same name and parameters twice is a slip.
+          const key = `${r.name}(${r.params ?? '-'})`;
+          if (seen.has(key)) warn(r.line, `Duplicate member "${r.name}" in class "${s.id}"`, `"${r.name}" is already on line ${seen.get(key)}; give each member its own name (methods may share one with different parameters).`);
+          else seen.set(key, r.line);
+          continue;
+        }
         if (r.pk && r.nullable) warn(r.line, `Row "${r.name}" is a primary key and nullable`, `A primary key can't be null: drop "null" (or "pk") from ${s.id}.${r.name}.`);
         if (seen.has(r.name)) warn(r.line, `Duplicate row "${r.name}" in table "${s.id}"`, `"${r.name}" is already on line ${seen.get(r.name)}; give each column of a table its own name.`);
         else seen.set(r.name, r.line);
       }
-      nodes.set(s.id, makeNode(s.id, s.label, s.attrs, s.scope, s.line, true, (m, h) => err(s.line, m, h), rows, er));
+      nodes.set(s.id, makeNode(s.id, s.label, s.attrs, s.scope, s.line, true, (m, h) => err(s.line, m, h), rows, kindName));
     } else if (s.kind === 'layout') {
       if (seenLayout) warn(s.line, 'More than one layout block', 'Merge them into one; later entries win.');
       seenLayout = true;
@@ -905,18 +1030,29 @@ export function parse(source: string): ParseResult {
     if (nodes.has(id) || groups.has(id)) return undefined;
     for (let i = id.lastIndexOf('.'); i > 0; i = id.lastIndexOf('.', i - 1)) {
       const t = nodes.get(id.slice(0, i));
-      if (t?.rows) return { node: t.id, row: id.slice(i + 1) };
+      if (t?.rows && t.shape === 'table') return { node: t.id, row: id.slice(i + 1) };
     }
     return undefined;
   };
   const ends = new Map<string, { node: string; row?: string }>();
   const pairCount = new Map<string, number>();
   const sequence = diagram.kind === 'sequence';
+  /** The start or final pseudo-state of a scope, made on first use. */
+  const pseudo = (scope: string | null, end: 'start' | 'final', line: number): string => {
+    const id = pseudoId(scope, end);
+    if (!nodes.has(id)) {
+      const n = makeNode(id, '', {}, scope, line, false, () => {}, undefined, kindName);
+      n.shape = end;
+      nodes.set(id, n);
+    }
+    return id;
+  };
   for (const s of walk(statements)) {
     if (s.kind !== 'edge') continue;
-    checkAttrs(s.line, s.attrs, sequence ? [...EDGE_ATTRS, ...SEQ_EDGE_FLAGS] : EDGE_ATTRS, sequence ? 'message' : 'edge');
+    checkAttrs(s.line, s.attrs, sequence ? [...EDGE_ATTRS, ...SEQ_EDGE_FLAGS] : kindName === 'class' ? [...EDGE_ATTRS, 'rel'] : EDGE_ATTRS, sequence ? 'message' : 'edge');
     for (const ref of s.refs)
       for (const id of ref) {
+        if (id === START) continue;
         const t = tableRef(id);
         if (t) {
           const table = nodes.get(t.node)!;
@@ -948,7 +1084,7 @@ export function parse(source: string): ParseResult {
               col,
             );
           }
-          nodes.set(id, makeNode(id, undefined, {}, s.scope, s.line, false, () => {}, undefined, er));
+          nodes.set(id, makeNode(id, undefined, {}, s.scope, s.line, false, () => {}, undefined, kindName));
         }
       }
     for (let i = 0; i < s.ops.length; i++) {
@@ -960,8 +1096,12 @@ export function parse(source: string): ParseResult {
           const key = `${from}->${to}`;
           const n = (pairCount.get(key) ?? 0) + 1;
           pairCount.set(key, n);
-          const fe = ends.get(from);
-          const te = ends.get(to);
+          if (from === START && to === START) {
+            err(s.line, 'A transition from [*] to [*]', '[*] is the start as a source and a final state as a target: write [*] -> first_state and last_state -> [*].');
+            continue;
+          }
+          const fe = from === START ? { node: pseudo(s.scope, 'start', s.line) } : ends.get(from);
+          const te = to === START ? { node: pseudo(s.scope, 'final', s.line) } : ends.get(to);
           const edge: DiagramEdge = {
             id: n === 1 ? key : `${key}#${n}`,
             from: fe?.node ?? from,
@@ -978,6 +1118,7 @@ export function parse(source: string): ParseResult {
           };
           applyEdgeAttrs(edge, s.attrs, (m, h) => err(s.line, m, h));
           applyCardinality(edge, s.attrs, er, op, nodes, (m, h) => err(s.line, m, h));
+          applyRel(edge, s.attrs, kindName, (m, h) => err(s.line, m, h));
           diagram.edges.push(edge);
         }
     }
@@ -1005,6 +1146,18 @@ export function parse(source: string): ParseResult {
 
   // Self-loops (a state that stays put) are fine: they're drawn as a small loop, so they get no warning.
 
+  // Class diagrams (superclasses above) and state machines (start at the top) read top down, unless the file says.
+  if (!directionSet && (kindName === 'class' || kindName === 'state')) diagram.direction = 'down';
+  // A fork or join bar lies across the flow; a choice's label sits out of the way of the flow through its diamond.
+  for (const n of nodes.values()) {
+    if (n.shape === 'choice') n.labelSide = diagram.direction === 'right' || diagram.direction === 'left' ? 'top' : 'right';
+    if (n.shape === 'bar') {
+      const across = diagram.direction === 'right' || diagram.direction === 'left';
+      n.width ??= across ? 8 : 64;
+      n.height ??= across ? 64 : 8;
+    }
+  }
+
   diagram.nodes = [...nodes.values()];
   diagram.groups = [...groups.values()];
   if (sequence) diagram.sequence = buildSequence(statements, diagram, seqDirectives, { err, warn });
@@ -1012,7 +1165,13 @@ export function parse(source: string): ParseResult {
   return { statements, diagram, lines };
 }
 
+/** Shapes only state machines draw. */
+const STATE_SHAPES: Shape[] = ['start', 'final', 'choice', 'bar', 'history', 'deep-history'];
+
 const SHAPE_ALIASES: Record<string, Shape> = {
+  fork: 'bar',
+  join: 'bar',
+  'history*': 'deep-history',
   box: 'rect',
   rectangle: 'rect',
   square: 'rect',
@@ -1040,14 +1199,31 @@ function makeNode(
   explicit: boolean,
   onError: (msg: string, hint?: string) => void,
   rows?: TableRow[],
-  er = false,
+  kind = 'graph',
 ): DiagramNode {
-  let shape: Shape = rows || er ? 'table' : attrs.icon ? 'icon' : 'rounded';
-  if (attrs.shape && !rows) {
+  const er = kind === 'er';
+  let shape: Shape =
+    kind === 'class'
+      ? 'class'
+      : kind === 'state'
+        ? (Object.keys(STATE_FLAG_SHAPES).find((f) => attrs[f] === 'true') ? STATE_FLAG_SHAPES[Object.keys(STATE_FLAG_SHAPES).find((f) => attrs[f] === 'true')!] : 'rounded')
+        : rows || er
+          ? 'table'
+          : attrs.icon
+            ? 'icon'
+            : 'rounded';
+  if (attrs.shape && (!rows || kind === 'state')) {
     const s = attrs.shape.toLowerCase();
-    const resolved = (SHAPES as string[]).includes(s) ? (s as Shape) : SHAPE_ALIASES[s];
+    // State machine pseudo-states are shapes of kind state only, a class box of kind class only.
+    const own = (x: Shape) => (STATE_SHAPES.includes(x) ? kind === 'state' : x === 'class' ? kind === 'class' : true);
+    const shapes = SHAPES.filter(own);
+    const aliases = Object.keys(SHAPE_ALIASES).filter((a) => own(SHAPE_ALIASES[a]));
+    const resolved = (shapes as string[]).includes(s) ? (s as Shape) : aliases.includes(s) ? SHAPE_ALIASES[s] : undefined;
+    const elsewhere = (SHAPES as string[]).includes(s) ? (s as Shape) : SHAPE_ALIASES[s];
     if (resolved) shape = resolved;
-    else onError(`Unknown shape "${attrs.shape}"`, suggestOr(s, [...SHAPES, ...Object.keys(SHAPE_ALIASES)], `Use one of: ${SHAPES.join(', ')}.`));
+    else if (elsewhere && kind === 'graph' && STATE_SHAPES.includes(elsewhere))
+      onError(`Unknown shape "${attrs.shape}"`, `"${attrs.shape}" is a state machine's shape: put "kind state" on the first line for start, final, choice, fork/join and history states; in a graph use one of: ${shapes.join(', ')}.`);
+    else onError(`Unknown shape "${attrs.shape}"`, suggestOr(s, [...shapes, ...aliases], `Use one of: ${shapes.join(', ')}.`));
   }
   const num = (k: string) => {
     if (attrs[k] === undefined) return undefined;
@@ -1073,7 +1249,8 @@ function makeNode(
     height: num('height'),
     link: attrs.link,
     note: attrs.note,
-    ...(shape === 'table' ? { rows: rows ?? [] } : {}),
+    ...(shape === 'table' || shape === 'class' ? { rows: rows ?? [] } : rows && kind === 'state' ? { rows } : {}),
+    ...(shape === 'class' && stereotypeOf(attrs) ? { stereotype: stereotypeOf(attrs) } : {}),
     explicit,
     line,
     attrs,
@@ -1089,6 +1266,26 @@ export function arrowSemantics(op: ArrowOp): { style: EdgeStyle; start: ArrowHea
   if (left && !right) return { style, start: 'none', end: 'arrow', reverse: true, thick };
   return { style, start: left ? 'arrow' : 'none', end: right ? 'arrow' : 'none', reverse: false, thick };
 }
+
+/**
+ * A UML relationship (`[rel: extends]`) sets the edge's heads and style, under any arrow, start or style the line
+ * sets itself. In `kind class` an edge without one is an association: its arrow heads are open.
+ */
+function applyRel(edge: DiagramEdge, attrs: Attrs, kind: string, onError: (m: string, h?: string) => void) {
+  if (attrs.from) edge.fromLabel = attrs.from;
+  if (attrs.to) edge.toLabel = attrs.to;
+  let rel = relOf(attrs.rel);
+  if (attrs.rel && !rel) onError(`Unknown relationship "${attrs.rel}"`, suggestOr(attrs.rel.toLowerCase(), RELS_ALL, REL_HINT));
+  if (!rel && kind === 'class' && !attrs.card) rel = 'associates';
+  if (!rel) return;
+  if (attrs.rel) edge.rel = rel;
+  const h = relHeads(rel, edge.arrowEnd, edge.arrowStart);
+  if (!attrs.start) edge.arrowStart = h.start;
+  if (!attrs.arrow) edge.arrowEnd = h.end;
+  if (!attrs.style && h.style) edge.style = h.style;
+}
+
+const RELS_ALL = ['extends', 'implements', 'composes', 'aggregates', 'depends', 'associates'];
 
 function applyEdgeAttrs(edge: DiagramEdge, attrs: Attrs, onError: (m: string, h?: string) => void) {
   if (attrs.style) {

@@ -28,7 +28,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CARD_PRESETS, CROWS_FOOT, addGroupOps, attrOps, edgeLookOp, groupMembershipOp } from '../lib/canvasOps';
+import { CARD_PRESETS, CROWS_FOOT, addGroupOps, attrOps, edgeLookOp, groupMembershipOp, isPseudoState } from '../lib/canvasOps';
 import type { IconCache } from '../lib/engine';
 import { parseRefKey, type Selection } from '../lib/model';
 import { IconPicker } from './IconPicker';
@@ -50,6 +50,8 @@ export interface InspectorProps {
   onReveal: (line: number) => void;
   /** Show a source line in the code pane if it's open, changing nothing else (a table's row in the Rows list). */
   onPeek: (line: number) => void;
+  /** The row clicked on the canvas (a column, a member, an activity): marked and scrolled to in its list. */
+  activeRow?: { table: string; row: string } | null;
 }
 
 function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
@@ -207,6 +209,20 @@ function HeadOptions() {
     </>
   );
 }
+
+/** A class's stereotype choices; picking one clears the others (they're written as bare flags or `stereotype:`). */
+const STEREOTYPES = ['interface', 'abstract', 'enum'] as const;
+const stereotypePatch = (value: string): Record<string, string | null> => {
+  const patch: Record<string, string | null> = { interface: null, abstract: null, enum: null, stereotype: null };
+  if ((STEREOTYPES as readonly string[]).includes(value)) patch[value] = 'true';
+  else if (value) patch.stereotype = value;
+  return patch;
+};
+/** UML relationships an edge of a class diagram can be. */
+const RELS = ['associates', 'extends', 'implements', 'composes', 'aggregates', 'depends'];
+/** A class member as drawn: `+ area(r: number): number`. */
+const memberLine = (r: { name: string; visibility?: string; params?: string; type?: string }) =>
+  `${r.visibility ? r.visibility + ' ' : ''}${r.name}${r.params !== undefined ? `(${r.params})` : ''}`;
 
 /** An edge end as written: `orders.user_id` for a row, else the table or node id. */
 const endName = (id: string, row?: string) => (row !== undefined ? `${id}.${row}` : id);
@@ -402,7 +418,19 @@ export function Inspector(props: InspectorProps) {
     const iconSvg = iconMarkup(n.icon ? props.icons.resolver(n.icon) : undefined);
     const conns = d.edges.filter((e) => e.from === n.id || e.to === n.id);
     const isTable = n.shape === 'table';
+    const isClass = n.shape === 'class';
+    // A state machine's `[*]` start or end: made by its edges, with no label, id or shape of its own to edit.
+    const pseudo = isPseudoState(n);
     const rows = n.rows ?? [];
+    // The row clicked on the canvas is marked in its list and scrolled into view.
+    const rowMark = (name: string) => {
+      const active = props.activeRow?.table === n.id && props.activeRow.row === name;
+      return {
+        className: cx('conn-row', active && 'active'),
+        'aria-current': active ? ('true' as const) : undefined,
+        ref: active ? (el: HTMLButtonElement | null) => el?.scrollIntoView?.({ block: 'nearest' }) : undefined,
+      };
+    };
     return (
       <div className="inspector canvas-ui" data-testid="inspector" role="region" aria-label="Inspector">
         <Header
@@ -411,23 +439,33 @@ export function Inspector(props: InspectorProps) {
           title={n.label || n.id}
           sub={
             <>
-              <span ref={idInput} style={{ display: 'contents' }}>
-                <LiveInput bare value={n.id} title={n.id} ariaLabel="Node id" commitOnly onChange={(v) => v && v !== n.id && props.onRenameId(n.id, v)} />
+              {pseudo ? (
+                <span className="mono ellipsis" title="Written [*] in edges">
+                  [*]
+                </span>
+              ) : (
+                <span ref={idInput} style={{ display: 'contents' }}>
+                  <LiveInput bare value={n.id} title={n.id} ariaLabel="Node id" commitOnly onChange={(v) => v && v !== n.id && props.onRenameId(n.id, v)} />
+                </span>
+              )}
+              <span className="insp-id-kind">
+                &nbsp;·&nbsp;{isTable ? 'table' : isClass ? 'class' : pseudo ? (n.shape === 'start' ? 'start' : 'final state') : d.kind === 'state' ? 'state' : 'node'}
               </span>
-              <span className="insp-id-kind">&nbsp;·&nbsp;{isTable ? 'table' : 'node'}</span>
             </>
           }
           menu={(close) => (
             <>
-              <MenuItem
-                icon={<Pencil size={14} />}
-                onClick={() => {
-                  close();
-                  idInput.current?.querySelector('input')?.focus();
-                }}
-              >
-                Rename id
-              </MenuItem>
+              {!pseudo && (
+                <MenuItem
+                  icon={<Pencil size={14} />}
+                  onClick={() => {
+                    close();
+                    idInput.current?.querySelector('input')?.focus();
+                  }}
+                >
+                  Rename id
+                </MenuItem>
+              )}
               {n.icon && (
                 <MenuItem
                   icon={<X size={14} />}
@@ -457,9 +495,32 @@ export function Inspector(props: InspectorProps) {
           onClose={props.onClose}
         />
         <div className="insp-body">
+          {pseudo ? (
+            <Field label={n.shape === 'start' ? 'Start' : 'Final state'}>
+              <div className="conn-empty">
+                {n.shape === 'start' ? 'Where the machine starts' : 'Where it ends'}
+                {n.parent ? ` inside ${d.groups.find((g) => g.id === n.parent)?.label ?? n.parent}` : ''}: written [*] in its transitions. Deleting it removes them.
+              </div>
+            </Field>
+          ) : (
+            <>
           <Field label="Label">
             <LiveInput value={n.label} ariaLabel="Label" onChange={(v) => apply([{ op: 'update_node', id: n.id, label: v || n.id }], { coalesce: `label:${n.id}` })} />
           </Field>
+          {isClass && (
+            <Field label="Stereotype" hint={n.stereotype ?? 'none'}>
+              <div className="seg-row" data-testid="class-stereotype">
+                {(['', ...STEREOTYPES] as string[]).map((st) => {
+                  const on = (n.stereotype ?? '') === st;
+                  return (
+                    <button type="button" key={st || 'none'} className={cx('seg seg-text', on && 'on')} aria-pressed={on} aria-label={`Stereotype ${st || 'none'}`} onClick={() => !on && upd(stereotypePatch(st))}>
+                      {st || 'class'}
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+          )}
           <Field label="Icon">
             <div className="field-box icon-field">
               {n.icon ? <IconPreview svg={iconSvg} size={18} /> : null}
@@ -481,15 +542,45 @@ export function Inspector(props: InspectorProps) {
               />
             )}
           </Field>
-          {/* A table with rows is a table because of its body: no shape to pick. */}
-          {isTable && rows.length > 0 ? (
+          {/* A class's members (fields, then methods); a state's activity lines. */}
+          {isClass ? (
+            <Field label="Members" hint={rows.length}>
+              {rows.length ? (
+                <div className="conn-list" data-testid="class-members">
+                  {rows.map((row, i) => (
+                    <button type="button" key={`${row.name}-${i}`} {...rowMark(row.name)} onClick={() => props.onPeek(row.line)} title={row.note ?? `Line ${row.line}`} aria-label={`Member ${memberLine(row)}${row.type ? `: ${row.type}` : ''}`}>
+                      <span className="conn-peer mono" style={{ fontStyle: row.abstract ? 'italic' : undefined, textDecoration: row.static ? 'underline' : undefined }}>
+                        {memberLine(row)}
+                      </span>
+                      {row.type && <span className="conn-label mono">{row.type}</span>}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="conn-empty">No members yet: write them in the class's {'{ … }'} body.</div>
+              )}
+            </Field>
+          ) : !isTable && rows.length > 0 ? (
+            <>
+              <Field label="Activities" hint={rows.length}>
+                <div className="conn-list" data-testid="state-activities">
+                  {rows.map((row, i) => (
+                    <button type="button" key={`${row.name}-${i}`} {...rowMark(row.name)} onClick={() => props.onPeek(row.line)} title={`Line ${row.line}`} aria-label={`Activity ${row.name}`}>
+                      <span className="conn-peer">{row.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </Field>
+              <ShapePicker value={n.shape} onPick={(s) => upd({ shape: shapeValue(s, !!n.icon) })} />
+            </>
+          ) : isTable && rows.length > 0 ? (
             <Field label="Rows" hint={rows.length}>
               <div className="conn-list" data-testid="table-rows">
                 {rows.map((row) => {
                   const flags = [row.pk && 'pk', row.fk && 'fk', row.unique && 'unique', row.nullable && 'null'].filter(Boolean).join(' ');
                   const detail = [row.type, flags].filter(Boolean).join(' · ');
                   return (
-                    <button type="button" key={row.name} className="conn-row" onClick={() => props.onPeek(row.line)} title={row.note ?? `Line ${row.line}`} aria-label={`Row ${row.name}${row.type ? `, ${row.type}` : ''}${flags ? `, ${flags}` : ''}`}>
+                    <button type="button" key={row.name} {...rowMark(row.name)} onClick={() => props.onPeek(row.line)} title={row.note ?? `Line ${row.line}`} aria-label={`Row ${row.name}${row.type ? `, ${row.type}` : ''}${flags ? `, ${flags}` : ''}`}>
                       <span className="conn-peer" style={row.pk ? { fontWeight: 600 } : undefined}>
                         {row.name}
                       </span>
@@ -508,6 +599,8 @@ export function Inspector(props: InspectorProps) {
           <Field label="Group">
             <GroupSelect diagram={d} value={n.parent} label="Group" onChange={(g) => apply([groupMembershipOp('node', n.id, g)])} />
           </Field>
+            </>
+          )}
           <Field label="Connections" hint={conns.length}>
             {conns.length ? (
               <div className="conn-list">
@@ -609,6 +702,34 @@ export function Inspector(props: InspectorProps) {
             </div>
           </Field>
           {tables && <CardinalityField edge={e} onPick={(start, end) => look({ arrowStart: start, arrowEnd: end })} />}
+          {(d.kind === 'class' || e.rel || e.fromLabel || e.toLabel) && (
+            <>
+              <Field label="Relationship" hint={e.rel ?? (d.kind === 'class' ? 'associates' : 'none')}>
+                <div className="select-box no-icon">
+                  <select
+                    aria-label="Relationship"
+                    value={e.rel ?? (d.kind === 'class' ? 'associates' : '')}
+                    onChange={(ev) => apply([{ op: 'update_edge', id: e.id, attrs: { rel: ev.target.value || null, arrow: null, start: null, style: null } }])}
+                  >
+                    {d.kind !== 'class' && <option value="">none</option>}
+                    {RELS.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronsUpDown size={14} className="select-chev" />
+                </div>
+              </Field>
+              <Field label="Ends" hint="multiplicity or role">
+                <div className="arrow-row">
+                  <LiveInput value={e.fromLabel ?? ''} placeholder="from, e.g. 1" ariaLabel="From end label" onChange={(v) => apply([{ op: 'update_edge', id: e.id, attrs: { from: v || null } }], { coalesce: `from:${e.id}` })} />
+                  <ArrowRight size={14} />
+                  <LiveInput value={e.toLabel ?? ''} placeholder="to, e.g. 0..*" ariaLabel="To end label" onChange={(v) => apply([{ op: 'update_edge', id: e.id, attrs: { to: v || null } }], { coalesce: `to:${e.id}` })} />
+                </div>
+              </Field>
+            </>
+          )}
           <Field label="Color" hint={e.color ?? 'auto'}>
             <Swatches value={e.color} onChange={(c) => apply([{ op: 'update_edge', id: e.id, attrs: { color: c } }])} />
           </Field>

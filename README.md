@@ -156,6 +156,56 @@ alt "password ok" {
 | ![Sign in with OAuth 2.0, a sequence diagram](docs/images/sequence-oauth.png) | ![Checkout with card payment, a sequence diagram](docs/images/sequence-checkout.png) |
 | **OAuth login** ([source](docs/images/sequence-oauth.dg)): a box, activations, a note, alt/else, numbering. | **Checkout** ([source](docs/images/sequence-checkout.dg)): a retry loop, alt/else, an async event. |
 
+**Class diagrams (`kind class`)** draw object-oriented and domain models in UML: classes, interfaces and enums with
+their fields and methods (visibility, static, abstract, generics), and inheritance, implementation, composition,
+aggregation, dependency and association with multiplicities. Superclasses sit above what extends them. Imports and
+exports Mermaid `classDiagram`. Reference: [docs/kinds/class.md](docs/kinds/class.md).
+
+```
+kind class
+Shape [abstract] { +area(): number }
+Circle {
+  -radius: number
+  +area(): number
+}
+Canvas
+Circle -> Shape [rel: extends]
+Canvas -> Shape: draws [rel: aggregates, from: "1", to: "0..*"]
+```
+
+| | |
+|---|---|
+| ![A payments domain model, a class diagram](docs/images/class-payments.png) | ![The Observer pattern, a class diagram](docs/images/class-observer.png) |
+| **A payments domain model** ([source](docs/images/class-payments.dg)): an interface and its implementations, composition, aggregation, an enum, multiplicities. | **The Observer pattern** ([source](docs/images/class-observer.dg)): interfaces, realizations, an aggregation. |
+
+<details>
+<summary>The payments model in the dark theme</summary>
+
+![A payments domain model, dark theme](docs/images/class-payments-dark.png)
+
+</details>
+
+**State machines (`kind state`)** draw lifecycles: states, transitions labelled `event [guard] / action`, `[*]` for
+start and final, choice, fork/join and history pseudo-states, composite states (groups, with concurrent regions) and
+entry/exit activities. Import AWS Step Functions (`diagrammar import stepfunctions order.asl.json`: ASL JSON or a
+SAM/CloudFormation template; Choice rules become guards, Parallel branches regions, Map a composite, Catch dashed
+error paths) or a Mermaid `stateDiagram`. Reference: [docs/kinds/state.md](docs/kinds/state.md).
+
+```
+kind state
+[*] -> pending
+pending -> paid: pay [amount > 0]
+paid -> shipped: ship / notify customer
+pending -> cancelled: cancel
+shipped -> [*]
+cancelled -> [*]
+```
+
+| | |
+|---|---|
+| ![An order lifecycle, a state machine](docs/images/state-order.png) | ![An order workflow imported from AWS Step Functions](docs/images/state-stepfunctions.png) |
+| **An order lifecycle** ([source](docs/images/state-order.dg)): a choice with guards, an entry action, a composite state. | **Imported from Step Functions** ([source](docs/images/state-stepfunctions.dg)): Lambda/SQS/SNS tasks, a Choice, a Parallel, a Map, Retry and Catch paths. |
+
 ## Command line
 
 ```bash
@@ -290,7 +340,7 @@ Server) is a good MCP server for one-shot cloud diagrams, built on the Python
 | Other inputs | Mermaid, Graphviz DOT, draw.io | – |
 | Outputs | SVG, PNG, draw.io, Mermaid, Excalidraw | PNG, draw.io |
 | Icons | The current official AWS (850+ incl. resources and group icons), Azure (600+), Google Cloud and Kubernetes icon sets, plus thousands of product/brand logos and generic icons | The `diagrams` package's 2000+ AWS, GCP, Azure, Kubernetes and on-prem icons |
-| Diagram kinds | Architecture, infrastructure, flowcharts, data flows, database schemas (ER), sequence diagrams | Infrastructure, plus what the `diagrams` package can draw |
+| Diagram kinds | Architecture, infrastructure, flowcharts, data flows, database schemas (ER), sequence diagrams, UML class diagrams, state machines | Infrastructure, plus what the `diagrams` package can draw |
 | License | MIT | Apache-2.0 |
 
 Pick diagram-mcp-server when you need on-prem and SaaS icon sets Diagrammar doesn't have, in a picture you won't

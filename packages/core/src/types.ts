@@ -33,7 +33,14 @@ export type Shape =
   | 'stadium'
   | 'text'
   | 'icon'
-  | 'table';
+  | 'table'
+  | 'class'
+  | 'start'
+  | 'final'
+  | 'choice'
+  | 'bar'
+  | 'history'
+  | 'deep-history';
 
 export const SHAPES: Shape[] = [
   'rect',
@@ -53,6 +60,13 @@ export const SHAPES: Shape[] = [
   'text',
   'icon',
   'table',
+  'class',
+  'start',
+  'final',
+  'choice',
+  'bar',
+  'history',
+  'deep-history',
 ];
 
 export type EdgeStyle = 'solid' | 'dashed' | 'dotted';
@@ -61,7 +75,20 @@ export type EdgeStyle = 'solid' | 'dashed' | 'dotted';
  * two bars, Mermaid `||`), `zero-or-one` (bar and circle, `|o`), `many` (a crow's foot alone), `one-or-many` (`}|`) and
  * `zero-or-many` (`}o`).
  */
-export type ArrowHead = 'none' | 'arrow' | 'open' | 'diamond' | 'circle' | 'one' | 'zero-or-one' | 'many' | 'one-or-many' | 'zero-or-many';
+export type ArrowHead =
+  | 'none'
+  | 'arrow'
+  | 'open'
+  | 'diamond'
+  | 'circle'
+  | 'one'
+  | 'zero-or-one'
+  | 'many'
+  | 'one-or-many'
+  | 'zero-or-many'
+  // UML: a hollow triangle (inheritance, realization) and a hollow diamond (aggregation); `diamond` is filled.
+  | 'triangle'
+  | 'hollow-diamond';
 
 /** A row of a table node (a column of a database table): `email: text [unique, note: "login"]`. */
 export interface TableRow {
@@ -75,6 +102,14 @@ export interface TableRow {
   nullable?: boolean;
   /** A short comment, drawn under the row. */
   note?: string;
+  /** A class member's visibility (kind class): + public, - private, # protected, ~ package. */
+  visibility?: '+' | '-' | '#' | '~';
+  /** A method's parameters as written between its parentheses (`ctx: Canvas`, or ""); undefined for a field. */
+  params?: string;
+  /** A static member (drawn underlined). */
+  static?: boolean;
+  /** An abstract member (drawn in italics). */
+  abstract?: boolean;
   /** 1-based source line. */
   line: number;
 }
@@ -100,9 +135,20 @@ export interface DiagramNode {
   note?: string;
   /**
    * A table's rows, from the node's `{ … }` body (`users { id: uuid [pk] }`); set exactly when the shape is table.
-   * Edges reference a row as `table.row`.
+   * Edges reference a row as `table.row`. Also a class's members (shape class, always set in kind class), and a
+   * state's activity lines (`entry / start timer`, kind state, only with a body).
    */
   rows?: TableRow[];
+  /**
+   * A class's stereotype (kind class): "interface", "enum", "abstract" or one of the writer's own ("entity"), drawn
+   * «…» above its name.
+   */
+  stereotype?: string;
+  /**
+   * Where a choice pseudo-state's label goes, out of the way of the flow through its diamond: beside it ("right",
+   * when the diagram flows up or down) or above it ("top", flowing left or right). Set by the parser.
+   */
+  labelSide?: 'right' | 'top';
   /** Declared explicitly (true) or created by being referenced in an edge (false). */
   explicit: boolean;
   /** 1-based line of the declaration (or first reference). */
@@ -123,6 +169,14 @@ export interface DiagramEdge {
   /** The row of `to` the edge ends at. */
   toRow?: string;
   label?: string;
+  /** Text drawn by the edge's start and end (`[from: "1", to: "0..*"]`): multiplicities, role names. */
+  fromLabel?: string;
+  toLabel?: string;
+  /**
+   * A UML relationship (`[rel: extends]`): extends, implements, composes, aggregates, depends or associates. It
+   * sets the heads and the line style; laid out parent above child for extends and implements.
+   */
+  rel?: string;
   style: EdgeStyle;
   arrowStart: ArrowHead;
   arrowEnd: ArrowHead;

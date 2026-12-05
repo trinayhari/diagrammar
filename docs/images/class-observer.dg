@@ -1,0 +1,31 @@
+kind class
+title "Observer pattern"
+
+Subject [interface] {
+  +attach(o: Observer): void
+  +detach(o: Observer): void
+  +notify(): void
+}
+Observer [interface] {
+  +update(subject: Subject): void
+}
+WeatherStation {
+  -observers: List<Observer>
+  -temperature: number
+  +attach(o: Observer): void
+  +detach(o: Observer): void
+  +notify(): void
+  +setTemperature(t: number): void
+}
+PhoneDisplay {
+  +update(subject: Subject): void
+}
+WindowDisplay {
+  -lastReading: number
+  +update(subject: Subject): void
+}
+
+WeatherStation -> Subject [rel: implements]
+PhoneDisplay -> Observer [rel: implements]
+WindowDisplay -> Observer [rel: implements]
+Subject -> Observer: notifies [rel: aggregates, from: "1", to: "0..*"]

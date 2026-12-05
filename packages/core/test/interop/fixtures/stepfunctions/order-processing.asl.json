@@ -1,0 +1,107 @@
+{
+  "Comment": "Order processing",
+  "StartAt": "ValidateOrder",
+  "States": {
+    "ValidateOrder": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": { "FunctionName": "arn:aws:lambda:us-east-1:123456789012:function:validate-order:$LATEST", "Payload.$": "$" },
+      "OutputPath": "$.Payload",
+      "Retry": [
+        { "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"], "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2 }
+      ],
+      "Catch": [{ "ErrorEquals": ["ValidationError"], "Next": "RejectOrder" }],
+      "Next": "CheckAmount"
+    },
+    "CheckAmount": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "And": [
+            { "Variable": "$.total", "NumericGreaterThan": 1000 },
+            { "Variable": "$.customer.verified", "BooleanEquals": false }
+          ],
+          "Next": "ManualReview"
+        },
+        { "Variable": "$.fraudScore", "NumericGreaterThanEquals": 80, "Next": "RejectOrder" }
+      ],
+      "Default": "FulfillOrder"
+    },
+    "ManualReview": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sqs:sendMessage.waitForTaskToken",
+      "Parameters": { "QueueUrl": "https://sqs.us-east-1.amazonaws.com/123456789012/order-review", "MessageBody": { "token.$": "$$.Task.Token" } },
+      "TimeoutSeconds": 86400,
+      "Catch": [{ "ErrorEquals": ["States.Timeout"], "Next": "RejectOrder" }],
+      "Next": "FulfillOrder"
+    },
+    "FulfillOrder": {
+      "Type": "Parallel",
+      "Branches": [
+        {
+          "StartAt": "ReserveInventory",
+          "States": {
+            "ReserveInventory": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:updateItem",
+              "Parameters": { "TableName": "Inventory", "Key": { "sku": { "S.$": "$.sku" } } },
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "ChargePayment",
+          "States": {
+            "ChargePayment": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": { "FunctionName": "charge-payment", "Payload.$": "$" },
+              "Retry": [{ "ErrorEquals": ["States.TaskFailed"], "MaxAttempts": 2 }],
+              "End": true
+            }
+          }
+        }
+      ],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "RefundPayment" }],
+      "Next": "ShipItems"
+    },
+    "ShipItems": {
+      "Type": "Map",
+      "ItemsPath": "$.items",
+      "MaxConcurrency": 10,
+      "ItemProcessor": {
+        "ProcessorConfig": { "Mode": "INLINE" },
+        "StartAt": "CreateShipment",
+        "States": {
+          "CreateShipment": {
+            "Type": "Task",
+            "Resource": "arn:aws:lambda:us-east-1:123456789012:function:create-shipment",
+            "Retry": [{ "ErrorEquals": ["States.ALL"] }],
+            "Next": "WaitForPickup"
+          },
+          "WaitForPickup": { "Type": "Wait", "Seconds": 3600, "Next": "NotifyCustomer" },
+          "NotifyCustomer": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::sns:publish",
+            "Parameters": { "TopicArn": "arn:aws:sns:us-east-1:123456789012:order-updates", "Message.$": "$.message" },
+            "End": true
+          }
+        }
+      },
+      "Next": "OrderComplete"
+    },
+    "OrderComplete": { "Type": "Succeed" },
+    "RefundPayment": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": { "FunctionName": "refund-payment", "Payload.$": "$" },
+      "Next": "OrderFailed"
+    },
+    "RejectOrder": {
+      "Type": "Pass",
+      "Result": { "status": "rejected" },
+      "Next": "OrderFailed"
+    },
+    "OrderFailed": { "Type": "Fail", "Error": "OrderFailed", "Cause": "The order could not be completed" }
+  }
+}

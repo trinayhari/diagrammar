@@ -26,7 +26,8 @@ export function splitNote(note: string): { ref?: string; text: string } {
 const PASTE_PLACEHOLDER = [
   'Paste Mermaid, draw.io XML, Graphviz DOT,',
   'Kubernetes or Compose YAML, Terraform,',
-  'or SQL (CREATE TABLE, migrations)…',
+  'SQL (CREATE TABLE, migrations)',
+  'or Step Functions (ASL, SAM)…',
   '',
   'flowchart LR',
   '  A[Client] --> B(API)',
@@ -86,7 +87,7 @@ function NotesBox(props: { notes: string[]; info?: boolean; testId: string }) {
 }
 
 /**
- * Import Mermaid, draw.io, DOT, Kubernetes, Compose, Terraform or SQL: paste text or pick/drop files or a folder, the
+ * Import Mermaid, draw.io, DOT, Kubernetes, Compose, Terraform, SQL or Step Functions: paste text or pick/drop files or a folder, the
  * format is detected (with an override), and the converted diagram is previewed live with the importer's notes.
  * Conversion runs in the browser with core, so it works with `diagrammar serve` and in browser-only mode.
  */
@@ -200,7 +201,7 @@ export function ImportDialog(props: {
   return (
     <Dialog
       title="Import a diagram"
-      description="Mermaid, draw.io, Graphviz DOT, Kubernetes, Compose, Terraform or SQL (CREATE TABLE, migrations). Converted in your browser; nothing leaves this machine."
+      description="Mermaid (flowcharts, ER, sequence, class and state diagrams), draw.io, Graphviz DOT, Kubernetes, Compose, Terraform, SQL (CREATE TABLE, migrations) or AWS Step Functions. Converted in your browser; nothing leaves this machine."
       onClose={props.onClose}
       width={1008}
       className="import-dialog"
@@ -383,10 +384,10 @@ export function ImportDialog(props: {
                 <Button onClick={() => (mode === 'folder' ? folderPicker : picker).current?.click()}>{mode === 'folder' ? 'Choose a folder…' : 'Choose files…'}</Button>
               </div>
             )}
-            <div className="drop-foot" title="Drop .mmd .drawio .dot .yaml .tf .sql files, or a Terraform module or migrations folder">
+            <div className="drop-foot" title="Drop .mmd .drawio .dot .yaml .tf .sql .asl.json files, or a Terraform module or migrations folder">
               <Upload size={14} />
               <span>Drop</span>
-              <b>.mmd .drawio .dot .yaml .tf .sql</b>
+              <b>.mmd .drawio .dot .yaml .tf .sql .json</b>
               <span>files or a folder</span>
             </div>
           </div>

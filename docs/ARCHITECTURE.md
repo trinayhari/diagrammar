@@ -22,7 +22,9 @@ apps/web        @diagrammar/web    the editor (Vite + React + CodeMirror 6), ser
   `add_group`, `update_group`, `remove_group`, `add_row`, `update_row`, `remove_row`, `set`, `move`, `unpin`; for
   sequence diagrams also `move_edge`, `reorder_node`, `add_frame`, `update_frame`, `remove_frame`, `add_branch`,
   `remove_branch`, `add_note`, `update_note`, `remove_note`, and `add_edge`'s place: `after`/`before` a message, frame
-  or note id, `index`, or `in` a frame with an optional `section`). Throw `EditError(message, hint)`. Row ops edit a
+  or note id, `index`, or `in` a frame with an optional `section`). In class diagrams `add_row`/`update_row` also take a member's
+  `visibility`, `params` (a method), `static` and `abstract` (add_row's `name` may be a whole member,
+  `+area(): number`); in state diagrams `add_edge` takes `group` to write a `[*]` transition inside a composite. Throw `EditError(message, hint)`. Row ops edit a
   table's body in place (a one-line body stays one line while short); `rename_node`/`remove_node`/`update_row
   {newName}` carry `table.row` edge ends along.
 - `setNodePositions(source, {id: {x, y}})` — pins positions in the `layout { }` block (used on drag). Ids that
@@ -34,7 +36,9 @@ apps/web        @diagrammar/web    the editor (Vite + React + CodeMirror 6), ser
 - `renderSvg(diagram, layout, {icons, theme})` → SVG string. Every node/edge/group is a `<g>` with
   `data-fd-kind` (`node` | `edge` | `group`) and `data-fd-id`; hit areas carry `data-fd-hit`. A table's node also
   has `data-fd-shape="table"`, and each of its rows is a `<g data-fd-kind="row" data-fd-id="table.row"
-  data-fd-table data-fd-row>` inside it.
+  data-fd-table data-fd-row>` inside it. A class's node has `data-fd-shape="class"` and its members are
+  rows the same way (as are a state's activity lines); pseudo-states carry `data-fd-shape` `start`, `final`, `bar`,
+  `history`, `deep-history`. Multiplicity/role labels by an edge's ends are `data-fd-kind="end-label"`.
 - Diagram kinds (`diagramKinds.ts`): `DIAGRAM_KIND_INFO` (`{name, title, when}`) lists what a file can draw, chosen
   with `kind <name>` on its first line (`Diagram.kind`, default `graph`; `kindSet` when written). `KIND_GUIDES[kind]`
   (`guide.ts`) is each other kind's reference (`kindGuide(kind)`; written to `docs/kinds/<kind>.md` by gen-docs).
@@ -65,6 +69,21 @@ what they are (so selection, rename, delete and the exporters keep working) and 
   to it) sizes columns to the labels and notes between them and gives each step a row; `layout { }` and `direction`
   are ignored with a warning, and `applyPinned` leaves sequence layouts alone. `describe()` lists the flow with every
   id an edit needs. `sequenceNudge(diagram)` is a hint for graphs whose edges are numbered steps (MCP adds it).
+- **class** (`src/class.ts`): every node is a class (`shape: 'class'`, `rows` are its members: `TableRow` with
+  `visibility?`, `params?` (set for a method), `static?`, `abstract?`; `parseMember`/`printMember`), with
+  `DiagramNode.stereotype` from the bare flags `[interface]` `[enum]` `[abstract]` or `[stereotype: x]` (also the
+  keyword lines `interface X`, `abstract class X`, `enum X`, `class X`). `classGeometry(node)` sizes the name,
+  fields and methods compartments. Edges take `rel` (extends, implements, composes, aggregates, depends,
+  associates: `relHeads` sets heads and style; `DiagramEdge.rel`) and, in any kind, `from` / `to` end labels
+  (`DiagramEdge.fromLabel` / `toLabel`). New heads, usable on any edge: `triangle` (hollow) and `hollow-diamond`.
+  Default direction down; extends/implements edges are given to ELK reversed so parents sit above.
+- **state** (`src/state.ts`): `[*]` is an edge end (the parser reads it after `kind state`): the start as a source,
+  a final state as a target, of the group the edge is written in, as nodes `_start` / `_end` (`<group>._start` …;
+  edge ids keep `[*]`). Transition labels keep guards (`error [n > 3] / retry`); attributes start at a `[` whose first
+  key is an edge attribute. Bare flags `[choice]` `[fork]` `[join]` `[history]` `[deep-history]` give the shapes
+  `choice`, `bar`, `history`, `deep-history` (also usable as `shape:` in any kind, with `start` and `final`). A
+  state's body holds activity lines (rows with only `name`). Groups are composite states; a group whose parent's
+  children are all groups (two or more) is a concurrent region (`isRegion`, drawn dashed). Default direction down.
 - `Layout.extras` (`LayoutExtras`, kind-neutral and optional; graphs have none): `lines` (lifelines, dashed;
   `end: 'cross'` for a destroyed participant), `bars` (activations), `frames` (box, tab, guard, dashed dividers),
   `notes`, `copies` (a node drawn again, the heads at the bottom), `badges` (numbers). `layoutBounds` covers them;
@@ -103,7 +122,8 @@ what they are (so selection, rename, delete and the exporters keep working) and 
   title and row texts).
 - `exportMermaid` hands kinds with an exporter in `MERMAID_KIND_EXPORTERS` to it (sequence → `sequenceDiagram`,
   `interop/mermaid-sequence.ts`), and `importMermaid` routes other Mermaid headers through `MERMAID_KIND_IMPORTERS`
-  (`sequenceDiagram` → `kind sequence`: participants/actors, boxes, every arrow, `+`/`-` and activate lines,
+  (`classDiagram` → `kind class`, `interop/mermaid-class.ts`; `stateDiagram`/`stateDiagram-v2` → `kind state`,
+  `interop/mermaid-state.ts`; exporters for both kinds too; `sequenceDiagram` → `kind sequence`: participants/actors, boxes, every arrow, `+`/`-` and activate lines,
   frames, notes, autonumber, create/destroy).
 - Imports return `{ source, warnings }` — formatted Diagrammar source (directives, top-level nodes, groups with
   members, edges, `layout`) plus notes on what was approximated or skipped. Never throw on bad input.
@@ -111,7 +131,10 @@ what they are (so selection, rename, delete and the exporters keep working) and 
   pages use `DecompressionStream`; draw.io positions become a `layout` block),
   `importKubernetes(files | yaml)`, `importTerraform(files | hcl)`, `importDockerCompose(yaml)`,
   `importSql(files | ddl, {title?, direction?})` (`sql.ts`: CREATE/ALTER/DROP TABLE in Postgres, MySQL and SQLite
-  dialects, a folder of migrations applied in file-name order, `*.down.sql` skipped → a `kind er` source), where
+  dialects, a folder of migrations applied in file-name order, `*.down.sql` skipped → a `kind er` source), `importStepFunctions(text)` (AWS Step Functions: ASL JSON, a `definition` wrapper, or SAM /
+  CloudFormation templates in JSON or YAML → a `kind state` source; Task resources become `aws:` icons and
+  sublabels, Choice rules guards, Parallel branches region groups, Map a composite group, Retry a sublabel note,
+  Catch dashed edges; `looksLikeStepFunctions` sniffs it), where
   `files` is `{ path, content }[]`. Helm charts: feed `helm template` output to `importKubernetes`.
 - Importers emit the official icons for cloud services (`aws:*`, `azure:*`, `gcp:*`, `k8s:*`: Terraform types,
   Kubernetes kinds, draw.io aws4/Kubernetes/Azure/GCP shapes) and `logos:*` for
@@ -214,7 +237,7 @@ route, so the editor should encode names with `encodeURIComponent`.
 | `GET /api/diagrams/:name/history` | | `{ entries: [{ id, at, author, summary }] }` |
 | `GET /api/diagrams/:name/history/:id` | | `{ source }` |
 | `GET /api/diagrams/:name/export.(svg\|png\|drawio\|mermaid\|excalidraw)` | `?theme=` `?scale=` `?download=0` | file download (`download=0` drops `Content-Disposition`, for `<img>`); files are named `<name>.svg`, `.png`, `.drawio`, `.mmd`, `.excalidraw` |
-| `POST /api/import` | `{ from, source, name?, title?, direction?, overwrite?, author?, rbac?, foldServices?, keepGlue? }` | 201 `{ name, version, updatedAt, warnings, errors }` — converts `source` (text) with core's importer and creates the diagram (author default `user`). `from`: `mermaid`, `dot`, `drawio`, `kubernetes` (`k8s`), `terraform` (`tf`), `compose`, `sql` (`ddl`, `postgres`, `mysql`, `sqlite`, `migrations`); `helm` is refused (send `helm template` output as `kubernetes`). No name: `imported-<from>`, `-2`…; 409 if it exists unless `overwrite`; 400 `empty_import` (with `warnings`) when nothing could be drawn; `source` ≤ 5 MB. `warnings` are the importer's notes, `errors` counts parse errors in the result (normally 0). `rbac` and `foldServices` (kubernetes) and `keepGlue` (terraform) are booleans that work as in `import_diagram`; given for another format, 400 |
+| `POST /api/import` | `{ from, source, name?, title?, direction?, overwrite?, author?, rbac?, foldServices?, keepGlue? }` | 201 `{ name, version, updatedAt, warnings, errors }` — converts `source` (text) with core's importer and creates the diagram (author default `user`). `from`: `mermaid`, `dot`, `drawio`, `kubernetes` (`k8s`), `terraform` (`tf`), `compose`, `sql` (`ddl`, `postgres`, `mysql`, `sqlite`, `migrations`), `stepfunctions` (`sfn`, `asl`, `states`, `step-functions`, `stepfunction`); `helm` is refused (send `helm template` output as `kubernetes`). No name: `imported-<from>`, `-2`…; 409 if it exists unless `overwrite`; 400 `empty_import` (with `warnings`) when nothing could be drawn; `source` ≤ 5 MB. `warnings` are the importer's notes, `errors` counts parse errors in the result (normally 0). `rbac` and `foldServices` (kubernetes) and `keepGlue` (terraform) are booleans that work as in `import_diagram`; given for another format, 400 |
 | `POST /api/render.(svg\|png)` | `{ source, theme?, scale? }` | image (for previews of unsaved source); `X-Diagrammar-Errors` header counts errors; `X-Diagrammar-Notice` (URI-encoded) when icons were drawn as placeholders |
 | `GET /api/icons/search?q=&limit=` | | `{ icons: [{ name, set, title? }] }`, `name` being the full `prefix:name` (`aws:lambda`), `set` its prefix, `title` what an official icon shows (`AWS Lambda`); an official alias is listed once, as its icon |
 | `GET /api/icons/sets` | | `{ sets: [{ prefix, name, total, license, description, version?, official?, status? }] }`; `status` (official sets) is `ready`, `missing`, `downloading` or `failed` (AWS and Google Cloud before their first-use download) |

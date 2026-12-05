@@ -2,6 +2,12 @@
 import type { Shape } from '@diagrammar/core';
 import {
   Circle,
+  CircleDot,
+  Clock,
+  Disc,
+  Minus,
+  PanelTop,
+  RotateCcw,
   Cloud,
   Cylinder,
   Diamond,
@@ -39,6 +45,14 @@ const ICONS: Record<string, [LucideIcon, string?]> = {
   parallelogram: [RectangleHorizontal, 'skewX(-16deg) scaleX(0.9)'],
   stadium: [Pill, 'rotate(-45deg)'],
   table: [Table2],
+  // UML classes and state machine pseudo-states.
+  class: [PanelTop],
+  start: [Disc],
+  final: [CircleDot],
+  choice: [Diamond, 'scale(0.8)'],
+  bar: [Minus],
+  history: [RotateCcw],
+  'deep-history': [Clock],
 };
 
 /** The names people know shapes by, for labels and tooltips. */
@@ -60,6 +74,13 @@ export const SHAPE_LABELS: Record<string, string> = {
   parallelogram: 'Parallelogram',
   stadium: 'Stadium',
   table: 'Table',
+  class: 'Class',
+  start: 'Start',
+  final: 'Final state',
+  choice: 'Choice',
+  bar: 'Fork / join bar',
+  history: 'History',
+  'deep-history': 'Deep history',
 };
 
 export function ShapeIcon({ shape, size = 15, ...rest }: { shape: Shape | string } & LucideProps) {

@@ -7,10 +7,13 @@ import { parseCached } from './engine';
 import { parseRefKey, type Selection } from './model';
 import { slugify } from './util';
 
-/** A fresh, unused id based on a label or a stem ("node", "group"). */
-export function freshId(d: Diagram, base = 'node'): string {
+/**
+ * A fresh, unused id based on a label or a stem ("node", "group"). With `keepId`, a base that is already a valid id
+ * is kept as written (a copy of class `Shape` is `Shape2`, not `shape`).
+ */
+export function freshId(d: Diagram, base = 'node', keepId = false): string {
   const used = new Set([...d.nodes.map((n) => n.id), ...d.groups.map((g) => g.id)]);
-  let stem = slugify(base, 'node');
+  let stem = keepId && isValidId(base) ? base : slugify(base, 'node');
   // "node1", "group1"… for generic stems (and "group" itself is a keyword, not a valid id).
   const generic = /^(node|group)$/.test(stem);
   if (!generic && !isValidId(stem)) stem = `n_${stem}`;
@@ -20,6 +23,15 @@ export function freshId(d: Diagram, base = 'node'): string {
     if (!used.has(id)) return id;
   }
 }
+
+/**
+ * A state machine's start or final state made by a `[*]` end (`_start`, `running._end`): it exists only through its
+ * edges, so it has no label or id to edit.
+ */
+export const isPseudoState = (n: { explicit: boolean; shape: string } | undefined): boolean => !!n && !n.explicit && (n.shape === 'start' || n.shape === 'final');
+
+/** Shapes that are a kind's own figures (a class box, pseudo-states): a new node connected from one doesn't copy them. */
+const OWN_SHAPES = ['icon', 'person', 'text', 'rounded', 'table', 'class', 'start', 'final', 'choice', 'bar', 'history', 'deep-history'];
 
 const edgeRepeat = (id: string) => Number(/#(\d+)$/.exec(id)?.[1] ?? 1);
 
@@ -109,7 +121,7 @@ export function labelOp(d: Diagram, key: string, label: string): EditOp | null {
   const r = parseRefKey(key);
   if (r.kind === 'node') {
     const n = d.nodes.find((x) => x.id === r.id);
-    if (!n || n.label === label) return null;
+    if (!n || n.label === label || isPseudoState(n)) return null;
     return { op: 'update_node', id: r.id, label: label || r.id };
   }
   if (r.kind === 'edge') {
@@ -131,7 +143,9 @@ export function labelOp(d: Diagram, key: string, label: string): EditOp | null {
 export function renameOps(d: Diagram, key: string, text: string): { ops: EditOp[]; select: string } | null {
   const r = parseRefKey(key);
   const n = r.kind === 'node' ? d.nodes.find((x) => x.id === r.id) : undefined;
-  if (n?.shape === 'table' && n.label === n.id && text !== n.id && isValidId(text) && !d.nodes.some((x) => x.id === text) && !d.groups.some((g) => g.id === text))
+  if (isPseudoState(n)) return null;
+  // A table or class whose label is its id is renamed (its edges follow).
+  if ((n?.shape === 'table' || n?.shape === 'class') && n.label === n.id && text !== n.id && isValidId(text) && !d.nodes.some((x) => x.id === text) && !d.groups.some((g) => g.id === text))
     return {
       ops: [
         { op: 'rename_node', id: n.id, newId: text },
@@ -155,15 +169,18 @@ export function connectToNewNodeOps(d: Diagram, from: string, at: Point, size = 
   const fromNode = d.nodes.find((n) => n.id === from);
   const attrs: Attrs = {};
   const table = fromNode?.shape === 'table';
-  if (fromNode?.shape && !['icon', 'person', 'text', 'rounded', 'table'].includes(fromNode.shape)) attrs.shape = fromNode.shape;
+  if (fromNode?.shape && !OWN_SHAPES.includes(fromNode.shape)) attrs.shape = fromNode.shape;
+  // In a class diagram a new class is named by its id; elsewhere the node gets a label to type over.
+  const cls = d.kind === 'class';
+  const nid = cls ? freshClassId(d) : id;
   return {
-    id,
+    id: nid,
     ops: [
-      { op: 'add_node', id, label: 'New node', attrs, group: fromNode?.parent ?? null },
+      cls ? { op: 'add_node', id: nid, attrs, group: fromNode?.parent ?? null } : { op: 'add_node', id, label: d.kind === 'state' ? 'New state' : 'New node', attrs, group: fromNode?.parent ?? null },
       // From a table, a new table: a body with a key row (in `kind er` every node is one).
       ...(table ? newTableRows(id) : []),
-      { op: 'add_edge', from, to: id },
-      { op: 'move', id, x: Math.round(at.x - size.w / 2), y: Math.round(at.y - size.h / 2) },
+      { op: 'add_edge', from, to: nid },
+      { op: 'move', id: nid, x: Math.round(at.x - size.w / 2), y: Math.round(at.y - size.h / 2) },
     ],
   };
 }
@@ -172,11 +189,38 @@ export function connectToNewNodeOps(d: Diagram, from: string, at: Point, size = 
 /** The body a new table starts with: an `id: uuid [pk]` row. */
 const newTableRows = (table: string): EditOp[] => [{ op: 'add_row', table, name: 'id', type: 'uuid', pk: true }];
 
+/** An unused class name: NewClass, NewClass2, … */
+function freshClassId(d: Diagram): string {
+  const used = new Set([...d.nodes.map((n) => n.id), ...d.groups.map((g) => g.id)]);
+  for (let i = 1; ; i++) {
+    const id = i === 1 ? 'NewClass' : `NewClass${i}`;
+    if (!used.has(id)) return id;
+  }
+}
+
+/** State machine shapes written as the kind's own flags (`check [choice]`) rather than `[shape: …]`. */
+const STATE_FLAG_OF: Record<string, string> = { choice: 'choice', bar: 'fork', history: 'history', 'deep-history': 'deep-history' };
+
 export function addNodeOps(d: Diagram, opts: { shape?: string; label?: string; at?: Point; group?: string | null; icon?: string }): { ops: EditOp[]; id: string } {
+  // In `kind class` every node is a class, named by its id (NewClass), with no shape to write.
+  if (d.kind === 'class' && (!opts.shape || opts.shape === 'class' || opts.shape === 'rounded') && !opts.icon) {
+    const id = freshClassId(d);
+    const ops: EditOp[] = [{ op: 'add_node', id, ...(opts.label ? { label: opts.label } : {}), group: opts.group ?? null }];
+    if (opts.at) ops.push({ op: 'move', id, x: Math.round(opts.at.x - 60), y: Math.round(opts.at.y - 22) });
+    return { ops, id };
+  }
+  // In `kind state`, choice, fork, history… are flags (`[choice]`); a plain node is a state.
+  if (d.kind === 'state' && opts.shape && STATE_FLAG_OF[opts.shape]) {
+    const flag = STATE_FLAG_OF[opts.shape];
+    const id = freshId(d, flag === 'fork' ? 'fork' : flag);
+    const ops: EditOp[] = [{ op: 'add_node', id, attrs: { [flag]: 'true' }, group: opts.group ?? null }];
+    if (opts.at) ops.push({ op: 'move', id, x: Math.round(opts.at.x - 15), y: Math.round(opts.at.y - 15) });
+    return { ops, id };
+  }
   // A table is a node with a body of rows (not a shape attribute); in `kind er` every new node is a table.
   const table = opts.shape === 'table' || (!opts.shape && !opts.icon && d.kind === 'er');
   const shape = table ? 'table' : opts.shape;
-  const label = opts.label ?? (shape && shape !== 'rounded' ? shape[0].toUpperCase() + shape.slice(1) : 'New node');
+  const label = opts.label ?? (shape && shape !== 'rounded' ? shape[0].toUpperCase() + shape.slice(1) : d.kind === 'state' ? 'New state' : 'New node');
   const id = freshId(d, shape && !['rounded', 'rect'].includes(shape) ? shape : 'node');
   const attrs: Attrs = {};
   if (shape && shape !== 'rounded' && !table) attrs.shape = shape;
@@ -226,11 +270,13 @@ export function duplicateOps(d: Diagram, sel: Selection, boxes: Record<string, {
     const r = parseRefKey(k);
     if (r.kind !== 'node') continue;
     const n = d.nodes.find((x) => x.id === r.id);
-    if (!n) continue;
-    const id = freshId(work, n.id);
+    // A `[*]` start or end is made by its edges: there's nothing to copy.
+    if (!n || isPseudoState(n)) continue;
+    const id = freshId(work, n.id, true);
     ids.push(id);
     work = { ...work, nodes: [...work.nodes, { ...n, id }] };
-    ops.push({ op: 'add_node', id, label: n.label, attrs: { ...n.attrs }, group: n.parent });
+    // A class named by its id (`Circle {`) copies as a class named by its own id.
+    ops.push({ op: 'add_node', id, ...(n.shape === 'class' && n.label === n.id ? {} : { label: n.label }), attrs: { ...n.attrs }, group: n.parent });
     // A table's copy gets its rows (its body isn't an attribute).
     for (const r of n.rows ?? []) {
       const { line: _line, name, ...fields } = r;

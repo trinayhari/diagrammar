@@ -73,7 +73,7 @@ How to diagram with Diagrammar:
 3. create_diagram with a descriptive name ("payments/checkout-flow"). It returns errors with line numbers and hints (fix them and call again), a structure summary, the editor link, and a PNG: look at it and fix what reads badly.
 4. For changes, prefer edit_diagram (structured operations): it keeps a person's layout, comments and formatting. Call read_diagram first when a person may have edited the diagram.
 5. Give the user the editor link; export_diagram writes svg/png/drawio/mermaid/excalidraw files.
-To diagram something that already exists, import it instead of retyping it: import_diagram from: "terraform" path: "./infra" (also kubernetes manifests, helm charts, docker compose, sql DDL or migrations for a database schema, mermaid flowcharts and erDiagrams, dot, drawio), then look at the image and tidy it with edit_diagram (shorter labels, drop noise, regroup).
+To diagram something that already exists, import it instead of retyping it: import_diagram from: "terraform" path: "./infra" (also kubernetes manifests, helm charts, docker compose, sql DDL or migrations for a database schema, stepfunctions (ASL or SAM/CloudFormation) for a state machine, mermaid flowcharts, erDiagrams, sequenceDiagrams, classDiagrams and stateDiagrams, dot, drawio), then look at the image and tidy it with edit_diagram (shorter labels, drop noise, regroup).
 Never remove the "layout { }" block: it holds positions a person dragged into place.`;
 
 // ---------------------------------------------------------------------------
@@ -339,15 +339,16 @@ export const editOpSchema = z.discriminatedUnion('op', [
   z
     .object({
       op: z.literal('add_edge'),
-      from: z.string().describe('Node or group id, or "table.column" for a row of a table'),
-      to: z.string().describe('Node or group id, or "table.column"'),
+      from: z.string().describe('Node or group id, or "table.column" for a row of a table; "[*]" (start) in a state machine'),
+      to: z.string().describe('Node or group id, or "table.column"; "[*]" (final state) in a state machine'),
       label: z.string().optional(),
       arrow: arrowOp.optional().describe('Arrow kind: -> (default), ..> dashed, => thick; <-> <..> <=> both ways; <- <.. reversed; -- .. == no head (solid, dashed, thick)'),
       attrs: attrs.optional(),
+      group: z.string().nullable().optional().describe('State machines: write the transition inside this group (composite state), so "[*]" is its own start or end'),
       ...place,
     })
     .describe(
-      'Connect two nodes (or groups), e.g. {"op":"add_edge","from":"api","to":"cache","label":"reads","arrow":"..>"}; in an ER diagram a foreign key: {"op":"add_edge","from":"orders.user_id","to":"users.id"} (attrs.card "1:1" etc. for another cardinality). In a sequence diagram this is a message, added at the end unless a place is given: {"op":"add_edge","from":"api","to":"db","label":"SELECT","after":"user->api","attrs":{"activate":true}}',
+      'Connect two nodes (or groups), e.g. {"op":"add_edge","from":"api","to":"cache","label":"reads","arrow":"..>"}; in an ER diagram a foreign key: {"op":"add_edge","from":"orders.user_id","to":"users.id"} (attrs.card "1:1" etc. for another cardinality). In a class diagram a relationship: {"op":"add_edge","from":"Circle","to":"Shape","attrs":{"rel":"extends"}} (rel: extends, implements, composes, aggregates, depends, associates; attrs.from/to are end multiplicities like "1", "0..*"). In a state machine a transition: {"op":"add_edge","from":"[*]","to":"idle"}, {"op":"add_edge","from":"running","to":"failed","label":"error [retries > 3] / alert"}. In a sequence diagram this is a message, added at the end unless a place is given: {"op":"add_edge","from":"api","to":"db","label":"SELECT","after":"user->api","attrs":{"activate":true}}',
     ),
   z
     .object({
@@ -391,17 +392,23 @@ export const editOpSchema = z.discriminatedUnion('op', [
   z
     .object({
       op: z.literal('add_row'),
-      table: z.string().describe('Table (node) id; a node without a body gets one'),
-      name: z.string().describe('Column name, e.g. "user_id"'),
-      type: z.string().optional().describe('Column type as written, e.g. "uuid", "varchar(255)", "timestamptz"'),
+      table: z.string().describe('Table (node) id; a node without a body gets one. In a class diagram the class, in a state machine the state'),
+      name: z.string().describe('Column name, e.g. "user_id". Class diagrams: the member\'s name ("area"), or the whole member as written ("+area(r: number): number"); state machines: the activity line ("entry / start timer")'),
+      type: z.string().optional().describe('Column type as written, e.g. "uuid", "varchar(255)", "timestamptz"; a class member\'s type (a method\'s return type)'),
       pk: z.boolean().optional().describe('Primary key'),
       fk: z.boolean().optional().describe('Foreign key (then add the relationship: add_edge from "table.col" to "other.id")'),
       unique: z.boolean().optional(),
       nullable: z.boolean().optional(),
       note: z.string().optional().describe('Short comment shown under the row'),
+      visibility: z.enum(['+', '-', '#', '~']).optional().describe('Class member visibility: + public, - private, # protected, ~ package'),
+      params: z.string().optional().describe('Class members: makes it a method; its parameters as written, "" for none (e.g. "id: string, force: boolean")'),
+      static: z.boolean().optional().describe('Class members: static (drawn underlined)'),
+      abstract: z.boolean().optional().describe('Class members: abstract (drawn in italics)'),
       after: z.string().optional().describe('Insert after this row (default: last)'),
     })
-    .describe('Add a row (column) to a table, e.g. {"op":"add_row","table":"orders","name":"user_id","type":"uuid","fk":true}'),
+    .describe(
+      'Add a row (column) to a table, e.g. {"op":"add_row","table":"orders","name":"user_id","type":"uuid","fk":true}; a member to a class, e.g. {"op":"add_row","table":"Circle","name":"area","params":"","type":"number","visibility":"+"}; an activity to a state, e.g. {"op":"add_row","table":"running","name":"entry / start timer"}',
+    ),
   z
     .object({
       op: z.literal('update_row'),
@@ -414,8 +421,12 @@ export const editOpSchema = z.discriminatedUnion('op', [
       unique: z.boolean().optional(),
       nullable: z.boolean().optional(),
       note: z.string().nullable().optional().describe('New note; null removes it'),
+      visibility: z.enum(['+', '-', '#', '~']).nullable().optional().describe('Class members: new visibility; null removes it'),
+      params: z.string().nullable().optional().describe('Class members: new parameters ("" for none); null turns a method into a field'),
+      static: z.boolean().optional(),
+      abstract: z.boolean().optional(),
     })
-    .describe('Change a table row; fields left out stay, e.g. {"op":"update_row","table":"users","name":"email","unique":true,"nullable":false}'),
+    .describe('Change a table row or class member; fields left out stay, e.g. {"op":"update_row","table":"users","name":"email","unique":true,"nullable":false}, {"op":"update_row","table":"Circle","name":"radius","visibility":"-","type":"number"}'),
   z
     .object({ op: z.literal('remove_row'), table: z.string(), name: z.string() })
     .describe('Remove a table row and the edges at it'),
@@ -743,13 +754,13 @@ Example: {"name": "shop/checkout", "source": "title \\"Checkout\\"\\ndirection r
     'import_diagram',
     {
       title: 'Import a diagram from another format',
-      description: `Turn existing infrastructure or diagrams into a Diagrammar diagram: Terraform (.tf), Kubernetes manifests, Helm charts (rendered with helm template), Docker Compose, SQL DDL (CREATE TABLE) or a folder of migrations → an ER diagram, Mermaid flowcharts, erDiagrams and sequence diagrams (as kind sequence), Graphviz DOT or draw.io files. Saves it (like create_diagram) and returns the importer's notes on what it approximated or skipped, diagnostics, a structure summary, the editor URL and a PNG. Then look at the image and tidy it with edit_diagram.
+      description: `Turn existing infrastructure or diagrams into a Diagrammar diagram: Terraform (.tf), Kubernetes manifests, Helm charts (rendered with helm template), Docker Compose, SQL DDL (CREATE TABLE) or a folder of migrations → an ER diagram, AWS Step Functions (an Amazon States Language definition, .asl.json, or a SAM / CloudFormation template defining AWS::StepFunctions::StateMachine or AWS::Serverless::StateMachine) → a state machine, Mermaid flowcharts, erDiagrams, sequence diagrams (as kind sequence), classDiagrams (as kind class) and stateDiagrams (as kind state), Graphviz DOT or draw.io files. Saves it (like create_diagram) and returns the importer's notes on what it approximated or skipped, diagnostics, a structure summary, the editor URL and a PNG. Then look at the image and tidy it with edit_diagram.
 Pass source (the text) or path (a file or folder, relative to ${cwd} or absolute). path must be inside ${readRoots.join(' or ')} (hidden files and folders are never read); for files elsewhere, read them yourself and pass source. Folders: kubernetes reads every .yaml/.yml/.json below it, terraform every .tf (modules included), sql every .sql (migrations, applied in file-name order; *.down.sql skipped); compose finds compose.yaml / docker-compose.yml. helm needs path: a chart folder (with Chart.yaml) or .tgz on disk.
-Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "path": "deploy/k8s", "name": "shop/k8s"} · {"from": "sql", "path": "db/migrations", "name": "db/schema"} · {"from": "helm", "path": "charts/web", "values": ["charts/web/values-prod.yaml"]} · {"from": "mermaid", "source": "flowchart LR\\n  a --> b"}`,
+Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "path": "deploy/k8s", "name": "shop/k8s"} · {"from": "sql", "path": "db/migrations", "name": "db/schema"} · {"from": "stepfunctions", "path": "statemachine/order.asl.json"} · {"from": "helm", "path": "charts/web", "values": ["charts/web/values-prod.yaml"]} · {"from": "mermaid", "source": "flowchart LR\\n  a --> b"}`,
       inputSchema: {
         from: z.enum(IMPORT_FORMATS as [ImportFormat, ...ImportFormat[]]).describe('Input format'),
         name: z.string().optional().describe('Diagram name to save as, e.g. "infra/aws". Default: from the file, folder or chart name'),
-        source: z.string().optional().describe('The input text (a manifest, HCL, compose YAML, SQL DDL, Mermaid, DOT or draw.io XML). Or pass path'),
+        source: z.string().optional().describe('The input text (a manifest, HCL, compose YAML, SQL DDL, Step Functions ASL JSON or SAM/CloudFormation template, Mermaid, DOT or draw.io XML). Or pass path'),
         path: z.string().optional().describe(`File or folder to read, relative to ${cwd} or absolute, inside ${readRoots.join(' or ')}`),
         values: z.array(z.string()).optional().describe('helm: values files (--values), in order'),
         valuesYaml: z.string().optional().describe('helm: inline values YAML applied after the files, e.g. "replicaCount: 3\\ningress:\\n  enabled: true"'),
@@ -814,7 +825,8 @@ Examples: {"from": "terraform", "path": "./infra"} · {"from": "kubernetes", "pa
 
       const name = normalizeName(args.name ?? suggestName(from, path, chart));
       const parsed = parse(result.source).diagram;
-      const sampleId = parsed.nodes.find((n) => /[._-]/.test(n.id))?.id;
+      // An example id from the input; never a state machine's `[*]` node (`_start`, `fulfil._end`), which no edit takes.
+      const sampleId = parsed.nodes.find((n) => /[._-]/.test(n.id) && !/(^|\.)_(start|end)$/.test(n.id))?.id;
       const big = parsed.nodes.length > 40;
       const existing = (await store.exists(name)) ? await store.read(name) : undefined;
       if (existing && !overwrite) {
@@ -928,7 +940,8 @@ Returns what changed (a line diff), diagnostics, the structure summary and the r
 Omit baseVersion to apply to the current version (safe: operations refer to ids); pass it to fail if anything changed since you read it.
 Sequence diagrams: message ids are positions ("a->b#2" is the second a->b message in line order), and each operation sees the ids as the operations before it left them; take ids from the latest structure summary, and prefer anchors (after/before) that aren't repeated pairs.
 Example: {"name": "shop/checkout", "operations": [{"op": "add_node", "id": "cache", "label": "Redis", "attrs": {"shape": "cylinder", "color": "red"}}, {"op": "add_edge", "from": "api", "to": "cache", "label": "reads"}, {"op": "update_node", "id": "api", "label": "Checkout API"}, {"op": "remove_edge", "id": "api->legacy"}]}
-ER diagrams (tables) have row operations: {"op": "add_row", "table": "orders", "name": "coupon_id", "type": "uuid", "fk": true, "nullable": true}, then {"op": "add_edge", "from": "orders.coupon_id", "to": "coupons.id"}; update_row, remove_row.`,
+ER diagrams (tables) have row operations: {"op": "add_row", "table": "orders", "name": "coupon_id", "type": "uuid", "fk": true, "nullable": true}, then {"op": "add_edge", "from": "orders.coupon_id", "to": "coupons.id"}; update_row, remove_row.
+Class diagrams use the same row operations for members: {"op": "add_row", "table": "Circle", "name": "+area(): number"}, and add_edge with attrs.rel (extends, implements, composes, aggregates, depends) for relationships. State machines: add_edge from or to "[*]" (pass group to put it inside a composite state); add_row on a state adds an activity line ("entry / start timer").`,
       inputSchema: {
         name: diagramName,
         operations: z.array(editOpSchema).min(1).describe('Edit operations, applied in order'),

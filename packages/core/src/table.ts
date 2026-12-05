@@ -3,6 +3,8 @@
 // crow's-foot cardinalities their relationships are drawn with.
 import type { ArrowHead, DiagramNode, TableRow } from './types.js';
 import { textWidth, wrapText } from './measure.js';
+import { printMember } from './class.js';
+import { printActivity } from './state.js';
 
 /** The header band: the table's name at 13/600, an optional 18 px icon before it. */
 export const TABLE_HEADER = 36;
@@ -394,6 +396,14 @@ export function parseRow(text: string, col0: number): RowParse {
   return { row, warnings };
 }
 
+/**
+ * The source text of a node's body row in a diagram of this kind: a class member in kind class, an activity line in
+ * kind state, a table row otherwise.
+ */
+export function printBodyRow(row: Omit<TableRow, 'line'>, kind: string): string {
+  return kind === 'class' ? printMember(row) : kind === 'state' ? printActivity(row) : printRow(row);
+}
+
 /** The source text of a row, as the edit operations write it. */
 export function printRow(row: Omit<TableRow, 'line'>): string {
   // A row is one line of source: line breaks in a name or type become spaces.
@@ -432,8 +442,8 @@ export function splitInlineRows(body: string): { text: string; at: number }[] {
         continue;
       }
       if (ch === '"') inQ = true;
-      else if (ch === '[') depth++;
-      else if (ch === ']') depth = Math.max(0, depth - 1);
+      else if (ch === '[' || ch === '(' || ch === '{') depth++;
+      else if (ch === ']' || ch === ')' || ch === '}') depth = Math.max(0, depth - 1);
       if (ch !== ';' || depth) continue;
     }
     const raw = body.slice(start, i);

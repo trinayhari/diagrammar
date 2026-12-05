@@ -12,7 +12,9 @@ import {
   type Statement,
 } from './parser.js';
 import type { Attrs, Diagnostic, DiagramEdge, DiagramNode, Point, TableRow } from './types.js';
-import { isRowRefName, printRow } from './table.js';
+import { isRowRefName, printBodyRow, splitInlineRows } from './table.js';
+import { CLASS_FLAGS, parseMember, printMember } from './class.js';
+import { STATE_FLAGS, START, isPseudoId } from './state.js';
 import { closest } from './suggest.js';
 import { DIAGRAM_KINDS, isDiagramKind } from './diagramKinds.js';
 import { SEQ_EDGE_FLAGS } from './sequence/model.js';
@@ -59,11 +61,14 @@ export function printLabel(label: string): string {
   return label;
 }
 
+/** Attribute words written without a value (`[interface]`, `[choice]`): printed bare when set to "true". */
+const BARE_FLAGS = new Set<string>([...SEQ_EDGE_FLAGS, ...CLASS_FLAGS, ...STATE_FLAGS]);
+
 export function printAttrs(attrs: Attrs): string {
   const entries = Object.entries(attrs).filter(([, v]) => v !== undefined && v !== '');
   if (!entries.length) return '';
-  // Sequence message flags print alone: [activate], not [activate: true].
-  return '[' + entries.map(([k, v]) => (v === 'true' && (SEQ_EDGE_FLAGS as readonly string[]).includes(k) ? k : `${k}: ${/[,\]"\n]|^\s|\s$/.test(v) || TRAILING_COMMENT.test(v) ? quote(v) : v}`)).join(', ') + ']';
+  // Flags print alone: a sequence message's [activate], a class's [interface], a state's [choice].
+  return '[' + entries.map(([k, v]) => (v === 'true' && BARE_FLAGS.has(k) ? k : `${k}: ${/[,\]"\n]|^\s|\s$/.test(v) || TRAILING_COMMENT.test(v) ? quote(v) : v}`)).join(', ') + ']';
 }
 
 export function printNode(id: string, label: string | undefined, attrs: Attrs): string {
@@ -84,11 +89,11 @@ export function printEdge(refs: string[][], ops: ArrowOp[], label: string | unde
 }
 
 /** A node's declaration line; a table's keeps its body's opening brace, or its whole one-line body. */
-function printNodeLine(st: NodeStmt, id: string, label: string | undefined, attrs: Attrs, rows: Omit<TableRow, 'line'>[] | undefined = st.rows): string {
+function printNodeLine(st: NodeStmt, id: string, label: string | undefined, attrs: Attrs, rows: Omit<TableRow, 'line'>[] | undefined = st.rows, kind = 'graph'): string {
   const head = printNode(id, label, attrs);
   if (!st.rows) return head;
   if (st.endLine !== st.line) return head + ' {';
-  return rows && rows.length ? `${head} { ${rows.map(printRow).join('; ')} }` : `${head} {}`;
+  return rows && rows.length ? `${head} { ${rows.map((r) => printBodyRow(r, kind)).join('; ')} }` : `${head} {}`;
 }
 
 /** Last line of a node's declaration: its body's closing brace for a table. */
@@ -120,7 +125,7 @@ export type EditOp =
   | { op: 'update_node'; id: string; label?: string; attrs?: AttrPatch; group?: string | null }
   | { op: 'remove_node'; id: string }
   | { op: 'rename_node'; id: string; newId: string }
-  | ({ op: 'add_edge'; from: string; to: string; label?: string; arrow?: ArrowOp; attrs?: Attrs } & Place)
+  | ({ op: 'add_edge'; from: string; to: string; label?: string; arrow?: ArrowOp; attrs?: Attrs; group?: string | null } & Place)
   | { op: 'update_edge'; id: string; label?: string | null; arrow?: ArrowOp; attrs?: AttrPatch }
   | { op: 'remove_edge'; id: string }
   | { op: 'add_group'; id: string; label?: string; parent?: string | null; attrs?: Attrs; members?: string[] }
@@ -142,6 +147,11 @@ export interface RowFields {
   unique?: boolean;
   nullable?: boolean;
   note?: string;
+  /** Class members (kind class): visibility + - # ~, params (set, even "", for a method), static, abstract. */
+  visibility?: string;
+  params?: string;
+  static?: boolean;
+  abstract?: boolean;
 }
 
 /** update_row's changes: a field left out stays as it is; null clears type or note. */
@@ -152,6 +162,56 @@ export interface RowPatch {
   unique?: boolean;
   nullable?: boolean;
   note?: string | null;
+  /** Class members: null clears visibility, or params (a method becomes a field). */
+  visibility?: string | null;
+  params?: string | null;
+  static?: boolean;
+  abstract?: boolean;
+}
+
+const VISIBILITIES = ['+', '-', '#', '~'];
+
+/** `[*]`'s start and final nodes exist only through their transitions: they take no label, id or body. */
+function pseudoError(id: string): EditError {
+  return new EditError(
+    `"${id}" is a state machine's [*] ${/_start$/.test(id) ? 'start' : 'final state'}`,
+    'It exists through its [*] transitions: change those with add_edge / update_edge / remove_edge (from or to "[*]"), or remove_node to drop it with its transitions.',
+  );
+}
+
+/**
+ * A class member written back must read as the same member: a type or parameters that would read as a comment,
+ * flags, the next member of a one-line body or a closing brace are refused rather than silently changed.
+ */
+function checkMember(row: Omit<TableRow, 'line'>, kind: string) {
+  if (kind !== 'class') return;
+  const text = printMember(row);
+  // Read as the parser will: after its trailing comment is cut.
+  const back = stripTrailingComment('x' + text) === 'x' + text ? parseMember(text, 1).row : undefined;
+  const same = back && JSON.stringify({ ...back }) === JSON.stringify({ ...back, ...row });
+  if (!same || splitInlineRows(text).length !== 1)
+    throw new EditError(
+      `The member "${text}" wouldn't read back as written`,
+      'A member\'s type and parameters can\'t contain " #", " //", " [", ";" or unbalanced brackets; write the type more simply (e.g. Node* as NodePtr, or leave the comment out).',
+    );
+}
+
+function checkVisibility(v: string | null | undefined) {
+  if (v && !VISIBILITIES.includes(v)) throw new EditError(`Unknown visibility "${v}"`, 'visibility is + (public), - (private), # (protected) or ~ (package).');
+}
+
+/**
+ * In a class, add_row's name may be a whole member as written (`+area(r: number): number`): read it, with the op's
+ * own fields winning.
+ */
+function memberFromName<T extends { name: string }>(op: T, kind: string): T {
+  if (kind !== 'class' || !/[(:]|^[+\-#~]|^(static|abstract)\s/.test(op.name.trim())) return op;
+  const res = parseMember(op.name.trim(), 1);
+  if (res.error || !res.row) throw new EditError(`Can't read member "${op.name}": ${res.error?.message ?? ''}`, res.error?.hint ?? 'Pass the member\'s name alone, with type, params and visibility as fields.');
+  const r = res.row;
+  const out: Record<string, unknown> = { ...op, name: r.name };
+  for (const k of ['type', 'visibility', 'params', 'static', 'abstract', 'note'] as const) if (r[k] !== undefined && (op as Record<string, unknown>)[k] === undefined) out[k] = r[k];
+  return out as T;
 }
 
 export class EditError extends Error {
@@ -353,7 +413,7 @@ export function meantEdge(id: string, known: string[]): string {
 
 export function requireNode(doc: Doc, id: string) {
   if (!doc.hasNode(id)) {
-    const known = doc.res.diagram.nodes.map((n) => n.id);
+    const known = doc.res.diagram.nodes.map((n) => n.id).filter((id) => !isPseudoId(id));
     throw new EditError(`No node "${id}"${meant(id, known)}`, known.length ? `Known nodes: ${known.slice(0, 40).join(', ')}` : 'The diagram has no nodes yet.');
   }
 }
@@ -433,6 +493,24 @@ function isInside(doc: Doc, groupId: string, ancestor: string): boolean {
 
 const BASE_OPS = ['add_node', 'update_node', 'remove_node', 'rename_node', 'add_edge', 'update_edge', 'remove_edge', 'add_group', 'update_group', 'remove_group', 'add_row', 'update_row', 'remove_row', 'set', 'move', 'unpin'];
 
+/** A `[*]` node (`_start`, `active._end`, as the editor's connect gesture sends it) is written as `[*]` in its scope. */
+function fixPseudoEnds(doc: Doc, op: Extract<EditOp, { op: 'add_edge' }>): Extract<EditOp, { op: 'add_edge' }> {
+  for (const end of ['from', 'to'] as const) {
+    const id = op[end];
+    if (!isPseudoId(id) || !doc.hasNode(id)) continue;
+    const n = doc.res.diagram.nodes.find((x) => x.id === id)!;
+    if ((end === 'from') !== (n.shape === 'start'))
+      throw new EditError(
+        end === 'from' ? 'A transition can\'t leave a final state' : 'A transition can\'t enter the start',
+        '[*] is the start as a source and a final state as a target: [*] -> first_state, last_state -> [*].',
+      );
+    if (n.parent && op.group && op.group !== n.parent) throw new EditError(`"${id}" belongs to group "${n.parent}"`, `Write the transition in that group: group: "${n.parent}".`);
+    op = { ...op, [end]: START, ...(n.parent ? { group: n.parent } : {}) };
+  }
+  if (op.from === START && op.to === START) throw new EditError('An edge can\'t go from [*] to [*]', '[*] is the start as a source and a final state as a target: [*] -> first_state, last_state -> [*].');
+  return op;
+}
+
 export function applyEdit(source: string, op: EditOp): string {
   const doc = new Doc(source);
   switch (op.op) {
@@ -445,10 +523,11 @@ export function applyEdit(source: string, op: EditOp): string {
     }
     case 'update_node': {
       requireNode(doc, op.id);
+      if (isPseudoId(op.id)) throw pseudoError(op.id);
       let st = ensureDeclared(doc, op.id);
       const label = op.label !== undefined ? op.label : st.label;
       const attrs = patchAttrs(st.attrs, op.attrs);
-      doc.splice(st.line, st.line, [st.indent + printNodeLine(st, op.id, label, attrs) + trailingComment(doc.lines[st.line - 1])]);
+      doc.splice(st.line, st.line, [st.indent + printNodeLine(st, op.id, label, attrs, st.rows, doc.res.diagram.kind) + trailingComment(doc.lines[st.line - 1])]);
       if (op.group !== undefined && op.group !== st.scope) {
         if (op.group) requireGroup(doc, op.group);
         doc.reparse();
@@ -468,6 +547,7 @@ export function applyEdit(source: string, op: EditOp): string {
     }
     case 'rename_node': {
       requireNode(doc, op.id);
+      if (isPseudoId(op.id)) throw pseudoError(op.id);
       requireFreeId(doc, op.newId);
       const edits: Array<() => void> = [];
       // A table's `table.row` ends move with it (unless a node has that dotted id itself).
@@ -481,7 +561,7 @@ export function applyEdit(source: string, op: EditOp): string {
       for (const s of walk(doc.statements)) {
         if (s.kind === 'node' && s.id === op.id) {
           const label = s.label ?? op.id; // keep the visible label
-          edits.push(() => doc.splice(s.line, s.line, [s.indent + printNodeLine(s, op.newId, label, s.attrs) + trailingComment(doc.lines[s.line - 1])]));
+          edits.push(() => doc.splice(s.line, s.line, [s.indent + printNodeLine(s, op.newId, label, s.attrs, s.rows, doc.res.diagram.kind) + trailingComment(doc.lines[s.line - 1])]));
         } else if (s.kind === 'edge' && s.refs.some((r) => r.some((x) => ren(x) !== x))) {
           edits.push(() =>
             doc.splice(s.line, s.line, [s.indent + printEdge(s.refs.map((r) => r.map(ren)), s.ops, s.label, s.attrs) + trailingComment(doc.lines[s.line - 1])]),
@@ -502,23 +582,34 @@ export function applyEdit(source: string, op: EditOp): string {
       break;
     }
     case 'add_edge': {
-      for (const id of [op.from, op.to])
-        if (!EDGE_END.test(id))
+      const e = fixPseudoEnds(doc, op);
+      const state = doc.res.diagram.kind === 'state';
+      for (const id of [e.from, e.to])
+        if (id === START && !state)
+          throw new EditError('"[*]" is a state machine\'s start or end', 'Only kind state diagrams have [*]; set the kind with { op: "set", key: "kind", value: "state" }, or connect a node.');
+      for (const id of [e.from, e.to])
+        if (id !== START && !EDGE_END.test(id))
           throw new EditError(
             `"${id}" can't be an edge end`,
             'Edge ends are node or group ids, or table.column for a row; a column whose name has spaces or other characters can only be reached through its table (e.g. "users").',
           );
-      for (const id of [op.from, op.to])
-        if (!doc.hasNode(id) && !doc.hasGroup(id) && !requireRowRef(doc, id)) {
-          const known = [...doc.res.diagram.nodes.map((n) => n.id), ...doc.res.diagram.groups.map((g) => g.id)];
+      for (const id of [e.from, e.to])
+        if (id !== START && !doc.hasNode(id) && !doc.hasGroup(id) && !requireRowRef(doc, id)) {
+          const known = [...doc.res.diagram.nodes.map((n) => n.id).filter((id) => !isPseudoId(id)), ...doc.res.diagram.groups.map((g) => g.id)];
           throw new EditError(`No node or group "${id}"${meant(id, known)}`, `Add it first with add_node, or check the id. Known: ${known.slice(0, 40).join(', ')}`);
         }
-      const arrow = op.arrow ?? '->';
-      const text = printEdge([[op.from], [op.to]], [arrow], op.label, op.attrs ?? {});
+      const arrow = e.arrow ?? '->';
+      const text = printEdge([[e.from], [e.to]], [arrow], e.label, e.attrs ?? {});
       // A place (after/before/index/in) puts a sequence diagram's message where it belongs in the flow.
-      if (hasPlace(op)) {
-        const at = placeLine(doc, op);
+      if (hasPlace(e)) {
+        const at = placeLine(doc, e);
         doc.insertAt(at.line, [at.indent + text]);
+      } else if (e.group) {
+        // Written inside a group: in a state machine, `[*]` there is that composite state's own start or end.
+        requireGroup(doc, e.group);
+        const g = doc.groupStmt(e.group)!;
+        if (g.endLine === g.line) doc.splice(g.line, g.line, [g.indent + printGroupOpen(g.id, g.label, g.attrs), doc.indentFor(e.group) + text, g.indent + '}']);
+        else doc.insertAt(g.endLine, [doc.indentFor(e.group) + text]);
       } else doc.insertAt(doc.edgeInsertLine(), [text]);
       break;
     }
@@ -608,7 +699,9 @@ export function applyEdit(source: string, op: EditOp): string {
         const g2 = doc.groupStmt(op.id)!;
         doc.splice(g2.line, g2.endLine, []);
       } else {
-        const groupEdges = occurrences(doc).filter((o) => o.fromNode === op.id || o.toNode === op.id);
+        // A composite state's own `[*]` transitions belong to it: kept, they would become the machine's start and end.
+        const pseudo = (id: string) => isPseudoId(id) && doc.res.diagram.nodes.find((n) => n.id === id)?.parent === op.id;
+        const groupEdges = occurrences(doc).filter((o) => o.fromNode === op.id || o.toNode === op.id || pseudo(o.fromNode) || pseudo(o.toNode));
         removeEdgeOccurrences(doc, groupEdges);
         doc.reparse();
         const g2 = doc.groupStmt(op.id)!;
@@ -710,7 +803,8 @@ function trimTrailingBlank(t: string) {
 /** Give implicit endpoints of these edges a declaration so they survive the edges' removal. */
 function keepEndpoints(doc: Doc, occs: EdgeOccurrence[], except: Set<string>): EdgeOccurrence[] {
   const ids = new Set<string>();
-  for (const o of occs) for (const id of [o.fromNode, o.toNode]) if (!except.has(id) && !doc.nodeStmt(id) && !doc.hasGroup(id)) ids.add(id);
+  // A state machine's `[*]` ends (`_start`, `running._end`) exist only through their edges.
+  for (const o of occs) for (const id of [o.fromNode, o.toNode]) if (!except.has(id) && !doc.nodeStmt(id) && !doc.hasGroup(id) && !isPseudoId(id)) ids.add(id);
   if (!ids.size) return occs;
   for (const id of ids) ensureDeclared(doc, id);
   const wanted = new Set(occs.map((o) => o.id));
@@ -831,14 +925,24 @@ function requireRow(doc: Doc, table: DiagramNode, name: string): TableRow {
   return row;
 }
 
-function checkRowName(name: string) {
-  if (!name || !name.trim() || /[\n"]/.test(name))
+function checkRowName(name: string, kind = 'graph') {
+  // A state's activity line is free text: quotes are fine there.
+  if (!name || !name.trim() || (kind === 'state' ? /\n/ : /[\n"]/).test(name))
     throw new EditError(`"${name}" is not a valid row name`, 'Row names are column names such as user_id or "first name" (no double quotes or line breaks).');
 }
 
 type RowOp = Extract<EditOp, { op: 'add_row' | 'update_row' | 'remove_row' }>;
 
 function editRow(doc: Doc, op: RowOp) {
+  const kind = doc.res.diagram.kind;
+  if (op.op === 'add_row') op = memberFromName(op, kind);
+  // update_row's newName may be a whole member too (an inline rename on the canvas): `+h(y: int): int`.
+  if (op.op === 'update_row' && op.newName !== undefined) {
+    const m = memberFromName({ ...op, name: op.newName, newName: undefined }, kind);
+    if (m.name !== op.newName) op = { ...m, name: op.name, newName: m.name };
+  }
+  if (isPseudoId(op.table)) throw pseudoError(op.table);
+  if (op.op !== 'remove_row') checkVisibility(op.visibility);
   if (op.op === 'add_row') {
     requireNode(doc, op.table);
     // A table referenced only by edges, or declared without a body, gets one.
@@ -849,7 +953,7 @@ function editRow(doc: Doc, op: RowOp) {
   const rows = st.rows ?? [];
   let next: Omit<TableRow, 'line'>[] = rows.map(({ indent: _i, line: _l, ...r }) => r);
   if (op.op === 'add_row') {
-    checkRowName(op.name);
+    checkRowName(op.name, kind);
     if (rows.some((r) => r.name === op.name)) throw new EditError(`Table "${op.table}" already has a row "${op.name}"`, 'Use update_row to change it, or pick another name.');
     if (op.after !== undefined) requireRow(doc, table, op.after);
     const row: Omit<TableRow, 'line'> = { name: op.name };
@@ -859,6 +963,11 @@ function editRow(doc: Doc, op: RowOp) {
     if (op.unique) row.unique = true;
     if (op.nullable) row.nullable = true;
     if (op.note) row.note = op.note;
+    if (op.visibility) row.visibility = op.visibility as TableRow['visibility'];
+    if (op.params !== undefined && op.params !== null) row.params = op.params;
+    if (op.static) row.static = true;
+    if (op.abstract) row.abstract = true;
+    checkMember(row, kind);
     const at = op.after !== undefined ? rows.findIndex((r) => r.name === op.after) + 1 : rows.length;
     if (!st.rows || st.endLine === st.line) {
       next.splice(at, 0, row);
@@ -866,18 +975,18 @@ function editRow(doc: Doc, op: RowOp) {
       const comment = trailingComment(doc.lines[st.line - 1]);
       const label = st.label;
       // A one-line body stays on one line while it's short; otherwise the body goes onto lines of its own.
-      const oneLine = st.indent + printNodeLine({ ...st, rows: st.rows ?? [], endLine: st.line }, st.id, label, st.attrs, next);
+      const oneLine = st.indent + printNodeLine({ ...st, rows: st.rows ?? [], endLine: st.line }, st.id, label, st.attrs, next, kind);
       if (st.rows && oneLine.length <= 100) doc.splice(st.line, st.line, [oneLine + comment]);
       else {
         const rowIndent = ind + '  ';
-        doc.splice(st.line, st.line, [ind + printNode(st.id, label, st.attrs) + ' {' + comment, ...next.map((r) => rowIndent + printRow(r)), ind + '}']);
+        doc.splice(st.line, st.line, [ind + printNode(st.id, label, st.attrs) + ' {' + comment, ...next.map((r) => rowIndent + printBodyRow(r, kind)), ind + '}']);
       }
       return;
     }
     const rowIndent = rows[0]?.indent ?? st.indent + '  ';
     // Right after the row it follows (a comment above the next row stays with that row); else before the "}".
     const line = op.after !== undefined ? rows[at - 1].line + 1 : stmtEnd(st);
-    doc.insertAt(line, [rowIndent + printRow(row)]);
+    doc.insertAt(line, [rowIndent + printBodyRow(row, kind)]);
     return;
   }
   const row = requireRow(doc, table, op.name);
@@ -896,7 +1005,7 @@ function editRow(doc: Doc, op: RowOp) {
       doc.reparse();
     }
     const st2 = doc.nodeStmt(op.table)!;
-    if (st2.endLine === st2.line) doc.splice(st2.line, st2.line, [st2.indent + printNodeLine(st2, st2.id, st2.label, st2.attrs, next) + trailingComment(doc.lines[st2.line - 1])]);
+    if (st2.endLine === st2.line) doc.splice(st2.line, st2.line, [st2.indent + printNodeLine(st2, st2.id, st2.label, st2.attrs, next, kind) + trailingComment(doc.lines[st2.line - 1])]);
     else {
       const r2 = st2.rows!.find((r) => r.name === op.name)!;
       doc.splice(r2.line, r2.line, []);
@@ -906,7 +1015,7 @@ function editRow(doc: Doc, op: RowOp) {
   // update_row
   const upd: Omit<TableRow, 'line'> = { ...next[i] };
   if (op.newName !== undefined && op.newName !== op.name) {
-    checkRowName(op.newName);
+    checkRowName(op.newName, kind);
     if (atRow.length && !isRowRefName(op.newName))
       throw new EditError(
         `Row "${op.name}" has edges, and "${op.newName}" can't be written as an edge end (${op.table}.${op.newName})`,
@@ -923,18 +1032,27 @@ function editRow(doc: Doc, op: RowOp) {
     if (op.note === null || op.note === '') delete upd.note;
     else upd.note = op.note;
   }
-  for (const k of ['pk', 'fk', 'unique', 'nullable'] as const) {
+  if (op.visibility !== undefined) {
+    if (!op.visibility) delete upd.visibility;
+    else upd.visibility = op.visibility as TableRow['visibility'];
+  }
+  if (op.params !== undefined) {
+    if (op.params === null) delete upd.params;
+    else upd.params = op.params;
+  }
+  for (const k of ['pk', 'fk', 'unique', 'nullable', 'static', 'abstract'] as const) {
     const v = op[k];
     if (v === undefined) continue;
     if (v) upd[k] = true;
     else delete upd[k];
   }
+  checkMember(upd, kind);
   next[i] = upd;
   // Bottom-up, so line numbers stay valid.
   const edits: { line: number; run: () => void }[] = [];
   if (st.endLine === st.line)
-    edits.push({ line: st.line, run: () => doc.splice(st.line, st.line, [st.indent + printNodeLine(st, st.id, st.label, st.attrs, next) + trailingComment(doc.lines[st.line - 1])]) });
-  else edits.push({ line: row.line, run: () => doc.splice(row.line, row.line, [stmtRow.indent + printRow(upd) + trailingComment(doc.lines[row.line - 1])]) });
+    edits.push({ line: st.line, run: () => doc.splice(st.line, st.line, [st.indent + printNodeLine(st, st.id, st.label, st.attrs, next, kind) + trailingComment(doc.lines[st.line - 1])]) });
+  else edits.push({ line: row.line, run: () => doc.splice(row.line, row.line, [stmtRow.indent + printBodyRow(upd, kind) + trailingComment(doc.lines[row.line - 1])]) });
   if (upd.name !== op.name) {
     // Edges at the row follow the new name.
     const renamed = `${op.table}.${upd.name}`;

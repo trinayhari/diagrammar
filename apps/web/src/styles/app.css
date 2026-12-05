@@ -2825,6 +2825,11 @@ button.field-hint:hover {
 .conn-row:hover {
   background: var(--hover);
 }
+/* The row clicked on the canvas (a column, a member, an activity), tinted as it is there. */
+.conn-row.active {
+  background: color-mix(in srgb, var(--accent-sel) 12%, transparent);
+  color: var(--text);
+}
 .conn-row > svg {
   color: var(--text-icon);
 }
