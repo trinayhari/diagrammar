@@ -193,7 +193,7 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
       return [
         // A state machine's start and final states are written [*], never by their ids.
         ...d.nodes.filter((n) => n.explicit || (n.shape !== 'start' && n.shape !== 'final')).map((n): Completion => ({ label: n.id, type: 'variable', detail: n.label !== n.id ? n.label : undefined, boost: 1 })),
-        ...d.groups.map((g): Completion => ({ label: g.id, type: 'namespace', detail: `group · ${g.label}` })),
+        ...d.groups.map((g): Completion => ({ label: g.id, type: 'namespace', detail: `${g.lane ? 'lane' : 'group'} · ${g.label}` })),
       ];
     };
     /** `users.em` in an edge: the rows of table users, replacing what follows the dot. */
@@ -242,10 +242,12 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
       case 'attrValue': {
         let values: Completion[] = [];
         if (c.key === 'shape') {
-          // Pseudo-states are state machine shapes, a class box a class diagram's (core rejects them elsewhere).
+          // Pseudo-states and signals are their kinds' shapes, a class box a class diagram's (core rejects them elsewhere);
+          // an activity diagram's own shapes come first.
           const k = kindNow();
-          const state = ['start', 'final', 'choice', 'bar', 'history', 'deep-history'];
-          values = SHAPES.filter((s) => (state.includes(s) ? k === 'state' : s === 'class' ? k === 'class' : true)).map((s) => ({ label: s, type: 'enum' }));
+          const only: Record<string, string[]> = { start: ['state', 'activity'], final: ['state', 'activity'], bar: ['state', 'activity'], choice: ['state'], history: ['state'], 'deep-history': ['state'], send: ['activity'], receive: ['activity'], class: ['class'] };
+          const mine = ['start', 'final', 'diamond', 'bar', 'note', 'send', 'receive'];
+          values = SHAPES.filter((s) => !only[s] || only[s].includes(k)).map((s) => ({ label: s, type: 'enum', ...(k === 'activity' && mine.includes(s) ? { boost: 10 - mine.indexOf(s) } : {}) }));
         }
         else if (c.key === 'kind') values = GROUP_KINDS.map((k) => ({ label: k, type: 'enum', detail: GROUP_KIND_INFO[k] }));
         else if (['color', 'fill', 'stroke', 'text'].includes(c.key))
@@ -304,8 +306,12 @@ export function diagrammarCompletion(deps: CompletionDeps): CompletionSource {
           return c.indented ? null : { from, options: ['title', 'theme', 'spacing'].map((k) => ({ label: k, type: 'keyword', apply: `${k} ` })), validFor: /^\w*$/ };
         const rows = rowRef(c.prefix);
         if (rows) return rows;
+        const activity = parseCached(ctx.state.doc.toString()).diagram.kind === 'activity';
         const kw: Completion[] = [
-          { label: 'group', type: 'keyword', apply: 'group ', detail: 'id "Label" {' },
+          // An activity diagram's blocks are swimlanes, at the top level.
+          activity
+            ? { label: 'lane', type: 'keyword', apply: 'lane ', detail: 'id "Role" {' }
+            : { label: 'group', type: 'keyword', apply: 'group ', detail: 'id "Label" {' },
           ...(c.indented ? [] : ['kind', 'title', 'direction', 'theme', 'spacing'].map((k) => ({ label: k, type: 'keyword', apply: `${k} ` }))),
         ];
         if (kindNow() === 'class')

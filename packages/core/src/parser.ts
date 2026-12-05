@@ -89,6 +89,8 @@ export interface EdgeStmt extends BaseStmt {
 
 export interface GroupStmt extends BaseStmt {
   kind: 'group';
+  /** Set when the block was written with `lane` (a swimlane of an activity diagram) instead of `group`. */
+  keyword?: 'lane';
   id: string;
   label?: string;
   attrs: Attrs;
@@ -509,11 +511,19 @@ export function parseStatements(source: string): { statements: Statement[]; diag
       }
 
       // groups
-      const gm = /^group\s+/.exec(text);
-      if (gm && !/^group\s*(:|->|<-|--|\.\.|=>|==|&|\[)/.test(text)) {
+      const gm = /^(group|lane)\s+/.exec(text);
+      // `group`/`lane` followed by an arrow, ":", "&" or "[" is a node of that name, not a block.
+      const after = text.slice(gm?.[0].length ?? 0);
+      if (gm && !/^(:|&|\[)/.test(after) && !ARROWS.some((a) => after.startsWith(a))) {
+        const word = gm[1];
         c.pos = gm[0].length;
         const id = c.id();
-        if (!id) throw new ParseError('Expected a group id after "group"', c.col, 'Example: group backend "Backend services" {');
+        if (!id)
+          throw new ParseError(
+            `Expected a ${word} id after "${word}"`,
+            c.col,
+            word === 'lane' ? 'Example: lane support "Support" {' : 'Example: group backend "Backend services" {',
+          );
         c.ws();
         let label: string | undefined;
         if (c.peek('"')) label = c.quoted();
@@ -522,11 +532,11 @@ export function parseStatements(source: string): { statements: Statement[]; diag
         let attrs: Attrs = {};
         if (c.peek('[')) attrs = c.attrs();
         c.ws();
-        if (!c.eat('{')) throw new ParseError(`Expected "{" to open group "${id}"`, c.col, `Example: group ${id} "Label" {`);
+        if (!c.eat('{')) throw new ParseError(`Expected "{" to open ${word} "${id}"`, c.col, `Example: ${word} ${id} "Label" {`);
         c.ws();
         if (seq && stack.some((b) => b.kind === 'frame'))
           throw new ParseError('A group (participant box) can\'t be inside a frame', 1, 'Declare boxes and their participants at the top, before the messages.');
-        const st: GroupStmt = { ...base, kind: 'group', id, label, attrs, endLine: lineNo, body: [] };
+        const st: GroupStmt = { ...base, kind: 'group', ...(word === 'lane' ? { keyword: 'lane' as const } : {}), id, label, attrs, endLine: lineNo, body: [] };
         current().push(st);
         if (c.eat('}')) {
           if (!c.eol()) throw new ParseError('Unexpected text after "}"', c.col, 'An empty group is "group id {}"; put what follows on its own line.');
@@ -698,7 +708,7 @@ export function parseStatements(source: string): { statements: Statement[]; diag
   }
   for (const g of stack)
     if (g.kind === 'frame') err(g.line, g.indent.length + 1, `"${g.op}" frame is never closed`, 'Add a line with "}" after its messages.');
-    else err(g.line, g.indent.length + 1, `Group "${g.id}" is never closed`, 'Add a line with "}" after its members.');
+    else err(g.line, g.indent.length + 1, `${g.keyword === 'lane' ? 'Lane' : 'Group'} "${g.id}" is never closed`, 'Add a line with "}" after its members.');
   if (layout) err(layout.line, 1, 'The layout block is never closed', 'Add a line with "}" after the layout entries.');
   if (outline) finishOutline(outline);
   return { statements: root, diagnostics, lines };
@@ -1132,6 +1142,7 @@ export function parse(source: string): ParseResult {
         stroke: s.attrs.stroke,
         ...(s.attrs.icon ? { icon: s.attrs.icon } : {}),
         ...(isGroupKind(kind) ? { kind } : {}),
+        ...(s.keyword === 'lane' ? { lane: true } : {}),
         line: s.line,
         attrs: s.attrs,
       });
@@ -1294,9 +1305,9 @@ export function parse(source: string): ParseResult {
   // C4 diagrams read top-down (people above the systems they use), unless a direction line says otherwise.
   if (kind === 'c4' && !directionSet) diagram.direction = 'down';
 
-  // Pass 3: layout
+  // Pass 3: layout (activity diagrams are always laid out automatically, in their lanes)
   for (const s of statements) {
-    if (s.kind !== 'layout') continue;
+    if (s.kind !== 'layout' || diagram.kind === 'activity') continue;
     if (sequence) {
       warn(
         s.line,
@@ -1325,7 +1336,8 @@ export function parse(source: string): ParseResult {
   // A fork or join bar lies across the flow; a choice's label sits out of the way of the flow through its diamond.
   for (const n of nodes.values()) {
     if (n.shape === 'choice') n.labelSide = diagram.direction === 'right' || diagram.direction === 'left' ? 'top' : 'right';
-    if (n.shape === 'bar') {
+    // (An activity diagram stretches its bars across what they connect, so they get no size here.)
+    if (n.shape === 'bar' && kindName !== 'activity') {
       const across = diagram.direction === 'right' || diagram.direction === 'left';
       n.width ??= across ? 8 : 64;
       n.height ??= across ? 64 : 8;
@@ -1335,12 +1347,85 @@ export function parse(source: string): ParseResult {
   diagram.nodes = [...nodes.values()];
   diagram.groups = [...groups.values()];
   if (sequence) diagram.sequence = buildSequence(statements, diagram, seqDirectives, { err, warn });
+  checkLanes(diagram, statements, warn, err);
   diagnostics.sort((a, b) => a.line - b.line || a.col - b.col);
   return { statements, diagram, lines };
 }
 
-/** Shapes only state machines draw. */
-const STATE_SHAPES: Shape[] = ['start', 'final', 'choice', 'bar', 'history', 'deep-history'];
+/**
+ * Shapes only some kinds draw, and which: a state machine's pseudo-states (an activity diagram's start, final and
+ * fork/join bar are the same UML marks), an activity's signals, a class box. Every other shape works in any kind.
+ */
+const SHAPE_KINDS: Partial<Record<Shape, string[]>> = {
+  start: ['state', 'activity'],
+  final: ['state', 'activity'],
+  bar: ['state', 'activity'],
+  choice: ['state'],
+  history: ['state'],
+  'deep-history': ['state'],
+  send: ['activity'],
+  receive: ['activity'],
+  class: ['class'],
+};
+const KIND_NAMES: Record<string, string> = { state: 'state machines', activity: 'activity diagrams', class: 'class diagrams' };
+type Report = (line: number, message: string, hint?: string, col?: number) => void;
+
+/**
+ * Lanes: `lane` blocks belong to activity diagrams, where every top-level block is a swimlane and steps sit
+ * inside them. Flags lanes elsewhere, nested blocks, steps outside every lane (often a typo in an edge), edges to
+ * a lane itself, the layout block, and decisions whose branches have no guards.
+ */
+function checkLanes(d: Diagram, statements: Statement[], warn: Report, err: Report) {
+  if (d.kind !== 'activity') {
+    for (const g of d.groups)
+      if (g.lane)
+        err(g.line, `"lane" is for activity diagrams`, 'Put "kind activity" on the first line to draw swimlanes, or write "group" for a box around nodes.');
+    return;
+  }
+  for (const s of walk(statements)) {
+    if (s.kind === 'layout')
+      warn(s.line, 'Activity diagrams are laid out automatically; the layout block is ignored', 'Remove the layout block. Lane order follows the lane blocks, and step order follows the edges.');
+    if (s.kind !== 'group' || !d.groups.some((g) => g.id === s.id && g.line === s.line)) continue;
+    if (s.scope)
+      err(s.line, `Lanes can't be nested ("${s.id}" is inside "${s.scope}")`, `Close lane "${s.scope}" with "}" first: every role, team or system gets a lane of its own at the top level.`);
+    else if (s.keyword !== 'lane')
+      warn(s.line, `Write "lane" for a swimlane in an activity diagram`, `lane ${s.id}${s.label ? ` "${s.label.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"` : ''} {`);
+  }
+  const lanes = d.groups.filter((g) => !g.parent);
+  for (const g of d.groups) if (!g.parent) g.lane = true;
+  // Notes don't count: one attached to a step is drawn next to that step, in its lane.
+  for (const g of lanes)
+    if (!d.nodes.some((n) => n.shape !== 'note' && (n.parent === g.id || d.groups.some((x) => x.id === n.parent && x.parent === g.id))))
+      warn(g.line, `Lane "${g.id}" has no steps`, `Put the steps this role does inside its block (lane ${g.id} … { step: Label }), or remove the lane. A note is drawn next to the step it's attached to.`);
+  if (lanes.length) {
+    const declared = d.nodes.filter((n) => n.explicit).map((n) => n.id);
+    for (const n of d.nodes) {
+      if (n.parent) continue;
+      if (n.explicit) warn(n.line, `Step "${n.id}" is outside every lane`, `Move its line into a lane block (lane ${lanes[0].id} … { ${n.id}: … }), or with edit_diagram: update_node {id: "${n.id}", lane: "${lanes[0].id}"}.`);
+      else {
+        const c = closest(n.id, declared);
+        warn(
+          n.line,
+          `"${n.id}" is used in an edge but never declared in a lane`,
+          c ? `Did you mean "${c}"?` : `Declare it inside a lane block, e.g. lane ${lanes[0].id} … { ${n.id}: ${n.id} }.`,
+        );
+      }
+    }
+  }
+  const groupIds = new Set(d.groups.map((g) => g.id));
+  const byId = new Map(d.nodes.map((n) => [n.id, n]));
+  for (const e of d.edges) {
+    const g = groupIds.has(e.from) ? e.from : groupIds.has(e.to) ? e.to : null;
+    const what = d.groups.find((x) => x.id === g)?.parent ? 'group' : 'lane';
+    if (g) warn(e.line, `Edge "${e.id}" points at ${what} "${g}"; it isn't drawn`, `Edges connect steps: point it at the first or last step in that ${what} instead.`);
+  }
+  for (const n of d.nodes) {
+    if (n.shape !== 'diamond') continue;
+    const outs = d.edges.filter((e) => e.from === n.id && byId.has(e.to));
+    if (outs.length > 1 && outs.every((e) => !e.label))
+      warn(n.line, `Decision "${n.id}" has ${outs.length} branches with no guards`, `Label each branch with its condition, e.g. ${n.id} -> ${outs[0].to}: yes`);
+  }
+}
 
 const SHAPE_ALIASES: Record<string, Shape> = {
   fork: 'bar',
@@ -1362,6 +1447,12 @@ const SHAPE_ALIASES: Record<string, Shape> = {
   oval: 'ellipse',
   label: 'text',
   none: 'text',
+  initial: 'start',
+  end: 'final',
+  stop: 'final',
+  sync: 'bar',
+  signal: 'send',
+  accept: 'receive',
 };
 
 function makeNode(
@@ -1388,15 +1479,19 @@ function makeNode(
             : 'rounded';
   if (attrs.shape && (!rows || kind === 'state')) {
     const s = attrs.shape.toLowerCase();
-    // State machine pseudo-states are shapes of kind state only, a class box of kind class only.
-    const own = (x: Shape) => (STATE_SHAPES.includes(x) ? kind === 'state' : x === 'class' ? kind === 'class' : true);
+    // Pseudo-states, signals and class boxes are shapes of their own kinds only (SHAPE_KINDS).
+    const own = (x: Shape) => !SHAPE_KINDS[x] || SHAPE_KINDS[x]!.includes(kind);
     const shapes = SHAPES.filter(own);
     const aliases = Object.keys(SHAPE_ALIASES).filter((a) => own(SHAPE_ALIASES[a]));
     const resolved = (shapes as string[]).includes(s) ? (s as Shape) : aliases.includes(s) ? SHAPE_ALIASES[s] : undefined;
     const elsewhere = (SHAPES as string[]).includes(s) ? (s as Shape) : SHAPE_ALIASES[s];
+    const kinds = elsewhere ? SHAPE_KINDS[elsewhere] : undefined;
     if (resolved) shape = resolved;
-    else if (elsewhere && kind === 'graph' && STATE_SHAPES.includes(elsewhere))
-      onError(`Unknown shape "${attrs.shape}"`, `"${attrs.shape}" is a state machine's shape: put "kind state" on the first line for start, final, choice, fork/join and history states; in a graph use one of: ${shapes.join(', ')}.`);
+    else if (kinds && elsewhere !== 'class')
+      onError(
+        `Unknown shape "${attrs.shape}"`,
+        `"${attrs.shape}" is a shape of ${kinds.map((k) => KIND_NAMES[k]).join(' and ')}: put ${kinds.map((k) => `"kind ${k}"`).join(' or ')} on the first line to draw one; in ${kind === 'graph' ? 'a graph' : `kind ${kind}`} use one of: ${shapes.join(', ')}.`,
+      );
     else onError(`Unknown shape "${attrs.shape}"`, suggestOr(s, [...shapes, ...aliases], `Use one of: ${shapes.join(', ')}.`));
   }
   const num = (k: string) => {

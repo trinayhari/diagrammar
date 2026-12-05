@@ -220,6 +220,41 @@ cancelled -> [*]
 Deployment views ("where does each piece run") are graphs of nested groups: see
 [docs/images/deployment-shop.dg](docs/images/deployment-shop.dg).
 
+**Activity diagrams** (`kind activity`, [reference](docs/kinds/activity.md)): processes where roles, teams or systems
+take turns. One swimlane per role, start and end markers, decisions with guards, and fork/join bars for parallel work.
+Lanes run along the flow (left to right, or as columns with `direction down`); export to draw.io gives draw.io
+swimlanes, and `import_diagram … kind: "activity"` turns a Mermaid flowchart's subgraphs into lanes.
+
+```
+kind activity
+lane customer "Customer" {
+  start [shape: start]
+  request: Request refund
+}
+lane support "Support" {
+  review: Review request
+  ok: Within policy? [shape: diamond]
+}
+lane finance "Finance" {
+  refund: Issue refund
+  done [shape: final]
+}
+start -> request -> review -> ok
+ok -> refund: yes
+ok -> request: no, ask for details
+refund -> done
+```
+
+![Refund request: an activity diagram with Customer, Support and Finance swimlanes](docs/images/activity-refund.png)
+
+<details>
+<summary>More: parallel onboarding work with fork/join, a release flow with lanes as columns (dark)</summary>
+
+![Employee onboarding with a fork and a join](docs/images/activity-onboarding.png)
+![Release approval, direction down, dark theme](docs/images/activity-release-dark.png)
+
+</details>
+
 ## Command line
 
 ```bash
@@ -324,10 +359,10 @@ Versions and terms: [packages/icons](packages/icons/README.md).
 | Docker Compose | ✓ | | `compose.yaml` / `docker-compose.yml`: services with image logos, networks as groups, `depends_on`, volumes |
 | SQL DDL (`.sql`, migrations) | ✓ | | `CREATE TABLE` / `ALTER TABLE` (Postgres, MySQL, SQLite), a file or a folder of migrations in order: an ER diagram |
 | Mermaid erDiagram | ✓ | ✓ | Entities, attributes with PK/FK/UK and comments, cardinalities, identifying or not |
-| Mermaid flowchart (`.mmd`) | ✓ | ✓ | `flowchart` / `graph`: shapes, subgraphs, edge types |
+| Mermaid flowchart (`.mmd`) | ✓ | ✓ | `flowchart` / `graph`: shapes, subgraphs, edge types. Import with `kind: "activity"` (`--kind activity`) for subgraphs as swimlanes; activity diagrams export as a flowchart with a subgraph per lane |
 | Mermaid sequence diagram (`.mmd`) | ✓ | ✓ | `sequenceDiagram`: participants and actors, boxes, every arrow, activations, alt/opt/loop/par/critical/break, notes, autonumber |
 | Graphviz DOT (`.dot`, `.gv`) | ✓ | | Clusters, shapes, edge styles |
-| draw.io (`.drawio`) | ✓ | ✓ | Import keeps positions (also compressed files); export keeps groups as containers, embeds icons, and draws tables as draw.io ER tables |
+| draw.io (`.drawio`) | ✓ | ✓ | Import keeps positions (also compressed files); export keeps groups as containers, embeds icons, and draws tables as draw.io ER tables; activity lanes export as draw.io swimlanes |
 | Excalidraw (`.excalidraw`) | | ✓ | Icons as images, groups as rectangles (or frames), tables as grouped rows |
 | SVG / PNG | | ✓ | PNGs use bundled Geist fonts, so they look the same on any machine |
 
@@ -354,7 +389,7 @@ Server) is a good MCP server for one-shot cloud diagrams, built on the Python
 | Other inputs | Mermaid, Graphviz DOT, draw.io | – |
 | Outputs | SVG, PNG, draw.io, Mermaid, Excalidraw | PNG, draw.io |
 | Icons | The current official AWS (850+ incl. resources and group icons), Azure (600+), Google Cloud and Kubernetes icon sets, plus thousands of product/brand logos and generic icons | The `diagrams` package's 2000+ AWS, GCP, Azure, Kubernetes and on-prem icons |
-| Diagram kinds | Architecture, infrastructure, flowcharts, data flows, database schemas (ER), sequence diagrams, UML class diagrams, state machines, C4 models, mind maps | Infrastructure, plus what the `diagrams` package can draw |
+| Diagram kinds | Architecture, infrastructure, flowcharts, data flows, database schemas (ER), sequence diagrams, UML class diagrams, state machines, C4 models, mind maps, activity diagrams with swimlanes | Infrastructure, plus what the `diagrams` package can draw |
 | License | MIT | Apache-2.0 |
 
 Pick diagram-mcp-server when you need on-prem and SaaS icon sets Diagrammar doesn't have, in a picture you won't

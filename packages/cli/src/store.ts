@@ -565,7 +565,10 @@ export function summarizeChange(prev: string | undefined, next: string): string 
     diff('node', a.nodes.map((n) => n.id), b.nodes.map((n) => n.id));
     diff('edge', a.edges.map((e) => e.id), b.edges.map((e) => e.id));
   }
-  diff('group', a.groups.map((g) => g.id), b.groups.map((g) => g.id));
+  // An activity diagram's top-level groups are its lanes.
+  const groupWord = b.kind === 'activity' ? 'lane' : 'group';
+  diff(groupWord, a.groups.map((g) => g.id), b.groups.map((g) => g.id));
+  if (a.kind !== b.kind) parts.push(`kind ${a.kind} → ${b.kind}`);
   // Table rows ("added row orders.user_id", "changed row users.email"), for tables in both versions.
   const rows = (d: typeof a) => new Map(d.nodes.flatMap((n) => (n.rows ?? []).map((r) => [`${n.id}.${r.name}`, JSON.stringify({ ...r, line: 0 })] as const)));
   const ra = rows(a);
@@ -588,7 +591,7 @@ export function summarizeChange(prev: string | undefined, next: string): string 
     const o = a.groups.find((x) => x.id === g.id);
     return o && o.label !== g.label;
   });
-  if (relabeledGroups.length) parts.push(`relabeled group${relabeledGroups.length > 1 ? 's' : ''} ${list(relabeledGroups.map((g) => g.id))}`);
+  if (relabeledGroups.length) parts.push(`relabeled ${groupWord}${relabeledGroups.length > 1 ? 's' : ''} ${list(relabeledGroups.map((g) => g.id))}`);
   // Moves between groups ("moved docs into ingest", "moved api to top level").
   const regrouped = [...b.nodes, ...b.groups].flatMap((y) => {
     const x = [...a.nodes, ...a.groups].find((o) => o.id === y.id && ('shape' in o) === ('shape' in y));

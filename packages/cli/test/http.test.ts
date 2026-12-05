@@ -155,6 +155,23 @@ describe('diagrams API', () => {
   });
 });
 
+describe('activity diagrams over HTTP', () => {
+  it('imports a flowchart as an activity diagram when asked, and refuses kind for other formats', async () => {
+    let res = await req('/api/import', { method: 'POST', json: { from: 'mermaid', name: 'flows/http-lanes', kind: 'activity', source: 'flowchart LR\n  subgraph x [Ops]\n    a --> b\n  end\n' } });
+    expect(res.status).toBe(201);
+    expect((await store.read('flows/http-lanes')).source).toContain('lane x "Ops" {');
+    res = await req('/api/import', { method: 'POST', json: { from: 'compose', kind: 'activity', source: 'services:\n  a:\n    image: x\n' } });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: expect.stringMatching(/kind "activity" is for from/), hint: expect.any(String) });
+  });
+
+  it('renders an activity diagram', async () => {
+    const res = await req('/api/render.svg', { method: 'POST', json: { source: EXAMPLES['activity-onboarding'].source } });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('data-fd-lane="1"');
+  });
+});
+
 describe('render endpoints', () => {
   it('renders unsaved source to svg and png', async () => {
     let res = await req('/api/render.svg', { method: 'POST', json: { source: 'a -> b', theme: 'sketch' } });

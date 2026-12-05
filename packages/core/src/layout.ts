@@ -9,6 +9,7 @@ import { TABLE_HEADER, TABLE_TITLE_SIZE, rowAnchor, tableGeometry } from './tabl
 import { c4EdgeText, c4Geometry } from './c4/model.js';
 import { layoutMindmap } from './mindmap/layout.js';
 import { topicGeometry } from './mindmap/style.js';
+import { layoutActivity } from './activity/layout.js';
 
 /** Node labels: 13/500 on an 18 px line. */
 export const FONT_SIZE = 13;
@@ -36,6 +37,9 @@ const MIN_H = 40;
 const LABEL_MAX = 180;
 const ICON_LABEL_MAX = 140;
 export const GROUP_PAD = { top: 44, side: 20, bottom: 20 };
+/** A fork/join bar's thickness, and its length when nothing stretches it (activity diagrams stretch it). */
+export const FORK_THICKNESS = 8;
+export const FORK_LENGTH = 64;
 /** Above this many nodes (groups included) or edges, layout trades some polish for speed. */
 export const LARGE_GRAPH = { nodes: 60, edges: 90 };
 
@@ -137,6 +141,7 @@ function shapeGeometry(n: DiagramNode): NodeGeometry {
   const lineHeight = figure ? ICON_LINE_HEIGHT : n.shape === 'note' ? 17 : LINE_HEIGHT;
   const iconW = n.icon && !figure ? INLINE_ICON + INLINE_ICON_GAP : 0;
   const maxW = n.width ? Math.max(40, n.width - 2 * PAD_X - iconW) : figure ? ICON_LABEL_MAX : LABEL_MAX;
+  // Start and end dots and fork bars draw no label (it's their tooltip).
   const lines = n.label ? labelLines(n.label, fontSize, maxW, !!n.width) : [];
   const sub = n.sublabel ? wrapText(n.sublabel, SUB_SIZE, Math.max(maxW, 140)) : [];
   const subW = Math.max(0, ...sub.map((l) => textWidth(l, SUB_SIZE) * 0.975));
@@ -202,6 +207,11 @@ function shapeGeometry(n: DiagramNode): NodeGeometry {
       w = Math.max(MIN_W, cw + 2 * PAD_X + 6);
       h = Math.max(MIN_H + 4, th + 2 * PAD_Y + 6);
       break;
+    case 'send':
+    case 'receive':
+      w = Math.max(MIN_W, cw + 2 * PAD_X + 16);
+      h = Math.max(MIN_H, th + 2 * PAD_Y);
+      break;
     default: {
       w = Math.max(MIN_W, cw + 2 * PAD_X);
       h = Math.max(MIN_H, th + 2 * PAD_Y);
@@ -263,6 +273,8 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
     return layout;
   }
   if (d.kind === 'mindmap') return layoutMindmap(d);
+  // So do activity diagrams (lanes as bands, an orthogonal router of their own).
+  if (d.kind === 'activity') return layoutActivity(d);
   const elk = await loadElk();
   const sp = d.spacing;
   const childrenOf = new Map<string | null, ElkNode[]>();
@@ -932,6 +944,8 @@ export function applyPinned(d: Diagram, layout: Layout, extra: Record<string, Po
     }
     return k;
   };
+  // Swimlanes are bands across the whole drawing: they stay put while a step is dragged through them.
+  if (d.kind === 'activity') dirty.clear();
   for (const gid of [...dirty].sort((a, b) => depth(b) - depth(a))) {
     const kids = [
       ...d.nodes.filter((n) => n.parent === gid).map((n) => layout.nodes[n.id]),
@@ -1064,7 +1078,7 @@ const overlaps = (a: Box, b: Box, m = 0) => a.x < b.x + b.w + m && b.x < a.x + a
  * that would cover a node, a group's title or another label (parallel edges close together, short segments),
  * and self loops, keep the spot ELK made for them beside the line.
  */
-function labelsOnLines(d: Diagram, nodes: Record<string, Box>, groups: Record<string, Box>, edges: Record<string, EdgeRoute>) {
+export function labelsOnLines(d: Diagram, nodes: Record<string, Box>, groups: Record<string, Box>, edges: Record<string, EdgeRoute>) {
   const obstacles: Box[] = [
     ...Object.values(nodes),
     ...d.groups.filter((g) => groups[g.id]).map((g) => ({ x: groups[g.id].x, y: groups[g.id].y, w: groupTitleWidth(g) + 8, h: 32 })),

@@ -3,7 +3,7 @@ import { Check, ChevronDown, ChevronRight, ChevronsUpDown, ClipboardPaste, FileP
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { parseCached } from '../lib/engine';
 import { highlightSource } from '../lib/highlight';
-import { ACCEPT, FORMATS, MULTI_FILE, detectFormat, dragHasFiles, drawioPages, filesFromDrop, formatLabel, importable, isInfoNote, readFiles, runImport, suggestImportName, type ImportFormat } from '../lib/importers';
+import { ACCEPT, FORMATS, LANE_FORMATS, MULTI_FILE, detectFormat, dragHasFiles, drawioPages, filesFromDrop, formatLabel, importable, isInfoNote, readFiles, runImport, suggestImportName, type ImportFormat } from '../lib/importers';
 import { hashString, normalizeDiagramName } from '../lib/util';
 import { Button, Dialog, Menu, MenuItem, MenuLabel, MenuSeparator, Segmented, cx } from './ui';
 
@@ -104,6 +104,7 @@ export function ImportDialog(props: {
   const [text, setText] = useState('');
   const [override, setOverride] = useState<ImportFormat | ''>('');
   const [page, setPage] = useState(0);
+  const [lanes, setLanes] = useState(false);
   const [name, setName] = useState<string | null>(null);
   const [folder, setFolder] = useState(props.folder ?? '');
   const [out, setOut] = useState<Converted | null>(null);
@@ -117,7 +118,10 @@ export function ImportDialog(props: {
   const detected = useMemo(() => detectFormat(input), [input]);
   const format = override || detected;
   const pages = useMemo(() => (format === 'drawio' && input[0] ? drawioPages(input[0].content) : []), [format, input]);
-  const key = JSON.stringify([format, page, input.map((f) => [f.path, hashString(f.content)])]);
+  // Our own Mermaid export of an activity diagram says so: its subgraphs are lanes whatever the box says.
+  const marked = format === 'mermaid' && input.some((f) => /^[ \t]*%%[ \t]*diagrammar:[ \t]*kind activity[ \t]*$/m.test(f.content));
+  const asLanes = (lanes || marked) && !!format && LANE_FORMATS.has(format);
+  const key = JSON.stringify([format, page, asLanes, input.map((f) => [f.path, hashString(f.content)])]);
 
   // Convert + preview, debounced while typing.
   useEffect(() => {
@@ -126,7 +130,7 @@ export function ImportDialog(props: {
     let alive = true;
     const t = setTimeout(
       async () => {
-        const res = await runImport(format, input, { page: pages.length > 1 ? page : undefined });
+        const res = await runImport(format, input, { page: pages.length > 1 ? page : undefined, ...(asLanes ? { kind: 'activity' as const } : {}) });
         const svg = res.source.trim() ? await props.renderPreview(res.source).catch(() => '') : '';
         if (alive) setOut({ key, source: res.source, warnings: res.warnings, svg });
       },
@@ -395,13 +399,18 @@ export function ImportDialog(props: {
         <div className="import-right">
           <div className="import-preview-head">
             <span>Preview</span>
+            {format && LANE_FORMATS.has(format) && (
+              <label className="lanes-toggle" title="Draw an activity diagram: each top-level subgraph (a role, team or system) becomes a swimlane">
+                <input type="checkbox" checked={lanes || marked} disabled={marked} onChange={(e) => setLanes(e.target.checked)} data-testid="import-lanes" /> Subgraphs as swimlanes
+              </label>
+            )}
             {counts && (
               <span className="muted" data-testid="import-counts">
                 {diagram?.kind === 'mindmap'
                   ? `${counts.nodes} topic${counts.nodes === 1 ? '' : 's'}`
                   : diagram?.kind === 'sequence'
                   ? `Sequence diagram · ${counts.nodes} participant${counts.nodes === 1 ? '' : 's'} · ${counts.edges} message${counts.edges === 1 ? '' : 's'}${counts.groups ? ` · ${counts.groups} box${counts.groups === 1 ? '' : 'es'}` : ''}`
-                  : `${counts.nodes} node${counts.nodes === 1 ? '' : 's'} · ${counts.edges} edge${counts.edges === 1 ? '' : 's'}${counts.groups ? ` · ${counts.groups} group${counts.groups === 1 ? '' : 's'}` : ''}`}
+                  : `${counts.nodes} node${counts.nodes === 1 ? '' : 's'} · ${counts.edges} edge${counts.edges === 1 ? '' : 's'}${counts.groups ? ` · ${counts.groups} ${asLanes || diagram?.kind === 'activity' ? 'lane' : 'group'}${counts.groups === 1 ? '' : 's'}` : ''}`}
               </span>
             )}
           </div>

@@ -3,6 +3,7 @@
  * local mode too): format detection from file names and content, running the importer, and a name to save as.
  */
 import {
+  toActivity,
   importDockerCompose,
   importDot,
   importDrawio,
@@ -143,7 +144,12 @@ export function drawioPages(xml: string): string[] {
 export interface ImportOptions {
   /** draw.io page index. */
   page?: number;
+  /** Mermaid, DOT, draw.io: import as an activity diagram, top-level subgraphs as swimlanes. */
+  kind?: 'activity';
 }
+
+/** Formats whose groups can become swimlanes (ImportOptions.kind). */
+export const LANE_FORMATS: ReadonlySet<ImportFormat> = new Set(['mermaid', 'dot', 'drawio']);
 
 /** Run the importer for a format. Never throws: problems come back as warnings. */
 export async function runImport(format: ImportFormat, files: SourceFile[], opts: ImportOptions = {}): Promise<ImportResult> {
@@ -162,7 +168,7 @@ export async function runImport(format: ImportFormat, files: SourceFile[], opts:
   try {
     switch (format) {
       case 'mermaid':
-        res = importMermaid(text);
+        res = importMermaid(text, { activity: opts.kind === 'activity' });
         break;
       case 'dot':
         res = importDot(text);
@@ -191,6 +197,7 @@ export async function runImport(format: ImportFormat, files: SourceFile[], opts:
         res = { source: text.endsWith('\n') ? text : text + '\n', warnings: [] };
         break;
     }
+    if (opts.kind === 'activity' && LANE_FORMATS.has(format)) res = toActivity(res);
   } catch (e) {
     res = { source: '', warnings: [`Could not import: ${(e as Error).message}`] };
   }

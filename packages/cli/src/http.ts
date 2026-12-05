@@ -13,7 +13,7 @@ import { streamSSE } from 'hono/streaming';
 import { AgentActivity } from './activity.js';
 import { ConflictError, DiagrammarError, NotFoundError } from './errors.js';
 import { defaultIcons, type IconRegistry } from './icons.js';
-import { IMPORT_FORMATS, IMPORT_LIMITS, convertImport, isEmptyImport, parseImportFormat } from './importing.js';
+import { IMPORT_FORMATS, IMPORT_LIMITS, checkImportKind, convertImport, isEmptyImport, parseImportFormat } from './importing.js';
 import { createMcpServer } from './mcp.js';
 import { defaultWebDir, launchCommand, packageVersion } from './paths.js';
 import { CONTENT_TYPES, EXPORT_FORMATS, exportSource, type ExportFormat } from './rendering.js';
@@ -222,6 +222,7 @@ export function createApp(opts: AppOptions): Hono {
       name?: unknown;
       title?: unknown;
       direction?: unknown;
+      kind?: unknown;
       overwrite?: unknown;
       author?: unknown;
       rbac?: unknown;
@@ -246,10 +247,12 @@ export function createApp(opts: AppOptions): Hono {
       if (!formats.includes(from)) throw new DiagrammarError(`${key} is for from: ${formats.map((f) => `"${f}"`).join(' or ')}; from is "${from}"`, `Drop ${key}, or import ${formats[0]} input.`);
       return true;
     };
+    const kindCheck = checkImportKind(body.kind, from);
+    if (kindCheck.error) throw new DiagrammarError(kindCheck.error, 'Send kind: "activity" with from: "mermaid", "dot" or "drawio", or leave it out.');
     const rbac = flag('rbac', ['kubernetes']);
     const foldServices = flag('foldServices', ['kubernetes']);
     const keepGlue = flag('keepGlue', ['terraform']);
-    const result = await convertImport(from, { text: source }, { title: typeof body.title === 'string' ? body.title : undefined, direction, rbac, foldServices, keepGlue });
+    const result = await convertImport(from, { text: source }, { title: typeof body.title === 'string' ? body.title : undefined, direction, kind: kindCheck.kind, rbac, foldServices, keepGlue });
     if (isEmptyImport(result)) {
       return c.json({ error: 'Nothing to import: the input has nothing to draw', hint: `Check that it is ${from} input.${result.warnings.length ? ` ${result.warnings.join(' ')}` : ''}`, code: 'empty_import', warnings: result.warnings }, 400);
     }

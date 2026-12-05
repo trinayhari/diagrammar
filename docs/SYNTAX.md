@@ -16,6 +16,11 @@ Pick what the diagram is before writing it. A graph (no kind line) is the defaul
 | state | Lifecycles and state machines: the statuses something moves through (an order, a job, a subscription, a ticket) and the events, guards and actions that move it, UI and protocol states, retries and failure paths. "What states can an order be in", "draw the job lifecycle". Import AWS Step Functions (Amazon States Language JSON, or a SAM/CloudFormation template) with import_diagram (from: "stepfunctions"), or a Mermaid stateDiagram. For a process of steps and decisions without states, a graph flowchart is simpler. |
 | c4 | Software architecture for stakeholders at one zoom level, C4 model style: a system context (people and software systems), the containers inside one system (apps, databases, queues), or the components inside one container; each element with its technology and a one-line responsibility. Also from Mermaid C4Context/C4Container/C4Component. |
 | mindmap | Brainstorms, topic breakdowns, outlines, study notes and hierarchies of ideas around one central topic, written as an indented outline (not systems, flows or anything with arrows). Also from Mermaid mindmap. |
+| activity | Business processes and workflows where roles, teams or systems take turns: who does which step, hand-offs between teams, approvals and rejections, parallel work that splits and joins (fork/join). One swimlane per role, team or system. Answers "who does what, in what order?", "how does a refund / onboarding / release get approved?". From a written procedure, a runbook, a BPMN or UML activity sketch, or a flowchart whose groups are roles. |
+
+A flowchart of who does what (groups named after roles, teams or systems, with steps and decisions inside) is an
+activity diagram: `kind activity` draws each group as a swimlane across the whole drawing, which reads far better
+than boxes placed wherever the layout puts them.
 
 ## Directives (top of file)
 ```
@@ -130,6 +135,7 @@ layout {
 - Declare nodes first (grouped by tier), then edges; keep labels short (2–4 words).
 - Use groups for boundaries (VPC, cluster, team, region), with a `kind` for cloud ones, and colors for meaning, not decoration.
 - direction right for pipelines/request flows, down for hierarchies and org charts.
+- A process where roles or teams take turns (approvals, hand-offs) is clearer as `kind activity`, with a lane per role.
 - Use [shape: cylinder] for datastores, [shape: queue] for queues/streams, [shape: person] for actors, [shape: diamond] for decisions.
 - "Where does each piece run?" (a deployment view): nest groups as the environments nest (cloud › cluster › node
   pool), put each app or pod in the group it runs in, managed services in their own group, and say the instance

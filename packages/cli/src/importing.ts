@@ -16,6 +16,7 @@ import {
   importSql,
   importStepFunctions,
   importTerraform,
+  toActivity,
   parse,
   type Direction,
   type ImportResult,
@@ -26,6 +27,19 @@ import { DATA_DIRS, env } from './names.js';
 
 export type ImportFormat = 'mermaid' | 'dot' | 'drawio' | 'kubernetes' | 'helm' | 'terraform' | 'compose' | 'sql' | 'stepfunctions';
 export const IMPORT_FORMATS: ImportFormat[] = ['mermaid', 'dot', 'drawio', 'kubernetes', 'helm', 'terraform', 'compose', 'sql', 'stepfunctions'];
+
+/** Kinds an import can be turned into (`kind` option), and the formats that take it. */
+export type ImportKind = 'activity';
+export const IMPORT_KINDS: ImportKind[] = ['activity'];
+export const KIND_FORMATS: ImportFormat[] = ['mermaid', 'dot', 'drawio'];
+
+/** Check an import's `kind` option: undefined when absent, else the kind or an error message. */
+export function checkImportKind(kind: unknown, format: ImportFormat): { kind?: ImportKind; error?: string } {
+  if (kind === undefined || kind === null || kind === '' || kind === 'graph') return {};
+  if (typeof kind !== 'string' || !(IMPORT_KINDS as string[]).includes(kind)) return { error: `Unknown import kind "${String(kind)}"; use ${IMPORT_KINDS.map((k) => `"${k}"`).join(' or ')} (or leave it out for a graph).` };
+  if (!KIND_FORMATS.includes(format)) return { error: `kind "${kind}" is for from: ${KIND_FORMATS.map((f) => `"${f}"`).join(', ')}; from is "${format}".` };
+  return { kind: kind as ImportKind };
+}
 
 /** Names people also use for the formats (CLI and HTTP accept them). */
 const ALIASES: Record<string, ImportFormat> = {
@@ -539,6 +553,8 @@ export async function helmTemplate(
 export interface ConvertOptions {
   title?: string;
   direction?: Direction;
+  /** mermaid/dot/drawio: import as this diagram kind ("activity": top-level subgraphs become swimlanes). */
+  kind?: ImportKind;
   /** kubernetes/helm: also draw RBAC objects. */
   rbac?: boolean;
   /** kubernetes/helm: draw a ClusterIP Service in front of one workload as part of it. */
@@ -561,7 +577,7 @@ export async function convertImport(format: ImportFormat, input: { text: string 
   let res: ImportResult;
   switch (format) {
     case 'mermaid':
-      res = importMermaid(text);
+      res = importMermaid(text, { activity: opts.kind === 'activity' });
       break;
     case 'dot':
       res = importDot(text);
@@ -586,6 +602,7 @@ export async function convertImport(format: ImportFormat, input: { text: string 
       res = importStepFunctions(text, o);
       break;
   }
+  if (opts.kind === 'activity' && KIND_FORMATS.includes(format)) res = toActivity(res);
   // Mermaid, DOT and draw.io take no options: apply title/direction on top.
   if ((opts.title || opts.direction) && ['mermaid', 'dot', 'drawio'].includes(format) && res.source.trim()) res = { ...res, source: setDirectives(res.source, opts) };
   return res;

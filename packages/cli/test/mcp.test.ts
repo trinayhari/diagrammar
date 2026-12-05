@@ -633,3 +633,67 @@ describe('sequence diagrams over MCP', () => {
     expect(plain.text).not.toContain('numbered steps');
   });
 });
+
+describe('activity diagrams over MCP', () => {
+  const REFUND = EXAMPLES['activity-refund'].source;
+
+  it('diagram_syntax lists activity and serves its reference', async () => {
+    const r = await call('diagram_syntax');
+    expect(r.text).toContain('| activity |');
+    const a = await call('diagram_syntax', { kind: 'activity' });
+    expect(a.isError).toBe(false);
+    expect(a.text).toContain('# Activity diagrams');
+    expect(a.text).toContain('add_lane');
+  });
+
+  it('creates an activity diagram, edits it with lane ops and renders it', async () => {
+    const c = await call('create_diagram', { name: 'flows/refund', source: REFUND.replace('kind activity\n', ''), kind: 'activity' });
+    expect(c.isError).toBe(false);
+    expectPng(c.images);
+    expect((await store.read('flows/refund')).source.startsWith('kind activity\n')).toBe(true);
+    const e = await call('edit_diagram', {
+      name: 'flows/refund',
+      operations: [
+        { op: 'add_lane', id: 'legal', label: 'Legal' },
+        { op: 'add_node', id: 'check', label: 'Legal check', lane: 'legal' },
+        { op: 'update_node', id: 'reject', lane: 'legal' },
+        { op: 'add_edge', from: 'ok', to: 'check', label: 'disputed' },
+        { op: 'update_lane', id: 'support', label: 'Help desk' },
+      ],
+    });
+    expect(e.isError, e.text).toBe(false);
+    const d = parse((await store.read('flows/refund')).source).diagram;
+    expect(d.groups.map((g) => [g.id, g.label])).toContainEqual(['legal', 'Legal']);
+    expect(d.nodes.find((n) => n.id === 'reject')!.parent).toBe('legal');
+    expect(d.nodes.find((n) => n.id === 'check')!.parent).toBe('legal');
+    const bad = await call('edit_diagram', { name: 'flows/refund', operations: [{ op: 'move', id: 'check', x: 1, y: 1 }] });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toMatch(/laid out automatically/);
+  });
+
+  it('imports a Mermaid flowchart as an activity diagram only when asked', async () => {
+    const mmd = 'flowchart LR\n  subgraph a [Alice]\n    s((Start)) --> x[Ask]\n  end\n  subgraph b [Bob]\n    y[Answer]\n  end\n  x --> y';
+    const plain = await call('import_diagram', { from: 'mermaid', source: mmd, name: 'flows/plain' });
+    expect(plain.isError).toBe(false);
+    expect(parse((await store.read('flows/plain')).source).diagram.kind).toBe('graph');
+    const lanes = await call('import_diagram', { from: 'mermaid', source: mmd, name: 'flows/lanes', kind: 'activity' });
+    expect(lanes.isError, lanes.text).toBe(false);
+    const d = parse((await store.read('flows/lanes')).source).diagram;
+    expect(d.kind).toBe('activity');
+    expect(d.groups.every((g) => g.lane)).toBe(true);
+    expect(d.nodes.find((n) => n.id === 's')!.shape).toBe('start');
+    const wrong = await call('import_diagram', { from: 'compose', source: 'services:\n  a:\n    image: x', kind: 'activity' });
+    expect(wrong.isError).toBe(true);
+    expect(wrong.text).toMatch(/kind "activity" is for from/);
+  });
+
+  it('exports an activity diagram to draw.io with swimlanes and to Mermaid with subgraphs', async () => {
+    await call('create_diagram', { name: 'flows/export', source: REFUND });
+    const drawio = await call('export_diagram', { name: 'flows/export', path: join(dir, 'refund.drawio') });
+    expect(drawio.isError, drawio.text).toBe(false);
+    expect(await readFile(join(dir, 'refund.drawio'), 'utf8')).toMatch(/swimlane;/);
+    const mmd = await call('export_diagram', { name: 'flows/export', path: join(dir, 'refund.mmd') });
+    expect(mmd.isError, mmd.text).toBe(false);
+    expect(await readFile(join(dir, 'refund.mmd'), 'utf8')).toContain('subgraph customer ["Customer"]');
+  });
+});

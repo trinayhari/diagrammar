@@ -19,7 +19,8 @@ apps/web        @diagrammar/web    the editor (Vite + React + CodeMirror 6), ser
   editor's highlighter and completion share it so they agree on where code ends.
 - `applyEdit(source, op)` / `applyEdits(source, ops)` — structured, comment- and format-preserving edits
   (`add_node`, `update_node`, `remove_node`, `rename_node`, `add_edge`, `update_edge`, `remove_edge`,
-  `add_group`, `update_group`, `remove_group`, `add_row`, `update_row`, `remove_row`, `set`, `move`, `unpin`; for
+  `add_group`, `update_group`, `remove_group`, `add_row`, `update_row`, `remove_row`, `add_lane`, `update_lane`,
+  `remove_lane`, `set`, `move`, `unpin`; for
   sequence diagrams also `move_edge`, `reorder_node`, `add_frame`, `update_frame`, `remove_frame`, `add_branch`,
   `remove_branch`, `add_note`, `update_note`, `remove_note`, and `add_edge`'s place: `after`/`before` a message, frame
   or note id, `index`, or `in` a frame with an optional `section`). In class diagrams `add_row`/`update_row` also take a member's
@@ -28,7 +29,9 @@ apps/web        @diagrammar/web    the editor (Vite + React + CodeMirror 6), ser
   `add_node`/`update_node`; `add_group` with members that share a group nests the new group there unless `parent` is
   given. Row ops edit a
   table's body in place (a one-line body stays one line while short); `rename_node`/`remove_node`/`update_row
-  {newName}` carry `table.row` edge ends along.
+  {newName}` carry `table.row` edge ends along. The lane ops (and `lane` on `add_node`/`update_node`) are the group
+  ops for an activity diagram's lanes; group ops there write `lane` blocks; `move` is refused (activity layout has no
+  pins).
 - `setNodePositions(source, {id: {x, y}})` — pins positions in the `layout { }` block (used on drag). Ids that
   aren't nodes (say one an agent just removed) are skipped, never thrown on.
 - `layoutDiagram(diagram)` (async, ELK layered; ELK is loaded with a dynamic `import()` on first use, so bundles that
@@ -139,6 +142,29 @@ each kind's reference, written to `docs/kinds/<kind>.md` by gen-docs).
 - Editor: the code pane highlights outline lines as topic text and completes c4 attributes; on the canvas, dragging a
   topic onto another moves it under that topic (anywhere else it snaps back), the connect handle adds a subtopic,
   and Format re-indents an outline by depth.
+- `kind activity` (`src/activity/`): `lane id "Title" { … }` blocks (`GroupStmt.keyword: 'lane'`, `DiagramGroup.lane`)
+  are the top-level groups, one swimlane per role. Its start, final and fork/join bar are the state machine's
+  pseudo-state shapes (`start`, `final` (alias `end`), `bar` (aliases `fork`, `join`)): the same UML marks, laid out
+  and drawn by the same code (`renderPseudo`, the exporters' pseudo-state branches); `send` and `receive` are its own.
+  The parser's `SHAPE_KINDS` says which kinds take each such shape, and the "Unknown shape" hint names them;
+  `set kind` away from activity turns markers and signals into circles and boxes so the diagram stays valid. The parser warns about steps outside every lane (with a
+  did-you-mean for edge typos), edges to lanes, decisions without guards, and ignores a `layout` block.
+  `layoutDiagram` hands activity diagrams to `layoutActivity` (`activity/layout.ts`), which doesn't use ELK: ELK's
+  partitions order nodes *along* the flow and compound lanes get placed side by side, while swimlanes must be bands
+  *parallel* to the flow. So it is a small Sugiyama-style layout of its own: cycles broken by DFS from the start nodes
+  in source order, layers by longest path (sources pulled next to what they lead to, notes in the layer of what they
+  annotate, and in its lane), each lane a stack of rows shared by all layers (barycenter sweeps order steps inside a
+  lane cell), so the gaps between rows and lanes are free along the whole drawing. Edges are routed orthogonally,
+  forward edges first: each gets the cheapest of its candidate routes that pass no step (straight; a decision's
+  branch out of its top or bottom corner; one bend in the channel between two layers; along any free gap; for back
+  edges, over or under through a gap between the ends or around both), scored by crossings with lines already
+  routed, ports already used (one line per corner of a decision), a small bias per kind of route, bends and length.
+  Stretches sharing a channel or gap get their own tracks, and a second pass widens channels and gaps to fit them and
+  guard labels. Fork bars stretch across the steps they connect, sharing a layer's room with other bars. Guards (and
+  other labels) go just after where their line leaves its step, inside one lane, when there's room. Flow `left`/`up` mirror the steps; lane titles stay in a header column (flow across) or header row (flow
+  down), `laneHeader(diagram)` gives its size to the renderer and exporters. Pills then go through the same
+  `labelsOnLines` as graphs. `applyPinned` keeps lane bands fixed while a step is dragged. Lane SVGs carry
+  `data-fd-lane="1"`.
 
 ### Interop (`packages/core/src/interop/`, isomorphic)
 - Exports take a parsed `Diagram` (+ its `Layout` where positions matter) and return a string:
@@ -166,6 +192,15 @@ each kind's reference, written to `docs/kinds/<kind>.md` by gen-docs).
   sublabels, Choice rules guards, Parallel branches region groups, Map a composite group, Retry a sublabel note,
   Catch dashed edges; `looksLikeStepFunctions` sniffs it), where
   `files` is `{ path, content }[]`. Helm charts: feed `helm template` output to `importKubernetes`.
+  `toActivity(result)` turns an imported flowchart into `kind activity` (top-level groups become lanes, nested ones
+  are unwrapped, start/end circles become markers): the `kind: "activity"` import option for Mermaid, DOT and draw.io.
+  Diagrammar's own exports come back as activity diagrams without it: Mermaid by the `%% diagrammar: kind activity`
+  comment the exporter writes, draw.io by its swimlanes' `fdLane=1` (markers' default ink carries `fdInk=1`, so it
+  isn't read back as a fill).
+- Activity diagrams export to Mermaid as a flowchart with a subgraph per lane (`sm-circ`, `fr-circ`, `fork`, `odd`
+  for the markers and accept events, read back as such only when importing as an activity diagram:
+  `importMermaid(text, {activity})` or our own export's comment; a graph import reads them as circles and boxes), to draw.io with its `swimlane` shape (`horizontal=0` header column when the
+  flow runs across, `fdLane=1`) and UML markers, and to Excalidraw as bands with a header cell.
 - Importers emit the official icons for cloud services (`aws:*`, `azure:*`, `gcp:*`, `k8s:*`: Terraform types,
   Kubernetes kinds, draw.io aws4/Kubernetes/Azure/GCP shapes) and `logos:*` for
   container images and other products; every name exists in those sets (`knownImportIcons()` lists them, a test
@@ -267,7 +302,7 @@ route, so the editor should encode names with `encodeURIComponent`.
 | `GET /api/diagrams/:name/history` | | `{ entries: [{ id, at, author, summary }] }` |
 | `GET /api/diagrams/:name/history/:id` | | `{ source }` |
 | `GET /api/diagrams/:name/export.(svg\|png\|drawio\|mermaid\|excalidraw)` | `?theme=` `?scale=` `?download=0` | file download (`download=0` drops `Content-Disposition`, for `<img>`); files are named `<name>.svg`, `.png`, `.drawio`, `.mmd`, `.excalidraw` |
-| `POST /api/import` | `{ from, source, name?, title?, direction?, overwrite?, author?, rbac?, foldServices?, keepGlue? }` | 201 `{ name, version, updatedAt, warnings, errors }` — converts `source` (text) with core's importer and creates the diagram (author default `user`). `from`: `mermaid`, `dot`, `drawio`, `kubernetes` (`k8s`), `terraform` (`tf`), `compose`, `sql` (`ddl`, `postgres`, `mysql`, `sqlite`, `migrations`), `stepfunctions` (`sfn`, `asl`, `states`, `step-functions`, `stepfunction`); `helm` is refused (send `helm template` output as `kubernetes`). No name: `imported-<from>`, `-2`…; 409 if it exists unless `overwrite`; 400 `empty_import` (with `warnings`) when nothing could be drawn; `source` ≤ 5 MB. `warnings` are the importer's notes, `errors` counts parse errors in the result (normally 0). `rbac` and `foldServices` (kubernetes) and `keepGlue` (terraform) are booleans that work as in `import_diagram`; given for another format, 400 |
+| `POST /api/import` | `{ from, source, name?, title?, direction?, kind?, overwrite?, author?, rbac?, foldServices?, keepGlue? }` | 201 `{ name, version, updatedAt, warnings, errors }` — converts `source` (text) with core's importer and creates the diagram (author default `user`). `from`: `mermaid`, `dot`, `drawio`, `kubernetes` (`k8s`), `terraform` (`tf`), `compose`, `sql` (`ddl`, `postgres`, `mysql`, `sqlite`, `migrations`), `stepfunctions` (`sfn`, `asl`, `states`, `step-functions`, `stepfunction`); `helm` is refused (send `helm template` output as `kubernetes`). No name: `imported-<from>`, `-2`…; 409 if it exists unless `overwrite`; 400 `empty_import` (with `warnings`) when nothing could be drawn; `source` ≤ 5 MB. `warnings` are the importer's notes, `errors` counts parse errors in the result (normally 0). `rbac` and `foldServices` (kubernetes) and `keepGlue` (terraform) are booleans that work as in `import_diagram`; given for another format, 400. `kind: "activity"` (mermaid, dot, drawio) imports as an activity diagram, subgraphs as lanes; for another format, 400 |
 | `POST /api/render.(svg\|png)` | `{ source, theme?, scale? }` | image (for previews of unsaved source); `X-Diagrammar-Errors` header counts errors; `X-Diagrammar-Notice` (URI-encoded) when icons were drawn as placeholders |
 | `GET /api/icons/search?q=&limit=` | | `{ icons: [{ name, set, title? }] }`, `name` being the full `prefix:name` (`aws:lambda`), `set` its prefix, `title` what an official icon shows (`AWS Lambda`); an official alias is listed once, as its icon |
 | `GET /api/icons/sets` | | `{ sets: [{ prefix, name, total, license, description, version?, official?, status? }] }`; `status` (official sets) is `ready`, `missing`, `downloading` or `failed` (AWS and Google Cloud before their first-use download) |
@@ -303,7 +338,7 @@ after symlinks, inside the folders `import_diagram` may read (the server's cwd u
 `--allow-read` folders) or a `--allow-write <dir>` / `$DIAGRAMMAR_ALLOW_WRITE` folder, and not in a hidden folder below one
 (`.git`, `.ssh`…); anything else is refused with the allowed folders listed. The CLI's `diagrammar export` is not restricted.
 
-`import_diagram {from, source? | path?, name?, overwrite?, title?, direction?, rbac?, foldServices?, keepGlue?, values?, valuesYaml?,
+`import_diagram {from, source? | path?, name?, overwrite?, title?, direction?, kind?, rbac?, foldServices?, keepGlue?, values?, valuesYaml?,
 releaseName?, namespace?}` converts with core's importers and saves like `create_diagram` (author `agent`; its result adds the
 importer's notes). `path` (relative to the server's cwd) must resolve, after symlinks, inside the server's cwd (left out when
 it's `/` or the home folder), the workspace or a `--allow-read <dir>` / `$DIAGRAMMAR_ALLOW_READ` folder, with no hidden segment
@@ -334,6 +369,12 @@ renders on machines with no fonts installed.
   Right: live preview, re-rendered on every keystroke (layout runs in the browser via core).
 - Canvas editing: select (click), drag to move (pins position), double-click to rename, connect handle to
   draw an edge, Delete key to remove, toolbar to add shapes, auto-layout (unpin all), zoom/fit, themes.
+- Activity diagrams on the canvas: nothing is pinned (`canvasOps.unpinned`: moves, nudges and new nodes add no
+  `move`); the toolbar adds a step to the selected step's lane, or the first lane (`defaultLane`); deleting a lane
+  deletes its steps; a lane has no "Ungroup". Dragging a step onto another lane writes `update_node {group}` (its line moves into that lane block); a
+  drop elsewhere leaves it where it was; lanes are selected, not dragged; "Group" in the inspector reads "Lane", and
+  grouping a selection adds a lane. Completion offers `lane` (not `group`) at the line start. The Import dialog's
+  "Subgraphs as swimlanes" option imports Mermaid/DOT/draw.io as `kind activity`.
 - Appearance: the canvas follows the app's light/dark mode. A diagram with no `theme` directive (core's
   `diagram.themeSet` unset) is drawn in `dark` in dark mode and `default` in light mode — on the canvas, in history
   previews, template thumbnails and the import preview. Exports (editor and server) use the diagram's own theme, so

@@ -198,7 +198,7 @@ export function nodeColors(n: DiagramNode, t: Theme) {
   if (n.fill) fill = paletteColor(n.fill, t.dark)?.fill ?? cssColor(n.fill, fill);
   if (n.stroke) stroke = lineColor(n.stroke, stroke, t);
   if (n.textColor) text = paletteColor(n.textColor, t.dark)?.label ?? cssColor(n.textColor, text);
-  return { fill, stroke, text, colored: !!(pal || n.color) };
+  return { fill, stroke, text, colored: !!(pal || n.color), filled: !!n.fill };
 }
 
 export interface GroupStyle {

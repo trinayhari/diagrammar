@@ -100,8 +100,8 @@ function printNodeLine(st: NodeStmt, id: string, label: string | undefined, attr
 /** Last line of a node's declaration: its body's closing brace for a table. */
 const stmtEnd = (st: NodeStmt) => st.endLine ?? st.line;
 
-function printGroupOpen(id: string, label: string | undefined, attrs: Attrs) {
-  let s = `group ${id}`;
+function printGroupOpen(id: string, label: string | undefined, attrs: Attrs, keyword: 'group' | 'lane' = 'group') {
+  let s = `${keyword} ${id}`;
   if (label !== undefined && label !== id) s += ' ' + quote(label);
   const a = printAttrs(attrs);
   if (a) s += ' ' + a;
@@ -122,8 +122,8 @@ export function trailingComment(line: string): string {
 export type AttrPatch = Record<string, string | null>;
 
 export type EditOp =
-  | { op: 'add_node'; id: string; label?: string; group?: string | null; attrs?: Attrs; parent?: string | null }
-  | { op: 'update_node'; id: string; label?: string; attrs?: AttrPatch; group?: string | null; parent?: string | null; keepId?: boolean }
+  | { op: 'add_node'; id: string; label?: string; group?: string | null; lane?: string | null; attrs?: Attrs; parent?: string | null }
+  | { op: 'update_node'; id: string; label?: string; attrs?: AttrPatch; group?: string | null; lane?: string | null; parent?: string | null; keepId?: boolean }
   | { op: 'remove_node'; id: string }
   | { op: 'rename_node'; id: string; newId: string }
   | ({ op: 'add_edge'; from: string; to: string; label?: string; arrow?: ArrowOp; attrs?: Attrs; group?: string | null } & Place)
@@ -132,6 +132,10 @@ export type EditOp =
   | { op: 'add_group'; id: string; label?: string; parent?: string | null; attrs?: Attrs; members?: string[] }
   | { op: 'update_group'; id: string; label?: string; attrs?: AttrPatch; parent?: string | null }
   | { op: 'remove_group'; id: string; keepMembers?: boolean }
+  // Activity diagrams: lanes are their top-level groups; these read as the group ops (`lane` on nodes as `group`).
+  | { op: 'add_lane'; id: string; label?: string; attrs?: Attrs; members?: string[] }
+  | { op: 'update_lane'; id: string; label?: string; attrs?: AttrPatch }
+  | { op: 'remove_lane'; id: string; keepMembers?: boolean }
   | { op: 'set'; key: 'kind' | 'title' | 'direction' | 'theme' | 'spacing' | 'autonumber' | 'mirror'; value: string | null }
   | ({ op: 'add_row'; table: string; name: string; after?: string } & RowFields)
   | ({ op: 'update_row'; table: string; name: string; newName?: string } & RowPatch)
@@ -492,7 +496,7 @@ function isInside(doc: Doc, groupId: string, ancestor: string): boolean {
   return false;
 }
 
-const BASE_OPS = ['add_node', 'update_node', 'remove_node', 'rename_node', 'add_edge', 'update_edge', 'remove_edge', 'add_group', 'update_group', 'remove_group', 'add_row', 'update_row', 'remove_row', 'set', 'move', 'unpin'];
+const BASE_OPS = ['add_node', 'update_node', 'remove_node', 'rename_node', 'add_edge', 'update_edge', 'remove_edge', 'add_group', 'update_group', 'remove_group', 'add_lane', 'update_lane', 'remove_lane', 'add_row', 'update_row', 'remove_row', 'set', 'move', 'unpin'];
 
 /** A `[*]` node (`_start`, `active._end`, as the editor's connect gesture sends it) is written as `[*]` in its scope. */
 function fixPseudoEnds(doc: Doc, op: Extract<EditOp, { op: 'add_edge' }>): Extract<EditOp, { op: 'add_edge' }> {
@@ -512,6 +516,42 @@ function fixPseudoEnds(doc: Doc, op: Extract<EditOp, { op: 'add_edge' }>): Extra
   return op;
 }
 
+/** Lane ops and `lane` on nodes, as the group ops they are. */
+function laneOp(doc: Doc, op: EditOp): EditOp {
+  const activity = doc.res.diagram.kind === 'activity';
+  const needActivity = (what: string) => {
+    if (!activity) throw new EditError(`${what} is for activity diagrams`, 'Set the kind first: {op: "set", key: "kind", value: "activity"}; or use the group ops for a graph.');
+  };
+  const lanes = doc.res.diagram.groups.filter((g) => g.lane && !g.parent).map((g) => g.id);
+  const requireLane = (id: string) => {
+    if (!lanes.includes(id))
+      throw new EditError(`No lane "${id}"${meant(id, lanes)}`, lanes.length ? `Lanes: ${lanes.join(', ')}` : 'The diagram has no lanes yet: add one with add_lane.');
+  };
+  switch (op.op) {
+    case 'add_lane':
+      needActivity('add_lane');
+      return { op: 'add_group', id: op.id, label: op.label, attrs: op.attrs, members: op.members, parent: null };
+    case 'update_lane':
+    case 'remove_lane': {
+      needActivity(op.op);
+      const g = doc.res.diagram.groups.find((x) => x.id === op.id);
+      if (g && g.parent) throw new EditError(`"${op.id}" is a group inside lane "${g.parent}", not a lane`, 'Use update_group / remove_group for it.');
+      requireLane(op.id);
+      return op.op === 'update_lane' ? { op: 'update_group', id: op.id, label: op.label, attrs: op.attrs } : { op: 'remove_group', id: op.id, keepMembers: op.keepMembers };
+    }
+    case 'add_node':
+    case 'update_node': {
+      if (op.lane === undefined) return op;
+      if (op.group !== undefined && op.group !== op.lane) throw new EditError('Pass lane or group, not both', 'In an activity diagram a lane is a group: pass lane.');
+      if (op.lane && activity) requireLane(op.lane);
+      const { lane, ...rest } = op;
+      return { ...rest, group: lane };
+    }
+    default:
+      return op;
+  }
+}
+
 export function applyEdit(source: string, op: EditOp): string {
   if (parse(source).diagram.kind === 'mindmap') {
     const out = stableTopicIds(source, op);
@@ -520,8 +560,9 @@ export function applyEdit(source: string, op: EditOp): string {
   return applyGraphEdit(source, op);
 }
 
-function applyGraphEdit(source: string, op: EditOp): string {
+function applyGraphEdit(source: string, original: EditOp): string {
   const doc = new Doc(source);
+  const op = laneOp(doc, original);
   if ((op.op === 'add_node' || op.op === 'update_node') && op.parent != null)
     throw new EditError('"parent" is for mind map topics', 'In a graph, put a node in a group with "group", and connect nodes with add_edge.');
   switch (op.op) {
@@ -529,6 +570,7 @@ function applyGraphEdit(source: string, op: EditOp): string {
       requireFreeId(doc, op.id);
       const scope = op.group ?? null;
       if (scope) requireGroup(doc, scope);
+      openInline(doc, scope);
       doc.insertAt(doc.declInsertLine(scope), [doc.indentFor(scope) + printNode(op.id, op.label, op.attrs ?? {})]);
       break;
     }
@@ -546,6 +588,7 @@ function applyGraphEdit(source: string, op: EditOp): string {
         const block = doc.lines.slice(st.line - 1, stmtEnd(st)).map((l) => dedent(l, st!.indent));
         doc.splice(st.line, stmtEnd(st), []);
         doc.reparse();
+        openInline(doc, op.group);
         const ind = doc.indentFor(op.group);
         doc.insertAt(doc.declInsertLine(op.group), block.map((l) => (l ? ind + l : l)));
       }
@@ -670,7 +713,9 @@ function applyGraphEdit(source: string, op: EditOp): string {
         doc.reparse();
       }
       const ind = doc.indentFor(parent);
-  const block = [ind + printGroupOpen(op.id, op.label, op.attrs ?? {}), ...memberLines.map((l) => (l ? ind + '  ' + l : l)), ind + '}'];
+      const lane = doc.res.diagram.kind === 'activity';
+      if (lane && parent) throw new EditError(`Lanes can't be nested`, `In an activity diagram every group is a lane at the top level: leave parent out.`);
+      const block = [ind + printGroupOpen(op.id, op.label, op.attrs ?? {}, lane ? 'lane' : 'group'), ...memberLines.map((l) => (l ? ind + '  ' + l : l)), ind + '}'];
       doc.insertAt(doc.declInsertLine(parent), block);
       break;
     }
@@ -680,8 +725,10 @@ function applyGraphEdit(source: string, op: EditOp): string {
       const label = op.label !== undefined ? op.label : g.label;
       const attrs = patchAttrs(g.attrs, op.attrs);
       const wasInline = g.endLine === g.line;
-      doc.splice(g.line, g.line, [g.indent + printGroupOpen(op.id, label, attrs) + (wasInline ? '}' : '') + trailingComment(doc.lines[g.line - 1])]);
+      doc.splice(g.line, g.line, [g.indent + printGroupOpen(op.id, label, attrs, g.keyword ?? 'group') + (wasInline ? '}' : '') + trailingComment(doc.lines[g.line - 1])]);
       if (op.parent !== undefined && op.parent !== g.scope) {
+        if (op.parent && doc.res.diagram.kind === 'activity')
+          throw new EditError(`Lanes can't be nested`, `In an activity diagram every lane is at the top level: leave parent out, and move steps with update_node {id, lane}.`);
         if (op.parent) {
           requireGroup(doc, op.parent);
           if (isInside(doc, op.parent, op.id)) throw new EditError(`Cannot move group "${op.id}" into its own member "${op.parent}"`);
@@ -732,6 +779,10 @@ function applyGraphEdit(source: string, op: EditOp): string {
       const value = op.value;
       const existing = doc.statements.find((s) => s.kind === 'directive' && s.name === op.key);
       if (value === null || value === '') {
+        if (op.key === 'kind') {
+          rewriteBlockKeywords(doc, 'group');
+          adaptActivityShapes(doc, 'graph');
+        }
         if (existing) doc.splice(existing.line, existing.line, []);
         break;
       }
@@ -747,6 +798,10 @@ function applyGraphEdit(source: string, op: EditOp): string {
         if (op.key === 'mirror' && !/^(on|off|auto)$/.test(value)) throw new EditError(`Invalid mirror "${value}"`, 'Use "on", "off" or "auto".');
       }
       const text = op.key === 'autonumber' && value === 'on' ? 'autonumber' : `${op.key} ${op.key === 'title' ? quote(value) : value}`;
+      if (op.key === 'kind') {
+        rewriteBlockKeywords(doc, value === 'activity' ? 'lane' : 'group');
+        adaptActivityShapes(doc, value);
+      }
       if (existing) doc.splice(existing.line, existing.line, [text + trailingComment(doc.lines[existing.line - 1])]);
       else {
         // directives go at the top: after the other directives, or after leading comments
@@ -766,6 +821,11 @@ function applyGraphEdit(source: string, op: EditOp): string {
       if (doc.res.diagram.kind === 'sequence')
         throw new EditError("A sequence diagram's participants aren't placed by position", 'Reorder them with {"op": "reorder_node", "id": "…", "before": "…"}; move a message with move_edge.');
       requireNode(doc, op.id);
+      if (doc.res.diagram.kind === 'activity')
+        throw new EditError(
+          'Activity diagrams are laid out automatically; steps have no pinned positions',
+          `To move "${op.id}" to another lane: update_node {id: "${op.id}", lane: "<lane id>"}. Order along the flow follows the edges.`,
+        );
       setPositions(doc, { [op.id]: { x: op.x, y: op.y } });
       break;
     }
@@ -803,6 +863,45 @@ function applyGraphEdit(source: string, op: EditOp): string {
     }
   }
   return trimTrailingBlank(doc.text());
+}
+
+/**
+ * Changing the kind to or from activity: its top-level blocks become `lane` blocks (or back to `group`). Only the
+ * keyword changes, so line numbers stay put.
+ */
+/**
+ * Leaving an activity diagram for a kind without its markers or signals (a graph): a start or final becomes a circle,
+ * a fork/join bar or a signal a box, so the diagram stays valid. (A state machine keeps start, final and bars.)
+ */
+function adaptActivityShapes(doc: Doc, kind: string) {
+  if (doc.res.diagram.kind !== 'activity' || kind === 'activity') return;
+  const marks = kind === 'state' ? ['send', 'signal', 'receive', 'accept'] : ['start', 'initial', 'final', 'end', 'stop', 'bar', 'fork', 'join', 'sync', 'send', 'signal', 'receive', 'accept'];
+  const into = (shape: string) => (/^(start|initial|final|end|stop)$/.test(shape) ? 'circle' : 'rect');
+  for (const st of walk(doc.statements)) {
+    const shape = st.kind === 'node' ? st.attrs.shape?.toLowerCase() : undefined;
+    if (st.kind !== 'node' || !shape || !marks.includes(shape)) continue;
+    const line = doc.lines[st.line - 1];
+    doc.lines[st.line - 1] = line.replace(/(\[[^\]]*\bshape\s*[:=]\s*)"?[A-Za-z-]+"?/, `$1${into(shape)}`);
+  }
+}
+
+function rewriteBlockKeywords(doc: Doc, keyword: 'group' | 'lane') {
+  for (const s of doc.statements) {
+    if (s.kind !== 'group' || (s.keyword ?? 'group') === keyword) continue;
+    const line = doc.lines[s.line - 1];
+    doc.lines[s.line - 1] = line.slice(0, s.indent.length) + line.slice(s.indent.length).replace(/^(group|lane)\b/, keyword);
+  }
+}
+
+/** Turn `group x "X" {}` (or a lane) written on one line into an open block, so members can go inside it. */
+function openInline(doc: Doc, scope: string | null) {
+  const g = scope ? doc.groupStmt(scope) : undefined;
+  if (!g || g.endLine !== g.line) return;
+  const line = doc.lines[g.line - 1];
+  const code = stripTrailingComment(line.slice(g.indent.length)).replace(/[ \t]+$/, '');
+  const at = g.indent.length + code.length - 1; // the closing "}"
+  doc.splice(g.line, g.line, [line.slice(0, at).replace(/[ \t]+$/, '') + line.slice(at + 1), g.indent + '}']);
+  doc.reparse();
 }
 
 export function dedent(line: string, indent: string) {
