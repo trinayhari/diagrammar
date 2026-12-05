@@ -1,0 +1,23 @@
+kind mindmap
+title "Product launch plan"
+
+Launch v2.0
+  Marketing
+    Blog post
+    Launch video
+    Press kit [icon: lucide:newspaper]
+  Engineering
+    Feature freeze
+    Load test
+      10k rps target
+      Overnight soak
+    Rollback plan
+  Sales
+    Pricing page
+    Partner briefings
+  Support
+    Help center articles
+    On-call rota
+  Legal
+    Terms update
+    Privacy review

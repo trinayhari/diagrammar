@@ -29,6 +29,10 @@ drag, rename and restyle what you made. Write diagrams so a person can keep edit
    services, a login/OAuth/payment handshake, retries and timeouts, "who calls whom in what order" is
    `kind sequence`, not a graph with numbered edge labels. Classes, interfaces and how they inherit or compose is
    `kind class`; "what states can an order/job be in and what moves it" is `kind state`, not a flowchart.
+   Architecture for stakeholders at one zoom level (context, containers, components) is `kind c4`; a brainstorm,
+   topic breakdown or study outline around one central idea is `kind mindmap` (an indented outline, no arrows);
+   "where does each piece run" is a graph of nested groups (environment › cluster › node pool), see example
+   `deployment`.
 1. Plan the diagram first: the audience, the 5–25 things that matter, the boundaries (groups), and the
    main flow direction. One idea per diagram; split big systems into an overview plus detail diagrams.
 2. `diagram_syntax` (first time), `search_icons` for any product logos you want.
@@ -112,3 +116,11 @@ fn ..> stripe: charge (async)
   statuses and transitions as events; include the failure and cancel paths.
 - Files are `.dg` (older workspaces may still have `.fd` files, which work the same); diagram names are paths
   without the extension (`payments/checkout`).
+
+## Writing good C4 and mind maps
+- C4 (`kind c4`): one zoom level per diagram. Every element gets `c4` (person, system, container, container-db,
+  container-queue, component…) and a one-line `description`; containers and components a `tech`; things outside
+  the system `external: true`. Put a system's containers in `group … [kind: system-boundary]`. Label every
+  relationship with a verb phrase and its protocol: `api -> db: Reads from and writes to [tech: JDBC]`.
+- Mind maps (`kind mindmap`): the central topic on the first line, then 3–7 branches indented under it, 1–4 words a
+  topic. Edit with `add_node` + `parent`, move with `update_node` + `parent`; `remove_node` removes a whole branch.

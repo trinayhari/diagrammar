@@ -2,10 +2,19 @@
  * Canvas gestures → core edit operations. Every canvas action goes through these pure functions, so the
  * source stays the single source of truth and the code pane updates with minimal, format-preserving edits.
  */
-import { applyEdits, isValidId, layoutBounds, setNodePositions, type Attrs, type AttrPatch, type Box, type Diagram, type EditOp, type Layout, type Point } from '@diagrammar/core';
+import { applyEdits, isValidId, layoutBounds, setNodePositions, topicSlug, type Attrs, type AttrPatch, type Box, type Diagram, type EditOp, type Layout, type Point } from '@diagrammar/core';
 import { parseCached } from './engine';
 import { parseRefKey, type Selection } from './model';
 import { slugify } from './util';
+
+/** A fresh topic id as the parser would give the text: its slug, then slug_2, slug_3… */
+export function freshTopicId(d: Diagram, label: string): string {
+  const used = new Set(d.nodes.map((n) => n.id));
+  const base = topicSlug(label);
+  let id = base;
+  for (let i = 2; used.has(id); i++) id = `${base}_${i}`;
+  return id;
+}
 
 /**
  * A fresh, unused id based on a label or a stem ("node", "group"). With `keepId`, a base that is already a valid id
@@ -122,6 +131,8 @@ export function labelOp(d: Diagram, key: string, label: string): EditOp | null {
   if (r.kind === 'node') {
     const n = d.nodes.find((x) => x.id === r.id);
     if (!n || n.label === label || isPseudoState(n)) return null;
+    // A person renaming a topic means its text: an id that came from the old text follows the new one.
+    if (n.topic) return { op: 'update_node', id: r.id, label: label || r.id, keepId: false };
     return { op: 'update_node', id: r.id, label: label || r.id };
   }
   if (r.kind === 'edge') {
@@ -160,11 +171,53 @@ export function renameOps(d: Diagram, key: string, text: string): { ops: EditOp[
 /** Connect two elements (drag from a connect handle onto a target). */
 export function connectOps(d: Diagram, from: string, to: string): EditOp[] {
   if (from === to) return [];
+  // A mind map has no edges: connecting a topic to another moves the second under the first.
+  if (d.kind === 'mindmap') return topicDropOps(d, [to], from);
   return [{ op: 'add_edge', from, to }];
+}
+
+// --- Mind maps: topics move by reparenting, never by pins ----------------------------------------
+
+/** Is topic `id` the topic `ancestor` or under it? */
+export function isUnderTopic(d: Diagram, id: string, ancestor: string): boolean {
+  const byId = new Map(d.nodes.map((n) => [n.id, n]));
+  for (let p: string | null | undefined = id, guard = 0; p && guard < 10000; p = byId.get(p)?.topic?.parent, guard++) if (p === ancestor) return true;
+  return false;
+}
+
+/** The topic under point `p` that dragged topics could go under (not one of them, nor inside their branches). */
+export function dropTargetTopic(d: Diagram, boxes: Record<string, { x: number; y: number; w: number; h: number }>, p: Point, dragged: string[]): string | null {
+  for (let i = d.nodes.length - 1; i >= 0; i--) {
+    const n = d.nodes[i];
+    const b = boxes[n.id];
+    if (!b || !n.topic || p.x < b.x || p.x > b.x + b.w || p.y < b.y || p.y > b.y + b.h) continue;
+    if (dragged.some((id) => isUnderTopic(d, n.id, id))) return null;
+    // Dropping on the topic they already hang off changes nothing.
+    if (dragged.every((id) => d.nodes.find((x) => x.id === id)?.topic?.parent === n.id)) return null;
+    return n.id;
+  }
+  return null;
+}
+
+/** Move topics under `target` (each with its subtopics); the central topic and moves into a topic's own branch are skipped. */
+export function topicDropOps(d: Diagram, ids: string[], target: string): EditOp[] {
+  const ops: EditOp[] = [];
+  for (const id of ids) {
+    const n = d.nodes.find((x) => x.id === id);
+    if (!n?.topic || n.topic.parent === null || n.topic.parent === target || isUnderTopic(d, target, id)) continue;
+    // Skip topics whose ancestor moves too: they go along with it (the central topic never moves).
+    if (ids.some((o) => o !== id && d.nodes.find((x) => x.id === o)?.topic?.parent !== null && isUnderTopic(d, id, o))) continue;
+    ops.push({ op: 'update_node', id, parent: target });
+  }
+  return ops;
 }
 
 /** Connect to empty canvas: make a new node there (pinned where it was dropped) and an edge to it. */
 export function connectToNewNodeOps(d: Diagram, from: string, at: Point, size = { w: 120, h: 44 }): { ops: EditOp[]; id: string } {
+  if (d.kind === 'mindmap') {
+    const id = freshTopicId(d, 'New topic');
+    return { id, ops: [{ op: 'add_node', id, label: 'New topic', parent: from }] };
+  }
   const id = freshId(d, 'node');
   const fromNode = d.nodes.find((n) => n.id === from);
   const attrs: Attrs = {};
@@ -225,6 +278,12 @@ export function addNodeOps(d: Diagram, opts: { shape?: string; label?: string; a
   const attrs: Attrs = {};
   if (shape && shape !== 'rounded' && !table) attrs.shape = shape;
   if (opts.icon) attrs.icon = opts.icon;
+  if (d.kind === 'mindmap') {
+    // A new branch of the central topic; mind maps place topics themselves.
+    const text = opts.label ?? 'New topic';
+    const tid = freshTopicId(d, text);
+    return { ops: [{ op: 'add_node', id: tid, label: text, attrs }], id: tid };
+  }
   const ops: EditOp[] = [{ op: 'add_node', id, label, attrs, group: opts.group ?? null }];
   if (table) ops.push(...newTableRows(id));
   if (opts.at) ops.push({ op: 'move', id, x: Math.round(opts.at.x - 60), y: Math.round(opts.at.y - 22) });
@@ -272,9 +331,14 @@ export function duplicateOps(d: Diagram, sel: Selection, boxes: Record<string, {
     const n = d.nodes.find((x) => x.id === r.id);
     // A `[*]` start or end is made by its edges: there's nothing to copy.
     if (!n || isPseudoState(n)) continue;
-    const id = freshId(work, n.id, true);
+    const id = n.topic ? freshTopicId(work, n.label) : freshId(work, n.id, true);
     ids.push(id);
     work = { ...work, nodes: [...work.nodes, { ...n, id }] };
+    if (n.topic) {
+      // A copy of a topic goes beside it, under the same parent (the central topic's copy becomes its branch).
+      ops.push({ op: 'add_node', id, label: n.label, attrs: { ...n.attrs }, parent: n.topic.parent ?? n.id });
+      continue;
+    }
     // A class named by its id (`Circle {`) copies as a class named by its own id.
     ops.push({ op: 'add_node', id, ...(n.shape === 'class' && n.label === n.id ? {} : { label: n.label }), attrs: { ...n.attrs }, group: n.parent });
     // A table's copy gets its rows (its body isn't an attribute).

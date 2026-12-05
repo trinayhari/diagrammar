@@ -100,7 +100,7 @@ Convert existing infrastructure or diagrams to Diagrammar source. <from> is one 
   sql          SQL DDL (CREATE TABLE …, .sql), or a folder of migrations applied in file-name order → an ER diagram
   stepfunctions  AWS Step Functions: a state machine definition (.asl.json), or a SAM / CloudFormation
                template (.yaml/.json) with AWS::StepFunctions::StateMachine → a state machine (also: sfn, asl)
-  mermaid      a Mermaid flowchart, erDiagram, sequenceDiagram, classDiagram or stateDiagram (.mmd)
+  mermaid      a Mermaid flowchart, erDiagram, sequenceDiagram, classDiagram, stateDiagram, C4 or mindmap diagram (.mmd)
   dot          a Graphviz file (.dot/.gv)
   drawio       a draw.io file (.drawio/.xml)
 "-" reads from stdin. Without -o or --name the source is printed to stdout; notes go to stderr.
@@ -629,7 +629,9 @@ async function cmdImport(argv: string[]) {
   for (const d of errors) log(formatDiag(values.out ?? values.name ?? '<stdout>', d));
   const n = (k: number, w: string) => `${k} ${w}${k === 1 ? '' : 's'}`;
   const stats =
-    diagram.kind === 'sequence'
+    diagram.kind === 'mindmap'
+      ? ` (${n(diagram.nodes.length, 'topic')})`
+      : diagram.kind === 'sequence'
       ? ` (${n(diagram.nodes.length, 'participant')}, ${n(diagram.edges.length, 'message')}, ${diagram.groups.length} box${diagram.groups.length === 1 ? '' : 'es'})`
       : ` (${n(diagram.nodes.length, 'node')}, ${n(diagram.edges.length, 'edge')}, ${n(diagram.groups.length, 'group')})`;
   if (values.name) {

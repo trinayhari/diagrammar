@@ -6,6 +6,9 @@ import { ICON_FIGURE, PERSON_BODY_Y, PERSON_FIGURE, PSEUDO, nodeOutline, rayToOu
 import { CLASS_NAME_SIZE, classGeometry, isInheritance } from './class.js';
 import { groupHeader } from './style.js';
 import { TABLE_HEADER, TABLE_TITLE_SIZE, rowAnchor, tableGeometry } from './table.js';
+import { c4EdgeText, c4Geometry } from './c4/model.js';
+import { layoutMindmap } from './mindmap/layout.js';
+import { topicGeometry } from './mindmap/style.js';
 
 /** Node labels: 13/500 on an 18 px line. */
 export const FONT_SIZE = 13;
@@ -98,6 +101,14 @@ export function nodeGeometry(n: DiagramNode): NodeGeometry {
   if (n.shape === 'table') {
     const t = tableGeometry(n);
     return { w: t.w, h: t.h, lines: [n.label], sub: [], fontSize: TABLE_TITLE_SIZE, lineHeight: LINE_HEIGHT };
+  }
+  if (n.c4) {
+    const g = c4Geometry(n, n.c4);
+    return { w: g.w, h: g.h, lines: g.name, sub: [], fontSize: 14, lineHeight: 18 };
+  }
+  if (n.topic && !n.attrs.shape) {
+    const g = topicGeometry(n);
+    return { w: g.w, h: g.h, lines: g.lines, sub: [], fontSize: g.fontSize, lineHeight: g.lineHeight };
   }
   if (n.shape === 'class') {
     const c = classGeometry(n);
@@ -201,6 +212,11 @@ function shapeGeometry(n: DiagramNode): NodeGeometry {
   return { w: Math.ceil(w), h: Math.ceil(h), lines, sub, fontSize, lineHeight };
 }
 
+/** The text drawn on an edge: its label, and in a C4 diagram its technology on a line of its own. */
+export function edgeLabelText(e: { label?: string; tech?: string }): string | undefined {
+  return e.tech ? c4EdgeText(e.label, e.tech) : e.label;
+}
+
 /** Size of an edge label's pill, and its lines (wrapped at 160 px). */
 export function edgeLabelSize(label: string) {
   const lines = wrapText(label, EDGE_LABEL_SIZE, 160);
@@ -246,6 +262,7 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
     layout.height = b.h + 2 * ROOT_MARGIN;
     return layout;
   }
+  if (d.kind === 'mindmap') return layoutMindmap(d);
   const elk = await loadElk();
   const sp = d.spacing;
   const childrenOf = new Map<string | null, ElkNode[]>();
@@ -373,12 +390,13 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
     },
     children: build(null),
     edges: d.edges.map((e) => {
+      const text = edgeLabelText(e);
       const [src, dst] = reversed.has(e.id) ? [e.to, e.from] : [e.from, e.to];
       return {
         id: e.id,
         sources: [portOf.get(`${e.id}\u241f0`) ?? src],
         targets: [portOf.get(`${e.id}\u241f1`) ?? dst],
-        labels: e.label ? [{ text: e.label, ...sizeOf(e.label) }] : [],
+        labels: text ? [{ text, ...sizeOf(text) }] : [],
       };
     }),
   };
@@ -953,6 +971,7 @@ function boxOf(layout: Layout, id: string): Box | undefined {
 /** A simple route for edges whose endpoints were moved by hand: center to center, clipped at the borders. */
 export function straightRoute(d: Diagram, layout: Layout, edgeId: string): EdgeRoute {
   const e = d.edges.find((x) => x.id === edgeId)!;
+  const text = edgeLabelText(e);
   const a = boxOf(layout, e.from);
   const b = boxOf(layout, e.to);
   if (!a || !b) return { points: [] };
@@ -985,7 +1004,7 @@ export function straightRoute(d: Diagram, layout: Layout, edgeId: string): EdgeR
         { x: x + 22, y },
         { x, y },
       ],
-      label: e.label ? labelBox(e.label, { x: x + 22, y: a.y - 22 }) : undefined,
+      label: text ? labelBox(text, { x: x + 22, y: a.y - 22 }) : undefined,
     };
   }
   // Aim at what is drawn: an icon's figure sits above its label, and a person's body below its head.
@@ -999,7 +1018,7 @@ export function straightRoute(d: Diagram, layout: Layout, edgeId: string): EdgeR
   const p1 = clip(a, ca, cb);
   const p2 = clip(b, cb, ca);
   const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
-  return { points: [p1, p2], label: e.label ? labelBox(e.label, mid) : undefined };
+  return { points: [p1, p2], label: text ? labelBox(text, mid) : undefined };
 }
 
 function portId(node: string, row: string, side: 'W' | 'E') {

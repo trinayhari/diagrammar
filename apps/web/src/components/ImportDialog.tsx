@@ -140,7 +140,7 @@ export function ImportDialog(props: {
 
   const diagram = out?.source ? parseCached(out.source).diagram : null;
   const errors = diagram?.diagnostics.filter((d) => d.severity === 'error') ?? [];
-  const counts = diagram ? { nodes: diagram.nodes.length, groups: diagram.groups.length, edges: diagram.edges.length } : null;
+  const counts = diagram ? { nodes: diagram.nodes.length, groups: diagram.groups.length, edges: diagram.edges.length, mindmap: diagram.kind === 'mindmap' } : null;
   const folders = useMemo(() => {
     const set = new Set<string>();
     for (const n of props.existing) for (let i = n.indexOf('/'); i > 0; i = n.indexOf('/', i + 1)) set.add(n.slice(0, i));
@@ -397,7 +397,9 @@ export function ImportDialog(props: {
             <span>Preview</span>
             {counts && (
               <span className="muted" data-testid="import-counts">
-                {diagram?.kind === 'sequence'
+                {diagram?.kind === 'mindmap'
+                  ? `${counts.nodes} topic${counts.nodes === 1 ? '' : 's'}`
+                  : diagram?.kind === 'sequence'
                   ? `Sequence diagram · ${counts.nodes} participant${counts.nodes === 1 ? '' : 's'} · ${counts.edges} message${counts.edges === 1 ? '' : 's'}${counts.groups ? ` · ${counts.groups} box${counts.groups === 1 ? '' : 'es'}` : ''}`
                   : `${counts.nodes} node${counts.nodes === 1 ? '' : 's'} · ${counts.edges} edge${counts.edges === 1 ? '' : 's'}${counts.groups ? ` · ${counts.groups} group${counts.groups === 1 ? '' : 's'}` : ''}`}
               </span>

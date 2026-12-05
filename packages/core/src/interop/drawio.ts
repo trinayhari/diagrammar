@@ -5,7 +5,9 @@
  */
 import { parse } from '../parser.js';
 import { applyEdit, isValidId } from '../edits.js';
-import { layoutBounds, nodeGeometry } from '../layout.js';
+import { edgeLabelText, layoutBounds, nodeGeometry } from '../layout.js';
+import { c4Body, c4Colors, c4Geometry, c4TypeLine } from '../c4/model.js';
+import { branchColors, branchWidth, rootColors, topicColorName, topicGeometry } from '../mindmap/style.js';
 import type { ArrowOp } from '../parser.js';
 import { SHAPES, type TableRow, type ArrowHead, type Attrs, type Box, type Diagram, type DiagramNode, type Direction, type EdgeStyle, type IconResolver, type Layout, type LayoutExtras, type Point, type Shape } from '../types.js';
 import {
@@ -216,6 +218,15 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
     let style: Record<string, string | number | undefined>;
     const iconData = n.icon ? opts.icons?.(n.icon) : undefined;
     const colorStyle = { fillColor: opaque(c.fill), strokeColor: opaque(c.stroke), fontColor: opaque(c.text) };
+    const own = n.c4 ? c4Cell(n, c.theme) : n.topic && !n.attrs.shape ? topicCell(diagram, n, c.theme) : undefined;
+    if (own) {
+      // C4 elements and mind map topics: their own look, with an HTML label.
+      const st = styleString(own.style);
+      const geomXml = `<mxGeometry x="${fmt(geo.x - p.x)}" y="${fmt(geo.y - p.y)}" width="${fmt(geo.w)}" height="${fmt(geo.h)}" as="geometry"/>`;
+      cellBox.set(id, geo);
+      cells.push(`<mxCell id="${escapeXml(id)}" value="${escapeXml(own.value)}" style="${st}" vertex="1" parent="${escapeXml(parent ?? '1')}">${geomXml}</mxCell>`);
+      return;
+    }
     if (n.shape === 'icon') {
       if (iconData) {
         const svg = iconSvgDocument(iconData, c.stroke === c.theme.nodeStroke ? c.theme.text : c.stroke);
@@ -313,7 +324,8 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
     let container = ca.find((g) => cb.has(g) && g !== e.from && g !== e.to && layout.groups[g]) ?? null;
     if (container && (groupIds.has(e.from) || groupIds.has(e.to))) container = null;
     const p = parentBox(container);
-    const color = edgeColor(e, bg);
+    const topic = diagram.kind === 'mindmap' ? diagram.nodes.find((x) => x.id === e.to) : undefined;
+    const color = topic ? branchColors(topicColorName(diagram, topic), bg).line : edgeColor(e, bg);
     const [endArrow, endFill] = DRAWIO_ARROW[e.arrowEnd];
     const [startArrow, startFill] = DRAWIO_ARROW[e.arrowStart];
     const style: Record<string, string | number | undefined> = {
@@ -355,12 +367,18 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
     // An end at a table's row attaches to the row's cell, so it stays on the row when the table moves in draw.io.
     const fromRow = e.fromRow !== undefined ? rowCells.get(`${e.from}\u0000${e.fromRow}`) : undefined;
     const toRow = e.toRow !== undefined ? rowCells.get(`${e.to}\u0000${e.toRow}`) : undefined;
+    if (topic) {
+      // A mind map's connectors: curves in their branch's color, thinner further out.
+      delete style.edgeStyle;
+      style.curved = 1;
+      style.strokeWidth = branchWidth(topic.topic?.depth ?? 1);
+    }
     const pts = route?.points ?? [];
     if (pts.length >= 2 && (e.from !== e.to || fromRow || toRow)) {
       const anchor = (id: string, pt: Point, kx: string, ky: string, rowBox?: Box) => {
         const n = diagram.nodes.find((x) => x.id === id);
         // icons and people are drawn smaller than their box; draw.io rotates a queue's (direction=south) constraints
-        if (n && (n.shape === 'icon' || n.shape === 'person' || n.shape === 'queue')) return;
+        if (n && (n.shape === 'icon' || n.shape === 'person' || n.shape === 'queue' || n.c4?.type === 'person' || n.c4?.type.endsWith('-queue'))) return;
         const raw = rowBox ?? layout.nodes[id] ?? layout.groups[id];
         if (!raw) return;
         style[kx] = frac((pt.x - raw.x) / raw.w);
@@ -371,9 +389,12 @@ export function exportDrawio(diagram: Diagram, layout: Layout, opts: DrawioExpor
       anchor(e.from, pts[0], 'exitX', 'exitY', fromRow?.box);
       anchor(e.to, pts[pts.length - 1], 'entryX', 'entryY', toRow?.box);
     }
-    const bends = pts.length > 2 && (e.from !== e.to || fromRow || toRow) ? pts.slice(1, -1).map(abs) : [];
+    // A curve passes through a few of its sampled points (draw.io draws a spline through them).
+    const inner = pts.length > 2 && (e.from !== e.to || fromRow || toRow) ? pts.slice(1, -1) : [];
+    const bends = (topic ? inner.filter((_, i) => i % 3 === 1) : inner).map(abs);
     const points = bends.length ? `<Array as="points">${bends.map((q) => `<mxPoint x="${fmt(q.x - p.x)}" y="${fmt(q.y - p.y)}"/>`).join('')}</Array>` : '';
-    const value = e.label ? escapeXml(escapeHtml(e.label).replace(/\n/g, '<br>')) : '';
+    const text = edgeLabelText(e);
+    const value = text ? escapeXml(escapeHtml(text).replace(/\n/g, '<br>')) : '';
     cells.push(
       `<mxCell id="${escapeXml(e.id)}" value="${value}" style="${styleString(style)}" edge="1" parent="${escapeXml(container ?? '1')}" source="${escapeXml(fromRow?.id ?? e.from)}" target="${escapeXml(toRow?.id ?? e.to)}"><mxGeometry relative="1" as="geometry">${points}</mxGeometry></mxCell>`,
     );
@@ -784,6 +805,43 @@ function sequenceCells(d: Diagram, layout: Layout, t: Theme, abs: (p: Point) => 
     );
   }
   return out;
+}
+
+/** A C4 element as draw.io draws C4 shapes: a filled box (a cylinder, a person) with a bold name, type line and description. */
+function c4Cell(n: DiagramNode, t: ReturnType<typeof nodeColors>['theme']): { style: Record<string, string | number | undefined>; value: string } {
+  const el = n.c4!;
+  const c = c4Colors(n, el, t);
+  const g = c4Geometry(n, el);
+  const body = c4Body(el.type);
+  const shape: Record<string, string | number> =
+    body === 'person'
+      ? { shape: 'mxgraph.c4.person2', points: '[[0.5,0,0],[1,0.5,0],[1,0.75,0],[0.75,1,0],[0.5,1,0],[0.25,1,0],[0,0.75,0],[0,0.5,0]]' }
+      : body === 'db'
+        ? { shape: 'cylinder3', size: 12, boundedLbl: 1, backgroundOutline: 1 }
+        : body === 'queue'
+          ? { shape: 'cylinder3', direction: 'south', size: 12, boundedLbl: 1, backgroundOutline: 1 }
+          : { rounded: 1, arcSize: 10 };
+  const lines = [
+    `<b><font style="font-size: 14px">${g.name.map(escapeHtml).join('<br>')}</font></b>`,
+    `<div><font style="font-size: 11px">${escapeHtml(c4TypeLine(el))}</font></div>`,
+    ...(el.description ? [`<div><br></div><div><font style="font-size: 11px">${escapeHtml(el.description)}</font></div>`] : []),
+  ];
+  return {
+    style: { ...shape, whiteSpace: 'wrap', html: 1, align: 'center', fillColor: opaque(c.fill), strokeColor: opaque(c.stroke), fontColor: opaque(c.text), fontSize: 13, strokeWidth: 1.25, labelBackgroundColor: 'none', fdC4: el.type + (el.external ? '-ext' : '') },
+    value: lines.join(''),
+  };
+}
+
+/** A mind map topic: the central topic and branches as filled rounded boxes, subtopics as text on an underline. */
+function topicCell(d: Diagram, n: DiagramNode, t: ReturnType<typeof nodeColors>['theme']): { style: Record<string, string | number | undefined>; value: string } {
+  const g = topicGeometry(n);
+  const bc = branchColors(topicColorName(d, n), t);
+  const value = escapeHtml(n.label).replace(/\n/g, '<br>');
+  const font = { fontSize: g.fontSize, fontStyle: g.weight >= 600 ? 1 : 0, whiteSpace: 'wrap', html: 1 };
+  if (g.style === 'leaf')
+    return { style: { ...font, shape: 'partialRectangle', top: 0, left: 0, right: 0, bottom: 1, fillColor: 'none', strokeColor: opaque(bc.line), strokeWidth: branchWidth(n.topic?.depth ?? 2), fontColor: opaque(t.text), verticalAlign: 'middle' }, value };
+  const c = g.style === 'root' ? rootColors(n, t) : { fill: bc.fill, stroke: bc.line, text: t.text, strokeWidth: 1.5 };
+  return { style: { ...font, rounded: 1, arcSize: g.style === 'root' ? 50 : 25, fillColor: opaque(c.fill), strokeColor: c.strokeWidth ? opaque(c.stroke) : 'none', strokeWidth: c.strokeWidth || 1, fontColor: opaque(c.text) }, value };
 }
 
 // ---------------------------------------------------------------------------

@@ -154,6 +154,42 @@ export interface DiagramNode {
   /** 1-based line of the declaration (or first reference). */
   line: number;
   attrs: Attrs;
+  /** In a `kind c4` diagram, the element a node with a `c4` attribute is (person, system, container…). */
+  c4?: C4Element;
+  /** In a `kind mindmap` diagram, where the topic sits in the outline. */
+  topic?: MindmapTopic;
+}
+
+/** C4 element types (`[c4: container-db]`): the C4 model's people, software systems, containers and components. */
+export type C4Type =
+  | 'person'
+  | 'system'
+  | 'system-db'
+  | 'system-queue'
+  | 'container'
+  | 'container-db'
+  | 'container-queue'
+  | 'component'
+  | 'component-db'
+  | 'component-queue';
+
+export interface C4Element {
+  type: C4Type;
+  /** Outside the system being described (drawn grey): `[c4: system, external: true]` or `[c4: system-ext]`. */
+  external: boolean;
+  /** Technology, drawn as "[Container: tech]". */
+  tech?: string;
+  /** One-line responsibility, drawn under the name. */
+  description?: string;
+}
+
+export interface MindmapTopic {
+  /** The topic it hangs off, or null for the central topic. */
+  parent: string | null;
+  /** 0 for the central topic, 1 for its branches, and so on. */
+  depth: number;
+  /** Index of the first-level branch it belongs to (its color), -1 for the central topic. */
+  branch: number;
 }
 
 export interface DiagramEdge {
@@ -184,6 +220,8 @@ export interface DiagramEdge {
   thickness: number;
   line: number;
   attrs: Attrs;
+  /** In a `kind c4` diagram, the technology of a relationship (`[tech: HTTPS]`), drawn as "[HTTPS]" under its label. */
+  tech?: string;
 }
 
 export interface DiagramGroup {

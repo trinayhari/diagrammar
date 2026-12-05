@@ -38,6 +38,10 @@ interface State {
   kind: string;
   /** Class members: inside a method's `( … )`. */
   inParams: boolean;
+  /** After `kind mindmap`: lines are topics of an outline (free text), not statements. */
+  outline: boolean;
+  /** In an outline, whether the central topic has been read (directives only come before it). */
+  topicSeen: boolean;
 }
 
 interface Block {
@@ -123,6 +127,8 @@ export const diagrammarStreamParser: StreamParser<State> = {
     isNote: false,
     kind: 'graph',
     inParams: false,
+    outline: false,
+    topicSeen: false,
   }),
   copyState: (s) => ({ ...s, blocks: s.blocks.map((b) => ({ ...b })) }),
   token(stream, state) {
@@ -263,12 +269,26 @@ function tokenCode(stream: StringStream, state: State): string | null {
   }
 
   if (state.directive) {
+    const value = stream.string.slice(stream.pos);
     if (state.directive === 'kind') {
       const v = /^[A-Za-z][\w-]*/.exec(stream.string.slice(stream.pos));
       if (v) state.kind = v[0].toLowerCase();
     }
     stream.skipToEnd();
+    if (state.directive === 'kind' && /^mindmap\s*$/i.test(value.trim())) state.outline = true;
     return state.directive === 'title' ? 'string' : 'atom';
+  }
+
+  // A mind map topic: an optional "id:" then the topic's text, as label text.
+  if (first && state.outline) {
+    const rest = stream.string.slice(stream.pos);
+    const directive = !state.topicSeen && /^(kind|title|direction|theme|spacing)(\s|$)/.test(rest) && !/^\w+\s*:/.test(rest);
+    if (!directive && !/^layout\s*\{/.test(rest)) {
+      state.topicSeen = true;
+      if (stream.match(/^[a-z_][a-z0-9_]*(?:[-.][a-z0-9_]+)*(?=[ \t]*:(\s|$))/)) return 'variableName.definition';
+      state.inLabel = true;
+      if (stream.match(/^[^[{"]+/)) return 'labelName';
+    }
   }
 
   if (first) {

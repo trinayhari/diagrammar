@@ -14,6 +14,9 @@ export const GROUP_KINDS = [
   'namespace',
   'azure-rg',
   'gcp-project',
+  'system-boundary',
+  'container-boundary',
+  'enterprise-boundary',
 ] as const;
 
 export type GroupKind = (typeof GROUP_KINDS)[number];
@@ -31,6 +34,9 @@ export const GROUP_KIND_INFO: Record<GroupKind, string> = {
   namespace: 'Kubernetes namespace: dashed blue rounded box, "ns" chip',
   'azure-rg': 'Azure resource group: dashed grey box, blue cube tile',
   'gcp-project': 'Google Cloud project: grey panel',
+  'system-boundary': 'C4 software system boundary: dashed grey line, bold title (the containers of one system)',
+  'container-boundary': 'C4 container boundary: dashed grey line, bold title (the components of one container)',
+  'enterprise-boundary': 'C4 enterprise boundary: heavier dashed line (the systems one organization owns)',
 };
 
 export type KindHeader =
@@ -155,6 +161,34 @@ export const KIND_STYLES: Record<GroupKind, KindStyle> = {
     header: { type: 'none' },
     title: ['#5f6368', '#bdc1c6'],
     titleWeight: 500,
+  },
+  // C4 boundaries, as C4-PlantUML and Structurizr draw them: a dashed grey line around the elements, no fill.
+  'system-boundary': {
+    stroke: ['#8a8a8a', '#7a7a7a'],
+    strokeWidth: 1.25,
+    dash: '7 4',
+    radius: 8,
+    header: { type: 'none' },
+    title: ['#444444', '#c9c9c9'],
+    titleWeight: 600,
+  },
+  'container-boundary': {
+    stroke: ['#8a8a8a', '#7a7a7a'],
+    strokeWidth: 1.25,
+    dash: '7 4',
+    radius: 8,
+    header: { type: 'none' },
+    title: ['#444444', '#c9c9c9'],
+    titleWeight: 600,
+  },
+  'enterprise-boundary': {
+    stroke: ['#5c5c5c', '#9a9a9a'],
+    strokeWidth: 1.75,
+    dash: '9 5',
+    radius: 8,
+    header: { type: 'none' },
+    title: ['#333333', '#dedede'],
+    titleWeight: 700,
   },
 };
 

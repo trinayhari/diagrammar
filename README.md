@@ -97,6 +97,10 @@ Rendered with `diagrammar render` from the sources in [docs/images](docs/images)
 
 ![Serverless photo sharing on AWS](docs/images/aws-photo-sharing.png)
 ![Flowchart, sketch theme](docs/images/flowchart-sketch.png)
+![C4 system context](docs/images/c4-context.png)
+![C4 containers, dark theme](docs/images/c4-containers-dark.png)
+![Mind map: study notes](docs/images/mindmap-study.png)
+![Deployment view: a shop on EKS](docs/images/deployment-shop.png)
 ![The editor](docs/images/editor.png)
 ![The editor in dark mode](docs/images/editor-dark.png)
 ![The Connect an agent dialog](docs/images/connect-agent.png)
@@ -205,6 +209,16 @@ cancelled -> [*]
 |---|---|
 | ![An order lifecycle, a state machine](docs/images/state-order.png) | ![An order workflow imported from AWS Step Functions](docs/images/state-stepfunctions.png) |
 | **An order lifecycle** ([source](docs/images/state-order.dg)): a choice with guards, an entry action, a composite state. | **Imported from Step Functions** ([source](docs/images/state-stepfunctions.dg)): Lambda/SQS/SNS tasks, a Choice, a Parallel, a Map, Retry and Catch paths. |
+
+**C4 (`kind c4`)** and **mind maps (`kind mindmap`)**:
+
+| | |
+|---|---|
+| ![C4 container diagram of an internet banking system](docs/images/c4-containers.png) | ![A mind map of a product launch](docs/images/mindmap-launch.png) |
+| **`kind c4`**: software architecture at one zoom level, the C4 way: people, systems, containers and components with their technology and responsibility, boundaries, and relationships with protocols. Imports and exports Mermaid C4. [Reference](docs/kinds/c4.md) | **`kind mindmap`**: an indented outline drawn as a two-sided mind map, one color per branch. Imports and exports Mermaid mindmaps. [Reference](docs/kinds/mindmap.md) |
+
+Deployment views ("where does each piece run") are graphs of nested groups: see
+[docs/images/deployment-shop.dg](docs/images/deployment-shop.dg).
 
 ## Command line
 
@@ -340,7 +354,7 @@ Server) is a good MCP server for one-shot cloud diagrams, built on the Python
 | Other inputs | Mermaid, Graphviz DOT, draw.io | – |
 | Outputs | SVG, PNG, draw.io, Mermaid, Excalidraw | PNG, draw.io |
 | Icons | The current official AWS (850+ incl. resources and group icons), Azure (600+), Google Cloud and Kubernetes icon sets, plus thousands of product/brand logos and generic icons | The `diagrams` package's 2000+ AWS, GCP, Azure, Kubernetes and on-prem icons |
-| Diagram kinds | Architecture, infrastructure, flowcharts, data flows, database schemas (ER), sequence diagrams, UML class diagrams, state machines | Infrastructure, plus what the `diagrams` package can draw |
+| Diagram kinds | Architecture, infrastructure, flowcharts, data flows, database schemas (ER), sequence diagrams, UML class diagrams, state machines, C4 models, mind maps | Infrastructure, plus what the `diagrams` package can draw |
 | License | MIT | Apache-2.0 |
 
 Pick diagram-mcp-server when you need on-prem and SaaS icon sets Diagrammar doesn't have, in a picture you won't

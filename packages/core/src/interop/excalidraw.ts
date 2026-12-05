@@ -3,7 +3,9 @@
  * to their containers, arrows bound to the shapes they connect, and groups as rectangles (or frames). A layout with
  * extras (a sequence diagram) also gets its lifelines, bars, frames, notes and badges, with free (unbound) arrows.
  */
-import { INLINE_ICON, INLINE_ICON_GAP, choiceGeometry, nodeGeometry, layoutBounds } from '../layout.js';
+import { INLINE_ICON, INLINE_ICON_GAP, choiceGeometry, edgeLabelText, nodeGeometry, layoutBounds } from '../layout.js';
+import { C4_HEAD_R, c4Colors, c4Geometry } from '../c4/model.js';
+import { branchColors, branchWidth, rootColors, topicColorName, topicGeometry } from '../mindmap/style.js';
 import type { ArrowHead, Box, Diagram, DiagramNode, IconResolver, Layout, LayoutExtras, Point } from '../types.js';
 import { textWidth } from '../measure.js';
 import { TABLE_HEADER, TABLE_PAD_X, monoWidth, tableGeometry } from '../table.js';
@@ -283,6 +285,40 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
       const svg = iconSvgDocument(iconData, c.stroke === c.theme.nodeStroke ? c.theme.text : c.stroke);
       files[fileId] ??= { mimeType: 'image/svg+xml', id: fileId, dataURL: 'data:image/svg+xml;base64,' + base64Encode(svg), created: 1, lastRetrieved: 1 };
     }
+    if (n.c4) {
+      // A C4 element: its body in the C4 colors with the name, the type line and the description inside.
+      const el = n.c4;
+      const cc = c4Colors(n, el, bgTheme);
+      const g = c4Geometry(n, el);
+      const gid = 'g-' + id;
+      const body = { x: p.x, y: p.y + g.bodyTop, w: box.w, h: box.h - g.bodyTop };
+      const shape = { strokeColor: opaque(cc.stroke), backgroundColor: opaque(cc.fill), strokeWidth: 1, frameId, link: n.link ?? null, groupIds: [gid] };
+      base(id, 'rectangle', body, { ...shape, roundness: { type: 3 } });
+      if (el.type === 'person') base(uid('head', key), 'ellipse', { x: p.x + box.w / 2 - C4_HEAD_R, y: p.y, w: 2 * C4_HEAD_R, h: 2 * C4_HEAD_R }, shape);
+      const content = [g.name.join('\n'), g.type.join('\n'), ...(g.desc.length ? ['', g.desc.join('\n')] : [])].join('\n');
+      const t = text(uid('label', key), content, { x: p.x + box.w / 2, y: body.y + body.h / 2 + (el.type === 'person' ? 6 : 0) }, { size: 13, color: opaque(cc.text), container: id });
+      t.frameId = frameId;
+      t.groupIds = [gid];
+      return id;
+    }
+    if (n.topic && !n.attrs.shape) {
+      // A mind map topic: the central topic and branches as filled boxes, subtopics as text on an underline.
+      const g = topicGeometry(n);
+      const bc = branchColors(topicColorName(diagram, n), bgTheme);
+      if (g.style === 'leaf') {
+        const gid = 'g-' + id;
+        const y = p.y + box.h - 1;
+        base(uid('underline', key), 'line', { x: p.x, y, w: box.w, h: 0 }, { strokeColor: opaque(bc.line), strokeWidth: 2, points: [[0, 0], [box.w, 0]], lastCommittedPoint: null, startBinding: null, endBinding: null, startArrowhead: null, endArrowhead: null, groupIds: [gid], frameId });
+        const t = text(id, g.lines.join('\n'), { x: p.x + box.w / 2, y: p.y + (box.h - 2) / 2 }, { size: g.fontSize, color: opaque(bgTheme.text) });
+        t.groupIds = [gid];
+        t.frameId = frameId;
+      } else {
+        const rc = g.style === 'root' ? rootColors(n, bgTheme) : { fill: bc.fill, stroke: bc.line, text: bgTheme.text, strokeWidth: 2 };
+        base(id, 'rectangle', { x: p.x, y: p.y, w: box.w, h: box.h }, { strokeColor: opaque(rc.stroke), backgroundColor: opaque(rc.fill), strokeWidth: 2, roundness: { type: 3 }, frameId, link: n.link ?? null });
+        text(uid('label', key), g.lines.join('\n'), { x: p.x + box.w / 2, y: p.y + box.h / 2 }, { size: g.fontSize, color: opaque(rc.text), container: id }).frameId = frameId;
+      }
+      return id;
+    }
     if (iconData && n.shape === 'icon') {
       const gid = 'g-' + id;
       base(id, 'image', { x: p.x + (box.w - 48) / 2, y: p.y, w: 48, h: 48 }, { fileId, status: 'saved', scale: [1, 1], crop: null, strokeColor: 'transparent', groupIds: [gid], frameId, link: n.link ?? null });
@@ -341,6 +377,7 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
 
   // Edges, bound to the shapes they connect.
   const graphEdges = () => {
+    const mindmap = diagram.kind === 'mindmap';
     for (const e of diagram.edges) {
       const route = layout.edges[e.id];
       if (!route || route.points.length < 2) continue;
@@ -351,7 +388,9 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
       const xs = rel.map((q) => q[0]);
       const ys = rel.map((q) => q[1]);
       const id = uid('edge', e.id);
-      const color = opaque(cssOr(e.color, bgTheme.edge));
+      const to = mindmap ? diagram.nodes.find((x) => x.id === e.to) : undefined;
+      // A mind map's connectors: smooth curves in their branch's color, thinner further out.
+      const color = to ? opaque(branchColors(topicColorName(diagram, to), bgTheme).line) : opaque(cssOr(e.color, bgTheme.edge));
       const fromEl = nodeEl.get(e.from) ?? (layout.groups[e.from] ? uid('group', e.from) : undefined);
       const toEl = nodeEl.get(e.to) ?? (layout.groups[e.to] ? uid('group', e.to) : undefined);
       const bindable = (elId: string | undefined) => (elId && byId.get(elId) && byId.get(elId)!.type !== 'frame' ? elId : undefined);
@@ -359,9 +398,9 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
       const tb = bindable(toEl);
       base(id, 'arrow', { x: x0, y: y0, w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }, {
         strokeColor: color,
-        strokeWidth: e.thickness >= 2.5 ? 3 : e.thickness > 1.5 ? 2 : 1.5,
+        strokeWidth: to ? Math.max(1.5, Math.round(branchWidth(to.topic?.depth ?? 1))) : e.thickness >= 2.5 ? 3 : e.thickness > 1.5 ? 2 : 1.5,
         strokeStyle: e.style,
-        roundness: null,
+        roundness: to ? { type: 2 } : null,
         points: rel,
         lastCommittedPoint: null,
         startBinding: fb ? { elementId: fb, focus: 0, gap: 1 } : null,
@@ -372,9 +411,10 @@ export function exportExcalidraw(diagram: Diagram, layout: Layout, opts: Excalid
       });
       if (fb) byId.get(fb)!.boundElements.push({ type: 'arrow', id });
       if (tb && tb !== fb) byId.get(tb)!.boundElements.push({ type: 'arrow', id });
-      if (e.label) {
+      const edgeText = edgeLabelText(e);
+      if (edgeText) {
         const center = route.label ? abs({ x: route.label.x + route.label.w / 2, y: route.label.y + route.label.h / 2 }) : midpoint(pts);
-        text(uid('edgelabel', e.id), e.label, center, { size: 14, color: opaque(bgTheme.mutedText), container: id });
+        text(uid('edgelabel', e.id), edgeText, center, { size: 14, color: opaque(bgTheme.mutedText), container: id });
       }
       // Multiplicities and role names by the ends, as free text beside the line.
       const endText = (which: 'from' | 'to', t: string | undefined, tip: Point, next: Point) => {

@@ -29,6 +29,7 @@ import {
   type Place,
   type SequenceEditOp,
 } from './sequence/edits.js';
+import { topicSlug } from './mindmap/outline.js';
 
 /** ` — did you mean "x"?` for a misspelled id, or ''. */
 export function meant(id: string, known: string[]): string {
@@ -121,8 +122,8 @@ export function trailingComment(line: string): string {
 export type AttrPatch = Record<string, string | null>;
 
 export type EditOp =
-  | { op: 'add_node'; id: string; label?: string; group?: string | null; attrs?: Attrs }
-  | { op: 'update_node'; id: string; label?: string; attrs?: AttrPatch; group?: string | null }
+  | { op: 'add_node'; id: string; label?: string; group?: string | null; attrs?: Attrs; parent?: string | null }
+  | { op: 'update_node'; id: string; label?: string; attrs?: AttrPatch; group?: string | null; parent?: string | null; keepId?: boolean }
   | { op: 'remove_node'; id: string }
   | { op: 'rename_node'; id: string; newId: string }
   | ({ op: 'add_edge'; from: string; to: string; label?: string; arrow?: ArrowOp; attrs?: Attrs; group?: string | null } & Place)
@@ -512,7 +513,17 @@ function fixPseudoEnds(doc: Doc, op: Extract<EditOp, { op: 'add_edge' }>): Extra
 }
 
 export function applyEdit(source: string, op: EditOp): string {
+  if (parse(source).diagram.kind === 'mindmap') {
+    const out = stableTopicIds(source, op);
+    if (out !== undefined) return out;
+  }
+  return applyGraphEdit(source, op);
+}
+
+function applyGraphEdit(source: string, op: EditOp): string {
   const doc = new Doc(source);
+  if ((op.op === 'add_node' || op.op === 'update_node') && op.parent != null)
+    throw new EditError('"parent" is for mind map topics', 'In a graph, put a node in a group with "group", and connect nodes with add_edge.');
   switch (op.op) {
     case 'add_node': {
       requireFreeId(doc, op.id);
@@ -644,10 +655,12 @@ export function applyEdit(source: string, op: EditOp): string {
     }
     case 'add_group': {
       requireFreeId(doc, op.id);
-      const parent = op.parent ?? null;
-      if (parent) requireGroup(doc, parent);
       const members = op.members ?? [];
       for (const m of members) requireNode(doc, m);
+      // Members that all sit in one group get their new group there, unless parent says otherwise (null: top level).
+      const memberParents = new Set(members.map((m) => doc.res.diagram.nodes.find((n) => n.id === m)!.parent));
+      const parent = op.parent !== undefined ? op.parent : memberParents.size === 1 ? [...memberParents][0] : null;
+      if (parent) requireGroup(doc, parent);
       // pull member declarations out first
       const memberLines: string[] = [];
       for (const m of members) {
@@ -871,6 +884,8 @@ function setPositions(doc: Doc, positions: Record<string, Point>) {
  */
 export function setNodePositions(source: string, positions: Record<string, Point>): string {
   const doc = new Doc(source);
+  // Mind maps are laid out from their outline; there is nothing to pin.
+  if (doc.res.diagram.kind === 'mindmap') return source;
   const known: Record<string, Point> = {};
   for (const [id, p] of Object.entries(positions)) if (doc.hasNode(id) && Number.isFinite(p?.x) && Number.isFinite(p?.y)) known[id] = p;
   if (!Object.keys(known).length) return source;
@@ -1066,4 +1081,235 @@ function editRow(doc: Doc, op: RowOp) {
       });
   }
   edits.sort((a, b) => b.line - a.line).forEach((x) => x.run());
+}
+
+// ---------------------------------------------------------------------------
+// Mind maps: the outline is the structure, so edits move lines and indentation
+// ---------------------------------------------------------------------------
+
+const TOPIC_ID_PREFIX = /^[a-z_][a-z0-9_]*(?:[-.][a-z0-9_]+)*[ \t]*:(?=[ \t]|$)/;
+const DIRECTIVE_WORD = /^(title|theme|direction|spacing|kind|layout)(\s|$|\{)/;
+
+/** A topic's text as written on its line: quoted when it would read as an id, a directive, or has special characters. */
+function printTopicText(label: string): string {
+  const p = printLabel(label);
+  if (p === label && (TOPIC_ID_PREFIX.test(label) || DIRECTIVE_WORD.test(label) || label.startsWith('[') || label === '}')) return quote(label);
+  return p;
+}
+
+function printTopic(id: string | null, label: string, attrs: Attrs): string {
+  const s = id === null ? printTopicText(label) : `${id}: ${printLabel(label)}`;
+  const a = printAttrs(attrs);
+  return a ? s + ' ' + a : s;
+}
+
+function topics(doc: Doc): NodeStmt[] {
+  return doc.statements.filter((s): s is NodeStmt => s.kind === 'node' && !!s.topic);
+}
+
+function topicStmt(doc: Doc, id: string): NodeStmt {
+  const st = topics(doc).find((t) => t.id === id);
+  if (!st) {
+    const known = topics(doc).map((t) => t.id);
+    throw new EditError(`No topic "${id}"${meant(id, known)}`, known.length ? `Topic ids (read_diagram lists them): ${known.slice(0, 40).join(', ')}` : 'The mind map has no topics yet.');
+  }
+  return st;
+}
+
+/** The last line of a topic's subtree: the topic and the lines indented under it. */
+function subtreeEnd(doc: Doc, st: NodeStmt): number {
+  const all = topics(doc);
+  let end = st.line;
+  for (const t of all.slice(all.indexOf(st) + 1)) {
+    if (t.topic!.width <= st.topic!.width) break;
+    end = t.line;
+  }
+  return end;
+}
+
+function isUnder(doc: Doc, id: string, ancestor: string): boolean {
+  const byId = new Map(topics(doc).map((t) => [t.id, t]));
+  for (let p: string | null | undefined = id, i = 0; p && i < 10000; p = byId.get(p)?.topic?.parent, i++) if (p === ancestor) return true;
+  return false;
+}
+
+/** The indent for a new subtopic of `parent`: its children's, else its own plus one step of the file's indent. */
+function childIndent(doc: Doc, parent: NodeStmt): string {
+  const all = topics(doc);
+  const kid = all.find((t) => t.topic!.parent === parent.id && t.line > parent.line);
+  if (kid) return kid.indent;
+  const steps = all.filter((t) => t.topic!.parent !== null).map((t) => {
+    const p = all.find((x) => x.id === t.topic!.parent)!;
+    return t.indent.startsWith(p.indent) ? t.indent.slice(p.indent.length) : '';
+  });
+  const step = steps.find(Boolean) ?? (parent.indent.includes('\t') ? '\t' : '  ');
+  return parent.indent + step;
+}
+
+/** Write a topic's line, keeping an id that came from its label implicit when the new text still gives that id. */
+function writeTopicLine(doc: Doc, line: number, indent: string, id: string, label: string, attrs: Attrs, implicit: boolean, comment: string, insert: boolean) {
+  const put = (text: string) => (insert ? doc.insertAt(line, [indent + text + comment]) : doc.splice(line, line, [indent + text + comment]));
+  if (implicit) {
+    const before = doc.lines.slice();
+    put(printTopic(null, label, attrs));
+    doc.reparse();
+    const st = topics(doc).find((t) => t.line === line);
+    if (st?.id === id && st.topic!.implicitId && st.label === label) return;
+    doc.lines = before;
+    doc.reparse();
+  }
+  put(printTopic(id, label, attrs));
+}
+
+const LOWER_ID = /^[a-z_][a-z0-9_]*(?:[-.][a-z0-9_]+)*$/;
+
+function requireTopicId(id: string) {
+  if (!LOWER_ID.test(id))
+    throw new EditError(`"${id}" can't be a topic id`, `Topic ids are lowercase letters, digits, "_", "-" or "." (e.g. press_kit), since a capitalized word before a colon is topic text ("Cost: $5"). Try "${topicSlug(id)}".`);
+}
+
+/** Topic id → its text and parent, to tell whether an edit renumbered topics it didn't touch. */
+function topicIndex(source: string): Map<string, string> {
+  const m = new Map<string, string>();
+  const nodes = parse(source).diagram.nodes;
+  for (const n of nodes)
+    if (n.topic) {
+      const kids = nodes.filter((k) => k.topic?.parent === n.id).map((k) => k.label);
+      m.set(n.id, JSON.stringify([n.label, n.topic.parent, n.attrs, kids]));
+    }
+  return m;
+}
+
+/**
+ * Apply a mind map edit so that no other topic's id changes. Ids that come from text get "_2", "_3" in file order,
+ * so removing, moving or renaming a topic can renumber its namesakes: when it would, their ids are written out
+ * first and the edit is applied again. Undefined for ops that work as on graphs and change no lines' order.
+ */
+function stableTopicIds(source: string, op: EditOp): string | undefined {
+  const run = (src: string): string | undefined => {
+    const doc = new Doc(src);
+    if (op.op === 'rename_node') {
+      requireTopicId(op.newId);
+      return undefined;
+    }
+    return mindmapEdit(doc, op) ? trimTrailingBlank(doc.text()) : undefined;
+  };
+  const first = run(source);
+  const result = first ?? (op.op === 'rename_node' ? applyGraphEdit(source, op) : undefined);
+  if (result === undefined) return undefined;
+  const before = topicIndex(source);
+  const after = topicIndex(result);
+  const touched = new Set<string>();
+  if ('id' in op && typeof op.id === 'string') touched.add(op.id);
+  if (op.op === 'remove_node' || (op.op === 'update_node' && op.parent !== undefined)) {
+    // The topic's subtopics go (or move) with it.
+    const kids = new Map<string | null, string[]>();
+    for (const n of parse(source).diagram.nodes) if (n.topic) kids.set(n.topic.parent, [...(kids.get(n.topic.parent) ?? []), n.id]);
+    const stack = [op.id];
+    while (stack.length) for (const k of kids.get(stack.pop()!) ?? []) if (!touched.has(k)) touched.add(k), stack.push(k);
+  }
+  // A moved topic with namesakes can trade ids with one that looks just like it, which no comparison can see.
+  const movedNamesake =
+    op.op === 'update_node' &&
+    op.parent !== undefined &&
+    (() => {
+      const all = parse(source).diagram.nodes.filter((n) => n.topic);
+      const me = all.find((n) => n.id === op.id);
+      return !!me && all.some((n) => n !== me && topicSlug(n.label) === topicSlug(me.label));
+    })();
+  const renumbered = movedNamesake || [...before].some(([id, what]) => !touched.has(id) && after.get(id) !== what);
+  if (!renumbered) return result;
+  // Write out the ids of topics that share text-derived ids, then redo the edit on that.
+  const doc = new Doc(source);
+  const all = topics(doc);
+  const slugs = new Map<string, number>();
+  for (const t of all) slugs.set(topicSlug(t.label ?? t.id), (slugs.get(topicSlug(t.label ?? t.id)) ?? 0) + 1);
+  const explicit = new Set(all.filter((t) => !t.topic!.implicitId).map((t) => t.id));
+  for (const t of [...all].reverse()) {
+    if (!t.topic!.implicitId) continue;
+    const slug = topicSlug(t.label ?? t.id);
+    if (t.id === slug && slugs.get(slug) === 1 && !explicit.has(slug)) continue;
+    doc.splice(t.line, t.line, [t.indent + printTopic(t.id, t.label ?? t.id, t.attrs) + trailingComment(doc.lines[t.line - 1])]);
+  }
+  const pinned = trimTrailingBlank(doc.text());
+  return run(pinned) ?? applyGraphEdit(pinned, op);
+}
+
+const NO_EDGES = 'In a mind map a topic hangs off the topic it is indented under: add one with add_node and parent, move one with update_node and parent.';
+
+/** Mind map versions of the edit operations; false for the ones that work as they do on graphs (rename_node, set, unpin). */
+function mindmapEdit(doc: Doc, op: EditOp): boolean {
+  switch (op.op) {
+    case 'add_node': {
+      requireFreeId(doc, op.id);
+      requireTopicId(op.id);
+      if (op.group) throw new EditError('Mind maps have no groups', 'Use parent to put the topic under another topic.');
+      const all = topics(doc);
+      const label = op.label ?? op.id;
+      const attrs = op.attrs ?? {};
+      if (!all.length) {
+        // The central topic: after the directives at the top.
+        let after = 0;
+        for (const s of doc.statements) if (s.kind === 'directive' || s.kind === 'comment') after = s.line;
+        else break;
+        writeTopicLine(doc, after + 1, '', op.id, label, attrs, true, '', true);
+        return true;
+      }
+      const parentId = op.parent ?? all[0].id;
+      const parent = topicStmt(doc, parentId);
+      writeTopicLine(doc, subtreeEnd(doc, parent) + 1, childIndent(doc, parent), op.id, label, attrs, true, '', true);
+      return true;
+    }
+    case 'update_node': {
+      let st = topicStmt(doc, op.id);
+      if (op.group) throw new EditError('Mind maps have no groups', 'Use parent to move the topic under another topic.');
+      if (op.label !== undefined || op.attrs) {
+        const label = op.label ?? st.label ?? op.id;
+        const attrs = patchAttrs(st.attrs, op.attrs);
+        const comment = trailingComment(doc.lines[st.line - 1]);
+        // keepId: false (the editor's rename) lets a topic whose id came from its text take the new text's id.
+        const line = st.line;
+        if (op.keepId === false && st.topic!.implicitId) doc.splice(st.line, st.line, [st.indent + printTopic(null, label, attrs) + comment]);
+        else writeTopicLine(doc, st.line, st.indent, op.id, label, attrs, st.topic!.implicitId, comment, false);
+        doc.reparse();
+        st = topics(doc).find((t) => t.line === line) ?? topicStmt(doc, op.id);
+      }
+      if (op.parent !== undefined && op.parent !== st.topic!.parent) {
+        if (op.parent === null)
+          throw new EditError('A mind map has one central topic', `Give parent the id of the topic "${op.id}" should go under.`);
+        if (st.topic!.parent === null) throw new EditError(`"${op.id}" is the central topic`, 'Move its subtopics instead, or rename it with update_node and label.');
+        const parent = topicStmt(doc, op.parent);
+        if (isUnder(doc, op.parent, op.id)) throw new EditError(`Cannot move "${op.id}" under its own subtopic "${op.parent}"`, 'Pick a topic outside its branch.');
+        const end = subtreeEnd(doc, st);
+        const block = doc.lines.slice(st.line - 1, end).map((l) => (l.trim() ? (l.startsWith(st.indent) ? l.slice(st.indent.length) : l.replace(/^[ \t]+/, '')) : l));
+        // Lines indented under the moved topic keep their indent relative to it.
+        doc.splice(st.line, end, []);
+        doc.reparse();
+        const p = topicStmt(doc, parent.id);
+        const ind = childIndent(doc, p);
+        doc.insertAt(subtreeEnd(doc, p) + 1, block.map((l) => (l.trim() ? ind + l : l)));
+      }
+      return true;
+    }
+    case 'remove_node': {
+      const st = topicStmt(doc, op.id);
+      const end = subtreeEnd(doc, st);
+      if (st.topic!.parent === null && end > st.line)
+        throw new EditError(`"${op.id}" is the central topic`, 'Removing it would remove the whole map: remove its branches one by one, or rename it with update_node.');
+      doc.splice(st.line, end, []);
+      return true;
+    }
+    case 'add_edge':
+    case 'update_edge':
+    case 'remove_edge':
+      throw new EditError('Mind maps have no edges to edit', NO_EDGES);
+    case 'add_group':
+    case 'update_group':
+    case 'remove_group':
+      throw new EditError('Mind maps have no groups', NO_EDGES);
+    case 'move':
+      throw new EditError('Mind maps are laid out automatically', NO_EDGES);
+    default:
+      return false;
+  }
 }

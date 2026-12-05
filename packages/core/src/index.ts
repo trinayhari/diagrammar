@@ -3,7 +3,7 @@ export { parse, parseStatements, stripTrailingComment, walk, arrowSemantics, ARR
 export type { ArrowOp, Statement, NodeStmt, EdgeStmt, GroupStmt, LayoutStmt, DirectiveStmt, ParseResult } from './parser.js';
 export { applyEdit, applyEdits, setNodePositions, EditError, isValidId, printNode, printEdge, printAttrs, printLabel } from './edits.js';
 export type { EditOp, AttrPatch, EditResult } from './edits.js';
-export { layoutDiagram, applyPinned, nodeGeometry, layoutBounds, straightRoute, backEdges, edgeLabelSize } from './layout.js';
+export { layoutDiagram, applyPinned, nodeGeometry, layoutBounds, straightRoute, backEdges, edgeLabelSize, edgeLabelText } from './layout.js';
 export { renderSvg, THEME_DEFS, darkIconVariant } from './render.js';
 export type { RenderOptions, Theme } from './render.js';
 export { PALETTE, PALETTE_NAMES, isColor, cssColor, paletteColor } from './colors.js';
@@ -13,6 +13,9 @@ export { FRAME_OPS, SEQ_EDGE_FLAGS, flag as sequenceFlag, participantOrder, sequ
 export { SEQUENCE_OPS } from './sequence/edits.js';
 export type { Place, SequenceEditOp } from './sequence/edits.js';
 export type { DiagramKindInfo } from './diagramKinds.js';
+export { C4_TYPES, C4_TYPE_INFO, c4Element, c4TypeLine } from './c4/model.js';
+export { topicSlug } from './mindmap/outline.js';
+export { BRANCH_COLORS } from './mindmap/style.js';
 export { GROUP_KINDS, GROUP_KIND_INFO, KIND_STYLES, groupKind, isGroupKind } from './kinds.js';
 export type { GroupKind, KindStyle } from './kinds.js';
 export { nodeColors, groupStyle, groupHeader, edgeColor, iconStyle } from './style.js';

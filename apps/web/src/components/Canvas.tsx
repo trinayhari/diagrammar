@@ -8,6 +8,7 @@ import {
   dragRoots,
   draggedNodes,
   dropTargetGroup,
+  dropTargetTopic,
   movedMessageId,
   movedPositions,
   isPseudoState,
@@ -15,6 +16,7 @@ import {
   reparentOps,
   sequenceMove,
   sequenceReorder,
+  topicDropOps,
   withParent,
 } from '../lib/canvasOps';
 import { changedIds, dragLayout, type LayoutPart, type View } from '../lib/engine';
@@ -106,6 +108,8 @@ type Gesture =
        * the declarations; a message slides up or down and a drop moves its line.
        */
       seq?: { axis: 'x' | 'y'; ref: { kind: string; id: string } };
+      /** In a mind map, the topic a drop puts the dragged topics under, with where to show the hint. */
+      topic?: { id: string; at: Point };
     }
   | { kind: 'connect'; from: string; start: Point; cur: Point; target: string | null; overUi?: boolean }
   | { kind: 'marquee'; start: Point; cur: Point; additive: boolean; base: Selection }
@@ -649,8 +653,18 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
         setGuides(drop ? [g.seq.axis === 'x' ? { axis: 'x', at: drop.guide, from: b.y, to: b.y + b.h } : { axis: 'y', at: drop.guide, from: b.x, to: b.x + b.w }] : []);
         return;
       }
-      // Over another group (or out of this one), the drop changes membership: preview it and say so.
       const v = propsRef.current.view;
+      // A mind map is laid out from its outline: a drop on another topic moves the dragged topics under it.
+      if (v?.diagram.kind === 'mindmap') {
+        const id = dropTargetTopic(v.diagram, v.layout.nodes, world, Object.keys(g.starts));
+        const r = el.current!.getBoundingClientRect();
+        const topic = id ? { id, at: { x: e.clientX - r.left, y: e.clientY - r.top } } : undefined;
+        if (topic || g.topic) setGestureBoth({ ...g, topic });
+        g.snap = { dx, dy };
+        renderDrag(movedPositions(g.starts, dx, dy, 0));
+        return;
+      }
+      // Over another group (or out of this one), the drop changes membership: preview it and say so.
       const over = v ? dropTargetGroup(v.diagram, v.layout.groups, world, g.roots) : g.parent;
       const r = el.current!.getBoundingClientRect();
       const target = over !== g.parent ? { group: over, at: { x: e.clientX - r.left, y: e.clientY - r.top } } : undefined;
@@ -709,8 +723,16 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
         const dx = g.snap?.dx ?? (e.clientX - g.startClient.x) / vpRef.current.s;
         const dy = g.snap?.dy ?? (e.clientY - g.startClient.y) / vpRef.current.s;
         const positions = movedPositions(g.starts, dx, dy, e.altKey ? 0 : 1);
-        // A membership change re-runs ELK (async): keep the drag frame on screen until its SVG replaces it.
-        if (g.target && view) {
+        if (view?.diagram.kind === 'mindmap') {
+          // Topics have no pins: a drop on a topic moves the dragged ones under it, anywhere else puts them back.
+          const ops = g.topic ? topicDropOps(view.diagram, Object.keys(g.starts), g.topic.id) : [];
+          if (ops.length) {
+            props.onApply(ops, { select: propsRef.current.selection });
+            clearTimeout(restoreTimer.current);
+            restoreTimer.current = window.setTimeout(restoreSvg, 2000);
+          } else requestAnimationFrame(restoreSvg);
+        } else if (g.target && view) {
+          // A membership change re-runs ELK (async): keep the drag frame on screen until its SVG replaces it.
           props.onApply(reparentOps(view.diagram, g.roots, g.target.group, positions), { select: propsRef.current.selection });
           // If the edit was refused (a toast says why), nothing re-renders: put the original back. A no-op once the new SVG is in.
           clearTimeout(restoreTimer.current);
@@ -943,6 +965,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       overlay.push(<circle key="connect-end" className="ov-connect-end" cx={gesture.cur.x} cy={gesture.cur.y} r={3 / s} />);
     }
     if (gesture?.kind === 'drag' && gesture.target?.group) overlay.push(outline(`group:${gesture.target.group}`, 'ov-drop'));
+    if (gesture?.kind === 'drag' && gesture.topic) overlay.push(outline(`node:${gesture.topic.id}`, 'ov-drop'));
     if (gesture?.kind === 'marquee') {
       const r = rectFrom(gesture.start, gesture.cur);
       overlay.push(<rect key="marquee" className="ov-marquee" x={r.x} y={r.y} width={r.w} height={r.h} rx={4 / s} />);
@@ -1029,6 +1052,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(prop
       <div className="canvas-badges" aria-hidden="true">
         {badges}
       </div>
+      {gesture?.kind === 'drag' && gesture.topic && view && (
+        <div className="drop-hint" style={{ left: gesture.topic.at.x + 14, top: gesture.topic.at.y + 18 }} data-testid="drop-hint">
+          Move under <strong>{view.diagram.nodes.find((x) => x.id === gesture.topic!.id)?.label ?? gesture.topic.id}</strong>
+        </div>
+      )}
       {gesture?.kind === 'drag' && gesture.target && view && (
         <div className="drop-hint" style={{ left: gesture.target.at.x + 14, top: gesture.target.at.y + 18 }} data-testid="drop-hint">
           {gesture.target.group

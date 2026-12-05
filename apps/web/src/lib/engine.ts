@@ -46,11 +46,12 @@ export function layoutSignature(d: Diagram): string {
     d.spacing,
     order,
     // A table's rows set its size (and where its edges attach), so they're structure too; a sublabel sizes a node.
-    d.nodes.map((n) => [n.id, n.label, n.sublabel, n.parent, n.shape, n.icon ? 1 : 0, n.width, n.height, n.rows?.map((r) => [r.name, r.type, r.pk, r.fk, r.unique, r.nullable, r.note])]),
+    // A C4 element's type, technology and description size it; a topic's place in the outline places it.
+    d.nodes.map((n) => [n.id, n.label, n.sublabel, n.parent, n.shape, n.icon ? 1 : 0, n.width, n.height, n.rows?.map((r) => [r.name, r.type, r.pk, r.fk, r.unique, r.nullable, r.note]), n.c4 ?? 0, n.topic ?? 0]),
     // A group's kind sets its header (its title's room).
     d.groups.map((g) => [g.id, g.label, g.parent, g.kind, g.icon ? 1 : 0]),
     // Row-to-row edges attach at their rows.
-    d.edges.map((e) => [e.id, e.from, e.to, e.fromRow, e.toRow, e.label]),
+    d.edges.map((e) => [e.id, e.from, e.to, e.fromRow, e.toRow, e.label, e.tech ?? 0]),
     // Sequence diagrams: the order of everything, frames, notes and the message flags shape the layout too.
     ...(d.kind === 'sequence' ? [d.kind, d.sequence, d.edges.map((e) => [e.attrs.activate, e.attrs.deactivate, e.attrs.create, e.attrs.destroy])] : []),
   ]);
